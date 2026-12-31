@@ -50,8 +50,13 @@ import {
 } from "../shared/piUsageContract";
 import type { PiModelCost } from "../shared/piProviderContract";
 import { rejectedPiToolCall } from "../shared/piToolGatewayContract";
+import { piPreDispatchDetails } from "./piToolInputDiagnostics";
 import {
   isPiModelFailureCode,
+  PreparationError,
+  type PiPreparationFailureCode,
+  safePiFailureEvidence,
+  type PiFailureEvidence,
   type PiModelFailureCode,
 } from "../shared/piFailureContract";
 export type { PiModelFailureCode } from "../shared/piFailureContract";
@@ -60,6 +65,7 @@ export class PiModelStreamFailure extends Error {
   constructor(
     readonly code: PiModelFailureCode,
     readonly unsupportedParameter?: string,
+    readonly evidence?: PiFailureEvidence,
   ) {
     super(code);
     this.name = "PiModelStreamFailure";
@@ -173,12 +179,16 @@ export type PiRuntimeToolResult = {
   text: string;
   isError: boolean;
   effectCertainty?: PiRuntimeEffectCertainty;
+  /** Structured owner failure identity. */
+  failure?: { code: string; retryable: boolean };
 };
 
 export type PiRuntimeToolBatch = {
   turnId: string;
   assistantText: string;
   calls: readonly PiRuntimeToolCall[];
+  /** Raw assistant tool calls, including SDK-rejected calls. */
+  allCalls?: readonly PiRuntimeToolCall[];
   signal: AbortSignal;
 };
 
@@ -198,45 +208,15 @@ export type PiRuntimeToolBatchOutcome = {
   suspended?: boolean;
   waitingUser?: boolean;
   suspendedRun?: boolean;
-  /** Deterministic owner progress digest; a change breaks LoopGuard cycles. */
+  /** Opaque progress token; advance only for effective work, never pwd or prose. */
   progress?: string;
   pending?: readonly string[];
   /** Call ids whose effect could not be verified; the turn halts as state_unknown. */
   unknown?: readonly string[];
 };
 export type PiRuntimeExecuteTools = (
-  batch: PiRuntimeExecuteToolsInput,
+  batch: PiRuntimeToolBatch,
 ) => Promise<PiRuntimeToolBatchOutcome>;
-
-export type PiRuntimeExecuteToolsInput = PiRuntimeToolBatch & {
-  /**
-   * Reconcile this batch's reserved LoopGuard attempts to the number of calls
-   * the owner will actually dispatch. Call it after the owner's whole-batch
-   * preflight and before the first effect; it is cumulative, downward-only and
-   * bounded by the reserved batch size. Omitting it keeps the conservative
-   * whole-batch reservation.
-   */
-  reserveAttempts?: (attempts: number) => Promise<void>;
-};
-
-/**
- * "gateway" hands tool-attempt accounting to the owner. The runtime does not
- * charge the batch up front; the owner charges the count it really dispatches
- * through reserveAttempts after its whole-batch preflight and before its first
- * effect. A charge beyond the run budget throws PiRuntimeToolAttemptLimitError
- * and nothing is dispatched.
- */
-export type PiRuntimeToolAttemptAccounting = "gateway";
-
-/** Raised by reserveAttempts when a mediated charge would exceed the budget. */
-export class PiRuntimeToolAttemptLimitError extends Error {
-  readonly code = "agent_loop_limit_exceeded";
-
-  constructor() {
-    super("agent_loop_limit_exceeded");
-    this.name = "PiRuntimeToolAttemptLimitError";
-  }
-}
 
 export type PiRuntimeToolBlockDecision = { block: true; reason?: string };
 export type PiRuntimeBeforeToolCall = (input: {
@@ -268,6 +248,7 @@ export type PiRuntimePrepareInvocation = (
 ) => Promise<PiRuntimeInvocationPlan | void> | PiRuntimeInvocationPlan | void;
 
 export type PiRuntimeProviderRequest = {
+  onFailureEvidence?: (evidence: PiFailureEvidence) => void;
   sessionId: string;
   turnId: string;
   invocationId: string;
@@ -326,11 +307,14 @@ export type PiRuntimeProviderSource = {
 };
 
 export type PiTurnFailureCode =
+  | Exclude<PiPreparationFailureCode, "recovery_required">
   | "model_failed"
   | "persistence_failed"
   | "runtime_failed"
   | "preparation_failed"
   | "agent_loop_limit_exceeded"
+  | "policy_denied"
+  | "invalid_request"
   | PiModelFailureCode;
 
 export type PiTurnResult =
@@ -341,7 +325,12 @@ export type PiTurnResult =
   | { status: "state_unknown" }
   | {
       status: "failed";
-      failure: { code: PiTurnFailureCode; message: string; failureId?: string };
+      failure: {
+        code: PiTurnFailureCode;
+        message: string;
+        failureId?: string;
+        evidence?: PiFailureEvidence;
+      };
     }
   | { status: "canceled" };
 
@@ -430,9 +419,10 @@ export type PiRuntimeTurnInput = {
   prepareInvocation?: PiRuntimePrepareInvocation;
   beforeToolCall?: PiRuntimeBeforeToolCall;
   executeTools?: PiRuntimeExecuteTools;
+  finishInvocation?: (
+    calls: readonly PiRuntimeToolCall[],
+  ) => Promise<"continue" | "end" | undefined>;
   loopGuard?: PiRuntimeLoopGuardInput;
-  /** Defaults to the eager whole-batch charge; "gateway" defers to the owner. */
-  toolAttemptAccounting?: PiRuntimeToolAttemptAccounting;
   onEvent?: (event: PiRuntimeEvent) => Promise<void> | void;
   /** Actual provider completion; late evidence is separate from UI events. */
   onInvocationSettled?: (fact: {
@@ -887,55 +877,33 @@ export function createPiTextProviderSource(options: {
   return { model, source };
 }
 
-export type PiRuntimeLoopGuardLimits = {
-  invocations: number;
-  toolAttempts: number;
-};
-
-/** Whole-run bounds used when no trusted owner limits are supplied. */
-export const PI_RUNTIME_LOOP_GUARD_LIMITS: PiRuntimeLoopGuardLimits = {
-  invocations: 20,
-  toolAttempts: 100,
-};
-
 /** Cycle detection scans repeated tool cycles of length one through this bound. */
 export const PI_RUNTIME_LOOP_GUARD_MAX_CYCLE_LENGTH = 5;
 /** A deterministic cycle stops the run once it repeats this many times. */
 export const PI_RUNTIME_LOOP_GUARD_CYCLE_REPEATS = 5;
+const PI_RUNTIME_LOOP_GUARD_STALL_BATCHES = 5;
 
-/**
- * Durable whole-run LoopGuard counters. The owner passes the same state object
- * back on continuation so invocation and tool-attempt budgets survive waits,
- * sessions and restarts.
- */
+/** Recent tool batches survive owner waits and restarts. */
 export type PiRuntimeLoopGuardState = {
-  invocations: number;
-  toolAttempts: number;
   cycles: string[];
+  /** One consecutive same-tool, same-code rejection run without progress. */
+  stall?: {
+    tool: string;
+    code: string;
+    batches: number;
+    progress?: string;
+  };
 };
 
 export type PiRuntimeLoopGuardInput = {
   state: PiRuntimeLoopGuardState;
-  /** Trusted owner ceiling; a Workflow request can only lower it. */
-  trustedLimits?: Partial<PiRuntimeLoopGuardLimits>;
-  /** Workflow-requested limits; values above the trusted ceiling are ignored. */
-  requestedLimits?: Partial<PiRuntimeLoopGuardLimits>;
-  /** Commits the counters before the next dispatch; durability is the owner's. */
   persist?: (state: PiRuntimeLoopGuardState) => Promise<void> | void;
 };
 
 export type PiRuntimeLoopGuard = {
   readonly state: PiRuntimeLoopGuardState;
-  readonly limits: PiRuntimeLoopGuardLimits;
-  /** The whole-run invocation allowance is already spent. */
-  isInvocationBlocked(): boolean;
-  /** A deterministic tool cycle has already repeated to the stop bound. */
+  /** A repeated cycle or same-tool rejection stall reached its stop bound. */
   isCycleBlocked(): boolean;
-  /** The whole next tool batch fits inside the remaining attempt budget. */
-  allowsToolBatch(attempts: number): boolean;
-  commitInvocation(): Promise<void>;
-  /** Commits dispatched tool-attempt counters before the batch runs. */
-  commitToolAttempts(attempts: number): Promise<void>;
   /** Records the executed batch fingerprint that feeds cycle detection. */
   recordToolBatch(batch: PiRuntimeLoopGuardBatch): Promise<void>;
 };
@@ -949,21 +917,9 @@ export type PiRuntimeLoopGuard = {
 export type PiRuntimeLoopGuardBatch = {
   calls: readonly PiRuntimeToolCall[];
   results: readonly PiRuntimeToolResult[];
-  /** Deterministic owner progress/goal digest; a change breaks cycle repeats. */
+  /** Opaque effective-work token; a change breaks cycles and rejection stalls. */
   progress?: string;
 };
-
-function resolveLoopGuardLimit(
-  fallback: number,
-  trusted: number | undefined,
-  requested: number | undefined,
-): number {
-  const value = Math.min(
-    trusted ?? fallback,
-    requested ?? Number.POSITIVE_INFINITY,
-  );
-  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
-}
 
 /**
  * Determines whether the recent tool batch signatures already contain a
@@ -1015,6 +971,66 @@ function toolResultCategory(result: PiRuntimeToolResult | undefined): string {
   return (result.isError ? "error" : "ok") + ":" + certainty;
 }
 
+const STALL_FAILURE_CODES = new Set(["policy_denied", "invalid_request"]);
+
+function stalledFailureCode(
+  result: PiRuntimeToolResult | undefined,
+): string | undefined {
+  return result?.isError &&
+    result.failure?.retryable === false &&
+    STALL_FAILURE_CODES.has(result.failure.code)
+    ? result.failure.code
+    : undefined;
+}
+
+function isNoProgressToolCall(call: PiRuntimeToolCall): boolean {
+  const name = call.name.toLowerCase();
+  if (name === "pwd") return true;
+  if (name !== "powershell" && name !== "bash") return false;
+  const command =
+    call.arguments &&
+    typeof call.arguments === "object" &&
+    !Array.isArray(call.arguments) &&
+    typeof call.arguments.command === "string"
+      ? call.arguments.command.trim().toLowerCase()
+      : "";
+  return ["pwd", "get-location", "true", "false"].includes(command);
+}
+
+function batchMadeProgress(batch: PiRuntimeLoopGuardBatch): boolean {
+  const byCall = new Map(
+    batch.results.map((result) => [result.callId, result]),
+  );
+  return batch.calls.some((call) => {
+    if (isNoProgressToolCall(call)) return false;
+    const result = byCall.get(call.callId);
+    return (
+      !!result &&
+      !result.isError &&
+      result.effectCertainty !== "unknown" &&
+      result.effectCertainty !== "not_started"
+    );
+  });
+}
+
+function rejectionStall(
+  batch: PiRuntimeLoopGuardBatch,
+): { tool: string; code: string } | undefined {
+  const byCall = new Map(
+    batch.results.map((result) => [result.callId, result]),
+  );
+  const rejected = batch.calls.flatMap((call) => {
+    const code = stalledFailureCode(byCall.get(call.callId));
+    return code ? [{ tool: call.name, code }] : [];
+  });
+  if (!rejected.length) return undefined;
+  const tools = new Set(rejected.map((item) => item.tool));
+  const codes = new Set(rejected.map((item) => item.code));
+  return tools.size === 1 && codes.size === 1
+    ? { tool: rejected[0].tool, code: rejected[0].code }
+    : undefined;
+}
+
 /** Deterministic identity of one executed tool batch. */
 function toolBatchFingerprint(batch: PiRuntimeLoopGuardBatch): string {
   if (!batch.calls.length) return "";
@@ -1029,50 +1045,16 @@ function toolBatchFingerprint(batch: PiRuntimeLoopGuardBatch): string {
   return JSON.stringify([entries, batch.progress ?? ""]);
 }
 
-/**
- * Builds the reusable whole-run LoopGuard. It mutates the caller-owned state in
- * place and commits counters through the injected persist hook before each
- * dispatch, so an owner can restore a run without replaying model or tool work.
- */
 export function createPiRuntimeLoopGuard(
   input?: PiRuntimeLoopGuardInput,
 ): PiRuntimeLoopGuard {
-  const state: PiRuntimeLoopGuardState = input?.state ?? {
-    invocations: 0,
-    toolAttempts: 0,
-    cycles: [],
-  };
+  const state: PiRuntimeLoopGuardState = input?.state ?? { cycles: [] };
   if (!Array.isArray(state.cycles)) state.cycles = [];
-  const limits: PiRuntimeLoopGuardLimits = {
-    invocations: resolveLoopGuardLimit(
-      PI_RUNTIME_LOOP_GUARD_LIMITS.invocations,
-      input?.trustedLimits?.invocations,
-      input?.requestedLimits?.invocations,
-    ),
-    toolAttempts: resolveLoopGuardLimit(
-      PI_RUNTIME_LOOP_GUARD_LIMITS.toolAttempts,
-      input?.trustedLimits?.toolAttempts,
-      input?.requestedLimits?.toolAttempts,
-    ),
-  };
-  const commit = async () => {
-    if (input?.persist) await input.persist(state);
-  };
   return {
     state,
-    limits,
-    isInvocationBlocked: () => state.invocations >= limits.invocations,
-    isCycleBlocked: () => repeatedToolCycle(state.cycles),
-    allowsToolBatch: (attempts) =>
-      state.toolAttempts + attempts <= limits.toolAttempts,
-    commitInvocation: async () => {
-      state.invocations += 1;
-      await commit();
-    },
-    commitToolAttempts: async (attempts) => {
-      state.toolAttempts += attempts;
-      await commit();
-    },
+    isCycleBlocked: () =>
+      repeatedToolCycle(state.cycles) ||
+      (state.stall?.batches ?? 0) >= PI_RUNTIME_LOOP_GUARD_STALL_BATCHES,
     recordToolBatch: async (batch) => {
       const signature = toolBatchFingerprint(batch);
       if (signature) {
@@ -1083,7 +1065,32 @@ export function createPiRuntimeLoopGuard(
         if (state.cycles.length > ceiling)
           state.cycles.splice(0, state.cycles.length - ceiling);
       }
-      await commit();
+      const stall = state.stall;
+      const changed =
+        batchMadeProgress(batch) ||
+        (stall &&
+          batch.progress !== undefined &&
+          batch.progress !== stall.progress);
+      if (changed) {
+        delete state.stall;
+      } else {
+        const rejected = rejectionStall(batch);
+        if (
+          rejected &&
+          stall?.tool === rejected.tool &&
+          stall.code === rejected.code
+        )
+          stall.batches += 1;
+        else if (rejected)
+          state.stall = {
+            ...rejected,
+            batches: 1,
+            ...(batch.progress !== undefined
+              ? { progress: batch.progress }
+              : {}),
+          };
+      }
+      await input?.persist?.(state);
     },
   };
 }
@@ -1310,6 +1317,7 @@ export class PiRuntime {
       let nativeFailure = false;
       let nativeFailureCode: PiTurnFailureCode = "model_failed";
       let prepareFailed = false;
+      let evidence: PiFailureEvidence | undefined;
       const loopGuard = createPiRuntimeLoopGuard(input.loopGuard);
       let invocationCount = 0;
       let invocationId = "";
@@ -1323,13 +1331,13 @@ export class PiRuntime {
       let batchWaitingUser = false;
       let batchSuspendedRun = false;
       let batchUnknown = false;
-      let batchLimitExceeded = false;
       let batchText = "";
       let suppressed = new Set<string>();
       const preflightObserved = new Set<string>();
       const preDispatchFailures = new Map<string, string>();
-      const truncatedToolCalls = new Set<string>();
-      let invocationToolNames = new Set<string>();
+      let invocationCalls: PiRuntimeToolCall[] = [];
+      let truncated = false;
+      let invocationTools: readonly Tool[] = [];
       const sanitizePreDispatchResults = (messages: AgentMessage[]) =>
         messages.map((message) => {
           if (message.role !== "toolResult" || !message.isError) return message;
@@ -1359,19 +1367,6 @@ export class PiRuntime {
           message: "Canonical persistence failed",
         },
       });
-      const admitInvocation = async () => {
-        if (loopGuard.isInvocationBlocked()) {
-          failure = "agent_loop_limit_exceeded";
-          return false;
-        }
-        try {
-          await loopGuard.commitInvocation();
-          return true;
-        } catch {
-          failure = "persistence_failed";
-          return false;
-        }
-      };
       const emit = async (payload: PiRuntimeEventPayload) => {
         try {
           if (persistenceFailed) throw new Error("persistence_failed");
@@ -1393,6 +1388,12 @@ export class PiRuntime {
         if (terminal) return;
         terminal = true;
         try {
+          if (
+            result.status === "failed" &&
+            evidence &&
+            result.failure.code !== "persistence_failed"
+          )
+            result = { ...result, failure: { ...result.failure, evidence } };
           await emit({ kind: "terminal", result });
           auditRecord({
             operation: "turn.terminal",
@@ -1422,7 +1423,6 @@ export class PiRuntime {
         batchWaitingUser = false;
         batchSuspendedRun = false;
         batchUnknown = false;
-        batchLimitExceeded = false;
         suppressed = new Set();
         batchText = contentText(assistant.content);
       };
@@ -1430,70 +1430,13 @@ export class PiRuntime {
         (batchPromise ??= (async () => {
           if (persistenceFailed) throw new Error("persistence_failed");
           const calls = batchCalls.slice();
-          const mediated = input.toolAttemptAccounting === "gateway";
-          if (!mediated) {
-            if (!loopGuard.allowsToolBatch(calls.length)) {
-              batchLimitExceeded = true;
-              failure = "agent_loop_limit_exceeded";
-              for (const call of calls) suppressed.add(call.callId);
-              return;
-            }
-            try {
-              await loopGuard.commitToolAttempts(calls.length);
-            } catch {
-              failure = "runtime_failed";
-              for (const call of calls) suppressed.add(call.callId);
-              return;
-            }
-          }
-          // Default accounting reserves the whole batch before dispatch, so a
-          // crash over-counts rather than losing attempts. A mediated owner
-          // charges only what it really dispatches, through reserveAttempts,
-          // after its preflight and before its first effect; a charge beyond the
-          // remaining budget refuses the batch without dispatching anything.
-          let reservedAttempts = mediated ? 0 : calls.length;
-          let reservationReported = !mediated;
-          const reserveAttempts = async (attempts: number) => {
-            reservationReported = true;
-            const target = Math.min(
-              Math.max(0, Math.floor(Number(attempts) || 0)),
-              calls.length,
-            );
-            const delta = target - reservedAttempts;
-            if (!delta) return;
-            if (delta > 0 && !loopGuard.allowsToolBatch(delta)) {
-              throw new PiRuntimeToolAttemptLimitError();
-            }
-            await loopGuard.commitToolAttempts(delta);
-            reservedAttempts = target;
-          };
-          let outcome: PiRuntimeToolBatchOutcome;
-          try {
-            outcome = await input.executeTools!({
-              turnId: input.turnId,
-              assistantText: batchText,
-              calls,
-              signal,
-              reserveAttempts,
-            });
-          } catch (error) {
-            if (error instanceof PiRuntimeToolAttemptLimitError) {
-              batchLimitExceeded = true;
-              failure = "agent_loop_limit_exceeded";
-              for (const call of calls) suppressed.add(call.callId);
-              return;
-            }
-            throw error;
-          }
-          if (mediated && !reservationReported) {
-            // A mediated owner that never reported leaves the run's accounting
-            // unknowable; charging the whole batch after the effects ran could
-            // exceed the budget, so the turn fails closed instead.
-            batchLimitExceeded = true;
-            failure = "runtime_failed";
-            for (const call of calls) suppressed.add(call.callId);
-            return;
-          }
+          const outcome = await input.executeTools!({
+            turnId: input.turnId,
+            assistantText: batchText,
+            calls,
+            allCalls: invocationCalls,
+            signal,
+          });
           for (const result of outcome.results)
             batchResults.set(result.callId, result);
           try {
@@ -1503,7 +1446,7 @@ export class PiRuntime {
               progress: outcome.progress,
             });
           } catch {
-            failure = "runtime_failed";
+            failure = "persistence_failed";
           }
           const outstanding =
             (outcome.pending?.length ?? 0) > 0 ||
@@ -1570,6 +1513,7 @@ export class PiRuntime {
         const index = invocationCount++;
         invocationId = input.turnId + ":invocation:" + index;
         invocationIndexValue = index;
+        evidence = undefined;
         invocationStarted = false;
         invocationSettled = false;
         providerTerminal = undefined;
@@ -1577,14 +1521,18 @@ export class PiRuntime {
         prepareFailed = false;
         guardBlocked = false;
         if (suppressing || suspending) return;
-        invocationToolNames = new Set(
-          (context.tools ?? []).map((tool) => tool.name),
-        );
+        invocationTools = context.tools ?? [];
         if (preDispatchFailures.size)
           context.messages = sanitizePreDispatchResults(context.messages);
-        if (loopGuard.isInvocationBlocked() || loopGuard.isCycleBlocked()) {
+        if (loopGuard.isCycleBlocked()) {
           guardBlocked = true;
-          failure = "agent_loop_limit_exceeded";
+          const stall = loopGuard.state.stall;
+          failure =
+            stall &&
+            stall.batches >= PI_RUNTIME_LOOP_GUARD_STALL_BATCHES &&
+            (stall.code === "policy_denied" || stall.code === "invalid_request")
+              ? stall.code
+              : "agent_loop_limit_exceeded";
           invocationSuppressed = true;
           return;
         }
@@ -1605,7 +1553,7 @@ export class PiRuntime {
                 nativeToolDefinition(tool, toolExecute(tool)),
               )
             : context.tools;
-          invocationToolNames = new Set((tools ?? []).map((tool) => tool.name));
+          invocationTools = tools ?? [];
           // SDK system/tool deltas are transient. Each prepared request owns a
           // fresh declaration set while canonical user/assistant/tool history stays intact.
           return {
@@ -1626,9 +1574,19 @@ export class PiRuntime {
             },
           };
         } catch (error) {
+          evidence = safePiFailureEvidence({
+            stage: "preparation",
+            invocationId,
+            exceptionType: error instanceof Error ? error.name : undefined,
+          });
           prepareFailed = true;
           invocationSuppressed = true;
-          failure = "preparation_failed";
+          const code =
+            error instanceof PiModelStreamFailure ||
+            error instanceof PreparationError
+              ? error.code
+              : "preparation_failed";
+          failure = code === "recovery_required" ? "preparation_failed" : code;
         }
       };
       agent.streamFunction = async (streamModel, context, streamOptions) => {
@@ -1636,17 +1594,16 @@ export class PiRuntime {
         if (suppressing || suspending || signal?.aborted)
           return failureStream(streamModel, "aborted", true);
         if (prepareFailed)
-          return failureStream(streamModel, "preparation_failed");
+          return failureStream(streamModel, failure ?? "preparation_failed");
         if (guardBlocked)
-          return failureStream(streamModel, "agent_loop_limit_exceeded");
+          return failureStream(
+            streamModel,
+            failure ?? "agent_loop_limit_exceeded",
+          );
         if (!signal) {
           invocationSuppressed = true;
           failure = "provider_stream_error";
           return failureStream(streamModel, "provider_stream_error");
-        }
-        if (!(await admitInvocation())) {
-          invocationSuppressed = true;
-          return failureStream(streamModel, failure!);
         }
         invocationStarted = true;
         invocationSettled = false;
@@ -1733,8 +1690,41 @@ export class PiRuntime {
                 model: streamModel,
                 context: providerContext,
                 signal,
+                onFailureEvidence: (observed) => {
+                  const safe = safePiFailureEvidence({
+                    ...observed,
+                    invocationId,
+                  });
+                  if (safe) evidence = { ...safe, ...evidence };
+                },
                 onProviderTerminal: (terminalEvidence) => {
                   providerTerminal = terminalEvidence;
+                  if (terminalEvidence.status === "failed") {
+                    const { httpStatus, requestId, unsupportedParameter } =
+                      terminalEvidence;
+                    evidence = safePiFailureEvidence({
+                      stage: httpStatus ? "http" : "response",
+                      ...evidence,
+                      invocationId,
+                      ...(httpStatus && { httpStatus }),
+                      ...(requestId && { requestId }),
+                      ...(unsupportedParameter && {
+                        cause: "unsupported_parameter",
+                        parameter: unsupportedParameter,
+                      }),
+                    });
+                  } else if (terminalEvidence.status === "incomplete") {
+                    const { reason } = terminalEvidence;
+                    evidence = safePiFailureEvidence({
+                      stage: "response",
+                      ...evidence,
+                      invocationId,
+                      cause:
+                        reason === "max_output_tokens"
+                          ? "output_limit"
+                          : reason,
+                    });
+                  }
                 },
                 onProviderRetry: async ({
                   terminal: priorTerminal,
@@ -1778,9 +1768,9 @@ export class PiRuntime {
                         invocationId: priorId,
                       }),
                     );
-                  if (!(await admitInvocation())) return false;
                   const nextIndex = invocationCount++;
                   invocationIndexValue = nextIndex;
+                  evidence = undefined;
                   invocationId = input.turnId + ":invocation:" + nextIndex;
                   providerTerminal = undefined;
                   invocationStarted = true;
@@ -1812,6 +1802,18 @@ export class PiRuntime {
                 forwarded.push(event);
               }
             } catch (error) {
+              evidence = safePiFailureEvidence({
+                stage: "provider",
+                exceptionType: error instanceof Error ? error.name : undefined,
+                ...(error instanceof PiModelStreamFailure &&
+                  error.unsupportedParameter && {
+                    cause: "unsupported_parameter",
+                    parameter: error.unsupportedParameter,
+                  }),
+                ...(error instanceof PiModelStreamFailure && error.evidence),
+                ...evidence,
+                invocationId,
+              });
               if (!terminal)
                 forwarded.push({
                   type: "error",
@@ -1846,6 +1848,11 @@ export class PiRuntime {
           physicalProviders.push(physical.catch(() => "unknown" as const));
           return forwarded;
         } catch (error) {
+          evidence ??= safePiFailureEvidence({
+            stage: "stream_init",
+            invocationId,
+            exceptionType: error instanceof Error ? error.name : undefined,
+          });
           if (error instanceof PiModelStreamFailure)
             return failureStream(streamModel, error.code, signal.aborted);
           return failureStream(streamModel, "model_failed", signal.aborted);
@@ -1873,17 +1880,30 @@ export class PiRuntime {
         });
         return undefined;
       };
-      agent.finishTurn = () =>
-        suppressing ||
-        suspending ||
-        guardBlocked ||
-        batchSuspended ||
-        batchUnknown ||
-        batchWaitingUser ||
-        batchSuspendedRun ||
-        batchLimitExceeded
-          ? { action: "end" }
-          : undefined;
+      agent.finishTurn = async (turn) => {
+        if (
+          suppressing ||
+          suspending ||
+          failure ||
+          guardBlocked ||
+          batchSuspended ||
+          batchUnknown ||
+          batchWaitingUser ||
+          batchSuspendedRun ||
+          turn.message.stopReason === "error" ||
+          turn.message.stopReason === "aborted"
+        )
+          return { action: "end" };
+        if (!input.finishInvocation) return undefined;
+        try {
+          const action = await input.finishInvocation(invocationCalls);
+          return action ? { action } : undefined;
+        } catch {
+          persistenceFailed = true;
+          failure = "persistence_failed";
+          return { action: "end" };
+        }
+      };
       const unsubscribe = agent.subscribe(async (event) => {
         if (terminal || (suppressing && event.type !== "tool_execution_end"))
           return;
@@ -1908,10 +1928,8 @@ export class PiRuntime {
           if (invocationSuppressed) return;
           const message = event.message;
           preflightObserved.clear();
-          truncatedToolCalls.clear();
-          if (message.stopReason === "length")
-            for (const call of toolCallsOf(message.content))
-              truncatedToolCalls.add(call.callId);
+          invocationCalls = toolCallsOf(message.content);
+          truncated = message.stopReason === "length";
           nativeFailure = message.stopReason === "error";
           if (
             nativeFailure &&
@@ -1937,7 +1955,7 @@ export class PiRuntime {
               invocationId,
               text,
               thinking: thinkingText(message.content),
-              toolCalls: toolCallsOf(message.content),
+              toolCalls: invocationCalls,
               usage,
               stopReason: message.stopReason as PiRuntimeStopReason,
             });
@@ -1968,15 +1986,33 @@ export class PiRuntime {
             event.isError &&
             !preflightObserved.has(event.toolCallId)
           ) {
-            const code = truncatedToolCalls.delete(event.toolCallId)
-              ? "invalid_request"
-              : invocationToolNames.has(event.toolName)
-                ? "invalid_request"
-                : "capability_unavailable";
+            const tool = invocationTools.find(
+              (item) => item.name === event.toolName,
+            );
+            const call = invocationCalls.find(
+              (item) => item.callId === event.toolCallId,
+            );
             text = JSON.stringify(
               rejectedPiToolCall(
                 { callId: event.toolCallId, name: event.toolName },
-                code,
+                truncated || tool
+                  ? "invalid_request"
+                  : "capability_unavailable",
+                truncated
+                  ? {
+                      reason: "truncated",
+                      suggestion: "Send a shorter complete tool call.",
+                    }
+                  : tool
+                    ? piPreDispatchDetails(
+                        tool.parameters,
+                        call?.arguments,
+                        event.toolName,
+                      )
+                    : {
+                        reason: "undeclared_tool",
+                        suggestion: "Choose a tool from the current catalog.",
+                      },
               ),
             );
             preDispatchFailures.set(event.toolCallId, text);
@@ -2034,62 +2070,77 @@ export class PiRuntime {
         }
         await finish(persistenceFailed ? persistenceResult() : result);
       };
-      const logicalAgentCompletion = agent.continue().then(
-        () =>
-          settle(
-            suspending
-              ? { status: "suspended" }
-              : suppressing
-                ? { status: "canceled" }
-                : failure
-                  ? {
-                      status: "failed",
-                      failure: {
-                        code: failure,
-                        message: "Turn execution failed",
-                      },
-                    }
-                  : nativeFailure
-                    ? {
-                        status: "failed",
-                        failure: {
-                          code: nativeFailureCode,
-                          message: "Model execution failed",
-                        },
-                      }
-                    : batchUnknown
-                      ? { status: "state_unknown" }
-                      : batchSuspended
-                        ? { status: "waiting_permission" }
-                        : batchWaitingUser
-                          ? { status: "waiting_user" }
-                          : batchSuspendedRun
-                            ? { status: "suspended" }
-                            : { status: "completed", text: finalText },
-          ),
-        () =>
-          settle(
-            suspending
-              ? { status: "suspended" }
-              : suppressing
-                ? { status: "canceled" }
-                : failure
-                  ? {
-                      status: "failed",
-                      failure: {
-                        code: failure,
-                        message: "Turn execution failed",
-                      },
-                    }
-                  : {
-                      status: "failed",
-                      failure: {
-                        code: "runtime_failed",
-                        message: "Runtime execution failed",
-                      },
-                    },
-          ),
-      );
+      // Even the SDK's error stream needs the clock.
+      const logicalAgentCompletion =
+        typeof performance === "undefined" ||
+        typeof performance.now !== "function"
+          ? settle({
+              status: "failed",
+              failure: {
+                code: "runtime_capability_missing",
+                message: "Runtime clock unavailable",
+                evidence: {
+                  stage: "stream_init",
+                  capability: "performance.now",
+                },
+              },
+            })
+          : agent.continue().then(
+              () =>
+                settle(
+                  suspending
+                    ? { status: "suspended" }
+                    : suppressing
+                      ? { status: "canceled" }
+                      : failure
+                        ? {
+                            status: "failed",
+                            failure: {
+                              code: failure,
+                              message: "Turn execution failed",
+                            },
+                          }
+                        : nativeFailure
+                          ? {
+                              status: "failed",
+                              failure: {
+                                code: nativeFailureCode,
+                                message: "Model execution failed",
+                              },
+                            }
+                          : batchUnknown
+                            ? { status: "state_unknown" }
+                            : batchSuspended
+                              ? { status: "waiting_permission" }
+                              : batchWaitingUser
+                                ? { status: "waiting_user" }
+                                : batchSuspendedRun
+                                  ? { status: "suspended" }
+                                  : { status: "completed", text: finalText },
+                ),
+              () =>
+                settle(
+                  suspending
+                    ? { status: "suspended" }
+                    : suppressing
+                      ? { status: "canceled" }
+                      : failure
+                        ? {
+                            status: "failed",
+                            failure: {
+                              code: failure,
+                              message: "Turn execution failed",
+                            },
+                          }
+                        : {
+                            status: "failed",
+                            failure: {
+                              code: "runtime_failed",
+                              message: "Runtime execution failed",
+                            },
+                          },
+                ),
+            );
       const settled = logicalAgentCompletion.then(async () => {
         const outcomes = await Promise.all(physicalProviders);
         if (outcomes.includes("unknown")) return "unknown" as const;

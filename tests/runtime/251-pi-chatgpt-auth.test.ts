@@ -3,7 +3,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { getPref, setPref } from "../../src/utils/prefs";
-import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStore";
+import {
+  getPluginMetaValue,
+  resetPluginStateStoreForTests,
+  setPluginMetaValue,
+} from "../../src/modules/pluginStateStore";
 import { installPluginStateNodeSqliteAdapter } from "../helpers/pluginStateNodeSqliteAdapter";
 import {
   getPiCredentialIdentityRevision,
@@ -14,8 +18,11 @@ import {
 import {
   createPiChatGPTAuth,
   initializePiChatGPTAuth,
+  piChatGPTCallbackResponse,
   PiChatGPTAuthFailure,
 } from "../../src/modules/piChatGPTAuth";
+import { createPiProviderSource } from "../../src/modules/piProviderExecution";
+import { PiRuntime } from "../../src/modules/piRuntime";
 
 const issuer = "https://auth.openai.com";
 const clientId = "oaiapp_fixture";
@@ -24,6 +31,25 @@ const scope =
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
 
 describe("Pi ChatGPT authentication", function () {
+  it("serves self-contained UTF-8 callback pages with the original HTTP status", async function () {
+    const icon = await fs.readFile("addon/content/icons/favicon.png");
+    for (const status of [200, 400, 409]) {
+      const response = piChatGPTCallbackResponse(status, icon, "zh-CN");
+      const [headers, body] = response.split("\r\n\r\n");
+      assert.match(headers, new RegExp(`^HTTP/1.1 ${status} `));
+      assert.include(headers, "Content-Type: text/html");
+      assert.include(headers, "Cache-Control: no-store");
+      assert.include(headers, "Referrer-Policy: no-referrer");
+      assert.include(headers, "Content-Length: " + body.length);
+      const html = new TextDecoder("utf-8", { fatal: true }).decode(
+        Buffer.from(body, "latin1"),
+      );
+      assert.include(html, "data:image/png;base64," + icon.toString("base64"));
+      assert.notMatch(html, /<script|(?:src|href)="https?:/i);
+      assert.include(html, status === 200 ? "已收到" : "未接受");
+    }
+  });
+
   let root: string;
   let previousRoot: string | undefined;
   let previousCredentials: string;
@@ -810,6 +836,49 @@ describe("Pi ChatGPT authentication", function () {
     assert.isFalse((await readPiCredential("account")).ok);
   });
 
+  it("isolates unreadable ChatGPT registration state during plugin startup", async function () {
+    const key = "pi.chatgpt.auth.v1";
+    setPluginMetaValue(key, "unreadable");
+    await initializePiChatGPTAuth();
+    assert.equal(getPluginMetaValue(key), "unreadable");
+    assert.throws(() => fixture().auth.registrations(), PiChatGPTAuthFailure);
+  });
+
+  it("recovers committed renewals around an interrupted account before first admission", async function () {
+    const signal = new AbortController().signal;
+    const key = "pi.chatgpt.auth.v1";
+    const f = fixture({ expiresIn: 1 });
+    const ids = ["first", "interrupted", "last"];
+    for (const id of ids) {
+      await f.auth.connect({ id, label: id, signal });
+      await f.auth.acceptWelcome(id);
+    }
+    // Simulate a restart between the encrypted preference and registration writes.
+    const doc = JSON.parse(getPluginMetaValue(key));
+    for (const id of ids) {
+      doc.registrations[id].rotation = {
+        revision: getPiCredentialRevision(id, "model-provider"),
+        identityRevision: getPiCredentialIdentityRevision(id, "model-provider"),
+      };
+      if (id !== "interrupted") await f.auth.resolveAccess(id, signal);
+    }
+    await f.auth.shutdown();
+    setPluginMetaValue(key, JSON.stringify(doc));
+    await initializePiChatGPTAuth();
+    const next = fixture();
+    for (const entry of next.auth.registrations()) {
+      assert.equal(entry.reauthorizationRequired, entry.id === "interrupted");
+    }
+    for (const id of ["first", "last"]) {
+      await next.auth.assertAllowed(id, signal);
+      assert.equal(
+        await next.auth.resolveAccess(id, signal),
+        "renewed-private",
+      );
+    }
+    assert.isEmpty(next.requests);
+  });
+
   it("leaves an interrupted rotation requiring reauthorization after shutdown", async function () {
     let entered!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -843,5 +912,105 @@ describe("Pi ChatGPT authentication", function () {
       "reauthorization_required",
     );
     assert.isEmpty(next.requests);
+  });
+
+  it("maps ChatGPT auth gate failures to controlled failure evidence", async function () {
+    await putPiCredential({
+      id: "auth-evidence",
+      label: "Auth evidence",
+      material: {
+        kind: "chatgpt",
+        access: "access",
+        refresh: "refresh",
+        idToken: "id-token",
+        expiresAt: Date.now() + 60_000,
+        issuer,
+        subject: "fixture-subject",
+        clientId,
+        scope: ["chatgpt.tokens.use.direct"],
+      },
+    });
+    const selection = {
+      configurationId: "auth-evidence",
+      configurationLabel: "Auth evidence",
+      provider: "openai",
+      modelId: "gpt-5",
+      authVariant: "chatgpt" as const,
+      credentialRef: "auth-evidence",
+      api: "openai-responses" as const,
+      baseUrl: "https://api.openai.com/v1",
+      reasoning: "off" as const,
+      catalogRevision: "fixture",
+      adapterVersion: "0.84.4",
+      runtimeVersion: "0.84.4",
+      requiresLocalNetwork: false,
+      policy: {
+        contextWindow: 8192,
+        maxTokens: 0,
+        input: ["text" as const],
+        supportsTools: false,
+      },
+    };
+    const cases = [
+      {
+        phase: "resolve",
+        authFailure: new PiChatGPTAuthFailure("reauthorization_required"),
+        code: "provider_auth_failed",
+        cause: "authentication_failed",
+      },
+      {
+        phase: "assert",
+        authFailure: new PiChatGPTAuthFailure("permission_missing"),
+        code: "provider_auth_failed",
+        cause: "permission_denied",
+      },
+      {
+        phase: "assert",
+        authFailure: new PiChatGPTAuthFailure("quota_paused"),
+        code: "provider_plan_quota_exceeded",
+        cause: "insufficient_quota",
+      },
+    ] as const;
+    for (const item of cases) {
+      let dispatched = false;
+      const provider = createPiProviderSource(selection, {
+        chatGPTAuth: {
+          resolvePiChatGPTAccess: async () => {
+            if (item.phase === "resolve") throw item.authFailure;
+            return "access-token";
+          },
+          assertPiChatGPTInferenceAllowed: async () => {
+            if (item.phase === "assert") throw item.authFailure;
+          },
+          pausePiChatGPTInference: async () => undefined,
+        },
+        fetch: async () => {
+          dispatched = true;
+          throw new Error("auth failure must not reach transport");
+        },
+      });
+      const session = new PiRuntime().openSession({
+        sessionId: `auth-evidence-${item.cause}`,
+        ...provider,
+      });
+      try {
+        const result = await session.runTurn({
+          turnId: "turn",
+          messages: [{ role: "user", text: "hi" }],
+        }).result;
+        assert.equal(result.status, "failed", item.cause);
+        if (result.status === "failed") {
+          assert.equal(result.failure.code, item.code, item.cause);
+          assert.deepInclude(
+            result.failure.evidence,
+            { stage: "provider", cause: item.cause },
+            item.cause,
+          );
+        }
+        assert.isFalse(dispatched, item.cause);
+      } finally {
+        session.dispose();
+      }
+    }
   });
 });

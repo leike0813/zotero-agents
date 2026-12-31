@@ -1,4 +1,5 @@
 import { createPiOwnerTurnRecorder } from "./piOwnerTurnRecorder";
+import { freezePiOwnerGateway } from "./piSubagent";
 import type {
   PiModelSelectionSnapshot,
   PiSelection,
@@ -14,14 +15,18 @@ import { resolveNativeAbortControllerConstructor } from "../utils/wait";
 import { resolveRuntimeToolkit } from "../utils/runtimeBridge";
 import {
   createPiFailureCore,
+  PreparationError,
+  safePiFailureEvidence,
   type PiFailureEffectCertainty,
+  type PiFailureEvidence,
   type PiFailureOrigin,
 } from "../shared/piFailureContract";
 import {
   flushOwner as flushPiRuntimeAuditOwner,
   record as recordPiRuntimeAudit,
 } from "./piRuntimeAudit";
-import { loadPiModelCatalog } from "./piModelCatalog";
+import { appendRuntimeLog } from "./runtimeLogManager";
+import { loadPiSelectionCatalog } from "./piModelCatalog";
 import { listPiCredentials } from "./piCredentialStore";
 import {
   loadPiProviderConfigurationState,
@@ -48,7 +53,6 @@ import {
 } from "../shared/piUsageContract";
 import {
   failureEffectCertainty,
-  freezePiToolGatewayTurn,
   type PiGatewayToolDefinition,
   type PiGatewayTurn,
   type PiGatewayPendingCall,
@@ -63,7 +67,17 @@ import {
   type PiCompactionSummary,
 } from "./piTurnPreparation";
 import { createPiTrustedNativeExecution } from "./piTrustedNativeExecution";
-import { piOwnerPaths, type PiTranscriptEntry } from "./piTranscriptStore";
+import {
+  createPiSkillSession,
+  type PiSkillRoots,
+  type PiSkillSession,
+} from "./piSkillActivation";
+import {
+  piOwnerPaths,
+  readPiTranscriptPage,
+  readPiVisibleTranscriptPage,
+  type PiTranscriptEntry,
+} from "./piTranscriptStore";
 import {
   ensureRuntimeDirectoryStrict,
   resolveRuntimePathIdentity,
@@ -96,7 +110,6 @@ import {
   admitPiConversationTurn,
   readPiConversationTranscriptSnapshot,
   createPiConversationPreparationAdapter,
-  readPiConversationPage,
   getPiConversationProjection,
   listPiOwnerInventory,
   assessPiOwnerRecovery,
@@ -110,10 +123,15 @@ import {
   waitForPiShutdown,
   type PiExecutionLease,
 } from "./piRuntimeLifecycle";
-import type {
-  AssistantWorkspaceTranscriptItem,
-  AssistantWorkspaceTranscriptMutationEvent,
-} from "./assistant/publication/assistantWorkspaceTranscriptPublication";
+import {
+  appendPiWorkspaceText,
+  appendPiWorkspaceThought,
+  updatePiSubagentProgress,
+  commitPiWorkspaceItems,
+  readPiWorkspacePage,
+  type PiTranscriptState,
+} from "./piWorkspaceTranscript";
+import type { AssistantWorkspaceTranscriptMutationEvent } from "./assistant/publication/assistantWorkspaceTranscriptPublication";
 
 export type PiConversationResource =
   | {
@@ -156,6 +174,7 @@ type Options = {
     selection: PiModelSelectionSnapshot,
   ) => Omit<Extract<PiRuntimeSessionOptions, { source: unknown }>, "sessionId">;
   definitions?: (conversationId: string) => Promise<PiGatewayToolDefinition[]>;
+  skillRoots?: PiSkillRoots;
 };
 type LocalNetworkAuthorizer = (endpoint: string) => Promise<boolean>;
 
@@ -200,7 +219,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
   let disposed = false;
   const states = new Map<
     string,
-    {
+    PiTranscriptState & {
       status:
         | "idle"
         | "busy"
@@ -211,16 +230,20 @@ export function createPiConversationCoordinator(options: Options = {}) {
       turnId: string;
       abort?: () => void;
       result?: Promise<PiTurnResult>;
-      text: string;
       itemId: string;
-      revision: number;
+      thoughtId: string;
       unread: boolean;
       failure?: string;
+      failureId?: string;
+      failureEvidence?: PiFailureEvidence;
+      httpFailure?: string;
       composerError?: string;
       sendAdmissionRevision: number;
       localEndpoint?: string;
       pending: PiGatewayPendingCall[];
       frozen?: PiTurnPreparationInput["frozen"];
+      skills?: PiSkillSession;
+      skillPython: Map<string, string>;
       definitions: PiGatewayToolDefinition[];
       navigationTarget?: WorkflowCallControl["target"];
       invalidateNavigation?: () => void;
@@ -257,12 +280,13 @@ export function createPiConversationCoordinator(options: Options = {}) {
             ? "failed"
             : "idle",
         turnId: persisted?.latestTurnId || "",
-        text: "",
         itemId: "",
+        thoughtId: "",
         revision: persisted?.contextRevision || 0,
         unread: false,
         sendAdmissionRevision: 0,
         pending: [],
+        skillPython: new Map(),
         definitions: [],
         usage: {
           main: persisted?.usageTotals.totalTokens || 0,
@@ -280,6 +304,77 @@ export function createPiConversationCoordinator(options: Options = {}) {
       states.set(conversationId, current);
     }
     return current;
+  }
+  const failureHistoryChecked = new WeakSet<object>();
+  const failureHistoryInFlight = new WeakMap<object, Promise<void>>();
+  async function hydrateFailureHistory(
+    conversationId: string,
+    current: ReturnType<typeof state>,
+  ) {
+    if (failureHistoryChecked.has(current)) return;
+    if (current.status !== "failed" || current.failure || current.failureId)
+      return;
+    const inFlight = failureHistoryInFlight.get(current);
+    if (inFlight) return inFlight;
+    const task = (async () => {
+      const ownerRef = ref(conversationId);
+      // Tail-first bounded page: no full transcript scan on owner first paint.
+      const visible = await readPiVisibleTranscriptPage(
+        ownerRef,
+        {},
+        options.root,
+      );
+      let terminal: PiTranscriptEntry | undefined;
+      for (const entry of visible.entries)
+        if (entry.kind === "turn_terminal") terminal = entry;
+      if (!terminal) return;
+      const payload = terminal.payload as {
+        status?: unknown;
+        failure?: unknown;
+        failureId?: unknown;
+        failureEvidence?: unknown;
+        httpFailure?: unknown;
+      };
+      if (payload.status !== "failed") return;
+      const failureId =
+        typeof payload.failureId === "string" ? payload.failureId : undefined;
+      let evidence = safePiFailureEvidence(payload.failureEvidence);
+      if (!evidence && failureId) {
+        const page = await readPiTranscriptPage(
+          ownerRef,
+          { cursor: Math.max(0, visible.total - 100), limit: 100 },
+          options.root,
+        );
+        for (let index = page.entries.length - 1; index >= 0; index--) {
+          const entry = page.entries[index];
+          if (entry.kind !== "failure_observed") continue;
+          const core = entry.payload as {
+            failureId?: unknown;
+            evidence?: unknown;
+          };
+          if (core.failureId !== failureId) continue;
+          evidence ||= safePiFailureEvidence(core.evidence);
+          break;
+        }
+      }
+      if (current.status !== "failed" || current.failure || current.failureId)
+        return;
+      if (typeof payload.failure === "string")
+        current.failure = payload.failure;
+      if (failureId) current.failureId = failureId;
+      if (evidence) current.failureEvidence = evidence;
+      if (typeof payload.httpFailure === "string")
+        current.httpFailure = payload.httpFailure;
+    })();
+    failureHistoryInFlight.set(current, task);
+    try {
+      await task;
+      failureHistoryChecked.add(current);
+    } catch {
+      // Leave it unchecked so a later read can retry after an I/O failure.
+    } finally {
+      failureHistoryInFlight.delete(current);
+    }
   }
   function metadata(conversationId: string) {
     const value = getPiConversationMetadata(conversationId);
@@ -314,7 +409,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       resolvePiModelSelection({
         kind: "conversation",
         ownerSelection,
-        catalog: await loadPiModelCatalog(),
+        catalog: await loadPiSelectionCatalog(),
         credentials: listPiCredentials(),
       }));
   const modelSource = (
@@ -456,6 +551,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       if (current.status !== "waiting_permission") {
         current.status = "recovery_required";
         current.failure = "pi_execution_checkpoint_unavailable";
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
         emit(conversationId, ["control", "details"]);
       }
       return;
@@ -463,14 +560,14 @@ export function createPiConversationCoordinator(options: Options = {}) {
     leaseOf.delete(conversationId);
     lease.release();
   };
-  const fact = (
+  const fact = async (
     conversationId: string,
     kind: string,
     payload: unknown,
     turnId?: string,
     entryId?: string,
-  ) =>
-    appendPiConversationFact(
+  ) => {
+    const result = await appendPiConversationFact(
       ref(conversationId),
       {
         kind,
@@ -480,6 +577,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
       },
       options.root,
     );
+    publishEntries(conversationId, [result.entry]);
+    return result;
+  };
   /**
    * One observed failure gets one canonical core, committed before any audit
    * evidence or higher projection references it. This helper deliberately
@@ -493,11 +593,13 @@ export function createPiConversationCoordinator(options: Options = {}) {
     turnId: string | undefined,
     detail: {
       origin?: PiFailureOrigin;
+      evidence?: import("../shared/piFailureContract").PiFailureEvidence;
       effectCertainty?: PiFailureEffectCertainty;
     } = {},
   ) => {
     const core = createPiFailureCore({
       origin: detail.origin || "pi_conversation",
+      evidence: detail.evidence,
       code,
       failureId: id("failure"),
       ...(detail.effectCertainty
@@ -570,6 +672,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
   async function readModel(conversationId: string) {
     const owner = metadata(conversationId);
     const current = state(conversationId);
+    await hydrateFailureHistory(conversationId, current);
     const projection = getPiConversationProjection(conversationId);
     let model: PiModelSelectionSnapshot | undefined;
     try {
@@ -581,12 +684,15 @@ export function createPiConversationCoordinator(options: Options = {}) {
     }
     const {
       navigationTarget: _target,
+      subagentProgress: _progress,
       invalidateNavigation: _invalidate,
       ...publicState
     } = current;
     return {
       ...owner,
       ...publicState,
+      failureId: current.failureId,
+      failureEvidence: current.failureEvidence,
       counts: projection?.counts,
       model,
       usage: {
@@ -716,105 +822,20 @@ export function createPiConversationCoordinator(options: Options = {}) {
     });
     emit(conversationId, ["control", "presentation", "details"]);
   }
-  function publishItem(
+  function publishEntries(
     conversationId: string,
-    item: AssistantWorkspaceTranscriptItem,
+    entries: readonly PiTranscriptEntry[],
   ) {
-    const current = state(conversationId);
-    emit(conversationId, ["transcript"], {
-      sourceEventSeq: ++current.revision,
-      transcriptEvents: [
-        {
-          boundary: "hard-boundary",
-          cardinality: "insert",
-          mutation: { op: "upsert_item", item },
-        },
-      ],
-    });
+    const update = commitPiWorkspaceItems(state(conversationId), entries);
+    if (update) emit(conversationId, ["transcript"], update);
   }
-  function messageItem(
-    entry: PiTranscriptEntry,
-  ): AssistantWorkspaceTranscriptItem | null {
-    const payload = entry.payload as Record<string, any>;
-    const base = {
-      itemId: entry.entryId,
-      createdAt: entry.createdAt,
-      updatedAt: null,
-    };
-    if (entry.kind === "message")
-      return {
-        ...base,
-        itemKind: "message",
-        role: payload.role,
-        text:
-          payload.text ||
-          (payload.resources || [])
-            .map((resource: { displayName: string }) => resource.displayName)
-            .join("\n"),
-        status: payload.status === "incomplete-visible" ? "error" : "complete",
-        revision: null,
-      };
-    if (entry.kind === "thought")
-      return {
-        ...base,
-        itemKind: "thought",
-        text: payload.text || "",
-        status: "complete",
-      };
-    if (entry.kind === "tool_result")
-      return {
-        ...base,
-        itemKind: "tool-call",
-        toolCallId: payload.callId,
-        title: payload.name,
-        toolName: payload.name,
-        toolKind: null,
-        inputSummary: null,
-        resultSummary: String(payload.text || "").slice(0, 12000),
-        summary: null,
-        status: payload.status === "completed" ? "completed" : "failed",
-      };
-    if (entry.kind === "compaction")
-      return {
-        ...base,
-        itemKind: "status",
-        level: "info",
-        label: "Compacted",
-        text: "",
-      };
-    if (entry.kind === "turn_terminal" && payload.status === "failed")
-      return {
-        ...base,
-        itemKind: "status",
-        level: "error",
-        label: "Failed",
-        text: "",
-      };
-    return null;
-  }
-  async function readPage(
+  function readPage(
     conversationId: string,
     request: { cursor?: number | null; limit?: number } = {},
   ) {
-    const limit = Math.min(80, Math.max(1, request.limit || 80));
-    const page = await readPiConversationPage(
-      ref(conversationId),
-      { ...(request.cursor == null ? {} : { cursor: request.cursor }), limit },
-      options.root,
+    return readPiWorkspacePage(ref(conversationId), request, options.root, () =>
+      state(conversationId),
     );
-    const cursor = page.cursor;
-    const items = page.entries
-      .map(messageItem)
-      .filter((item): item is AssistantWorkspaceTranscriptItem => !!item);
-    return {
-      items,
-      cursor,
-      limit,
-      total: page.totalVisible,
-      previousCursor: cursor ? Math.max(0, cursor - limit) : null,
-      nextCursor: page.nextCursor,
-      sourceEventSeq: state(conversationId).revision,
-    };
   }
   async function definitions(
     conversationId: string,
@@ -937,14 +958,20 @@ export function createPiConversationCoordinator(options: Options = {}) {
     turnId: string,
     tools: PiGatewayToolDefinition[],
     signal: AbortSignal,
+    model = state(conversationId).frozen!.model,
   ) {
     const navigationTarget = state(conversationId).navigationTarget;
     // The owner lease owns the absolute turn deadline and the process-wide
     // physical claim. A tool can therefore never outlive its budget, and its
     // resource claim is released only on real executor settlement.
     const lease = leaseOf.get(conversationId);
-    return freezePiToolGatewayTurn({
+    const current = state(conversationId);
+    return freezePiOwnerGateway({
       owner: ref(conversationId),
+      onUpdate(callId, value) {
+        const update = updatePiSubagentProgress(current, callId, value, turnId);
+        if (update) emit(conversationId, ["transcript"], update);
+      },
       ...(lease ? { deadline: lease.deadline } : {}),
       ...(lease
         ? { trackPhysical: (settlement) => lease.trackPhysical(settlement) }
@@ -956,6 +983,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
         availableCapabilityIds: tools.map((tool) => tool.capabilityId),
       },
       policy: {
+        autoApprove: () =>
+          getPiConversationMetadata(conversationId)?.autoApprove === true,
         mode: "interactive",
         systemAllowedEffects: [
           "bounded-read",
@@ -969,9 +998,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         ],
         authorizedEffects: ["bounded-read", "external-egress"],
         authorizedKeys: [],
-        maxCalls: 100,
         maxConcurrent: 4,
-        maxCost: 100,
       },
       /**
        * Real executor evidence that arrived after the logical answer. It is
@@ -1065,13 +1092,18 @@ export function createPiConversationCoordinator(options: Options = {}) {
         // The gateway owns the tool failure, so it commits the canonical core
         // here and returns its identity. Audit and the turn projection reuse
         // that id instead of re-describing the cause.
-        recordFailure: async (failure) =>
-          (
+        recordFailure: async (failure, call) => {
+          const toolName = tools.find(
+            (tool) => tool.capabilityId === call.capabilityId,
+          )?.name;
+          return (
             await failureFact(conversationId, failure.code, turnId, {
               origin: "pi_tool_gateway",
+              evidence: { stage: "tool", ...(toolName ? { toolName } : {}) },
               effectCertainty: failureEffectCertainty(failure.effectCertainty),
             })
-          ).failureId,
+          ).failureId;
+        },
       },
       audit: {
         owner: ref(conversationId),
@@ -1080,6 +1112,21 @@ export function createPiConversationCoordinator(options: Options = {}) {
       signal,
       foregroundConversation: () =>
         !disposed && !!navigationTarget?.resolveAndValidate(),
+      subagent: {
+        model,
+        lease,
+        localEndpoint: current.localEndpoint,
+        workspace: () => workspace(conversationId),
+        execution: options.execution,
+        record: (kind, payload) => fact(conversationId, kind, payload, turnId),
+        usage: (usage) => {
+          current.usage.main += usage.totalTokens;
+          current.usage.input += usage.input;
+          current.usage.output += usage.output;
+          if (usage.costEstimate === null) current.usage.costUnknown++;
+          else current.usage.cost += usage.costEstimate;
+        },
+      },
     });
   }
   async function frozenFacts(
@@ -1167,6 +1214,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       ...createPiConversationPreparationAdapter(
         ref(conversationId),
         options.root,
+        (entry) => publishEntries(conversationId, [entry]),
       ),
       estimator: {
         id: estimator.id,
@@ -1335,14 +1383,20 @@ export function createPiConversationCoordinator(options: Options = {}) {
             ref(conversationId),
             options.root,
           ),
-          frozen: { ...frozen, turnId },
+          frozen: {
+            ...(state(conversationId).skills?.project(frozen) ?? frozen),
+            turnId,
+          },
         },
         ports,
       );
-      if (prepared.status !== "failed") return prepared.context;
+      if (prepared.status !== "failed") {
+        state(conversationId).skills?.remember(prepared.context.messages);
+        return prepared.context;
+      }
       if (prepared.failure.code !== "record_failed" || attempt === 2) {
         state(conversationId).failure = prepared.failure.code;
-        throw new Error(prepared.failure.code);
+        throw new PreparationError(prepared.failure.code);
       }
     }
     throw new Error("record_failed");
@@ -1356,6 +1410,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
     const current = state(conversationId);
     current.status = "busy";
     current.turnId = turnId;
+    current.failureId = undefined;
+    current.failureEvidence = undefined;
+    current.httpFailure = undefined;
     const session = options.execution
       ? new PiRuntime().openSession({
           sessionId: `${conversationId}:${turnId}`,
@@ -1368,7 +1425,10 @@ export function createPiConversationCoordinator(options: Options = {}) {
           })
         : new PiRuntime().openSession({
             sessionId: `${conversationId}:${turnId}`,
-            ...createPiProviderSource(model, providerAdmission(conversationId)),
+            ...createPiProviderSource(model, {
+              ...providerAdmission(conversationId),
+              audit: { owner: ref(conversationId), root: options.root },
+            }),
           });
     // Declared before the turn exists: the Runtime may emit events while the
     // session is still being built, and a temporal dead zone there would drop
@@ -1400,7 +1460,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
           signal,
         );
         current.itemId = id("assistant");
-        current.text = "";
+        current.thoughtId = id("thought");
+        current.streamingItem = undefined;
+        current.streamingThought = undefined;
         const messages: PiRuntimeMessage[] = context.messages.map((message) => {
           if (message.role === "tool")
             return {
@@ -1495,38 +1557,25 @@ export function createPiConversationCoordinator(options: Options = {}) {
             return;
           const entries = await recorder.record(event, {
             itemId: current.itemId,
-            text: current.text,
+            thoughtId: current.thoughtId,
+            text: current.streamingItem?.text ?? "",
           });
+          if (entries.length) publishEntries(conversationId, entries);
           if (event.kind === "text_delta") {
-            if (!current.text)
-              publishItem(conversationId, {
-                itemId: current.itemId,
-                itemKind: "message",
-                role: "assistant",
-                text: event.text,
-                createdAt: new Date().toISOString(),
-                updatedAt: null,
-                status: "streaming",
-                revision: null,
-              });
-            else
-              emit(conversationId, ["transcript"], {
-                sourceEventSeq: ++current.revision,
-                transcriptEvents: [
-                  {
-                    boundary: "text-continuation",
-                    cardinality: "retain",
-                    mutation: {
-                      op: "append_text",
-                      itemId: current.itemId,
-                      text: event.text,
-                    },
-                  },
-                ],
-              });
-            current.text += event.text;
+            const update = appendPiWorkspaceText(
+              current,
+              current.itemId,
+              event.text,
+            );
+            if (update) emit(conversationId, ["transcript"], update);
+          } else if (event.kind === "thinking_delta") {
+            const update = appendPiWorkspaceThought(
+              current,
+              current.thoughtId,
+              event.text,
+            );
+            if (update) emit(conversationId, ["transcript"], update);
           } else if (event.kind === "assistant_message") {
-            const entry = entries.find((entry) => entry.kind === "message")!;
             current.usage.main += event.usage.totalTokens;
             current.usage.input += event.usage.input;
             current.usage.output += event.usage.output;
@@ -1535,32 +1584,10 @@ export function createPiConversationCoordinator(options: Options = {}) {
             if (event.usage.costEstimate === null)
               current.usage.costUnknown += 1;
             else current.usage.cost += event.usage.costEstimate;
-            if (event.thinking) {
-              const thought = entries.find(
-                (entry) => entry.kind === "thought",
-              )!;
-              publishItem(conversationId, messageItem(thought)!);
-            }
-            if (current.text)
-              emit(conversationId, ["transcript"], {
-                sourceEventSeq: ++current.revision,
-                transcriptEvents: [
-                  {
-                    boundary: "hard-boundary",
-                    cardinality: "retain",
-                    mutation: {
-                      op: "patch_item",
-                      itemId: current.itemId,
-                      patch: { status: "complete" },
-                    },
-                  },
-                ],
-              });
-            else publishItem(conversationId, messageItem(entry)!);
             if (selectedId !== conversationId) current.unread = true;
           } else if (event.kind === "tool_result") {
             const result = JSON.parse(event.text) as PiGatewayCallResult;
-            const entry = await fact(
+            await fact(
               conversationId,
               "tool_result",
               {
@@ -1577,16 +1604,10 @@ export function createPiConversationCoordinator(options: Options = {}) {
             );
             if (result.effectCertainty === "unknown")
               current.status = "recovery_required";
-            publishItem(conversationId, messageItem(entry.entry)!);
           } else if (
             event.kind === "invocation_terminal" ||
             event.kind === "terminal"
           ) {
-            const incomplete = entries.find(
-              (entry) => entry.kind === "message",
-            );
-            if (incomplete)
-              publishItem(conversationId, messageItem(incomplete)!);
             if (event.kind === "invocation_terminal" && event.usage) {
               current.usage.main += event.usage.totalTokens;
               current.usage.input += event.usage.input;
@@ -1598,6 +1619,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
           }
         } catch {
           current.failure = "persistence_failed";
+          current.failureId = undefined;
+          current.failureEvidence = undefined;
           current.status = "recovery_required";
           current.abort?.();
           throw new Error("persistence_failed");
@@ -1625,13 +1648,19 @@ export function createPiConversationCoordinator(options: Options = {}) {
       // that references it. Both share one identity: propagation, the owner
       // projection and audit all point at this failureId.
       let failureId: string | undefined;
+      let failureEvidence: PiFailureEvidence | undefined;
       let failureCommitted = true;
       let terminalCommitted = false;
       if (result.status === "failed") {
         try {
-          failureId = (
-            await failureFact(conversationId, result.failure.code, turnId)
-          ).failureId;
+          const core = await failureFact(
+            conversationId,
+            result.failure.code,
+            turnId,
+            { evidence: result.failure.evidence },
+          );
+          failureId = core.failureId;
+          failureEvidence = core.evidence;
           result = { ...result, failure: { ...result.failure, failureId } };
           // The turn observed this failure, so the coordinator records the
           // evidence. The Gateway records its own separately, and a
@@ -1650,11 +1679,14 @@ export function createPiConversationCoordinator(options: Options = {}) {
           // owner requires recovery and records the evidence gap instead of
           // publishing a terminal for a fact that was never written.
           failureId = undefined;
+          failureEvidence = undefined;
           failureCommitted = false;
         }
       }
       if (!failureCommitted) {
         current.failure = "persistence_failed";
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
         current.status = "recovery_required";
         result = persistenceFailure();
         recordPiRuntimeAudit({
@@ -1680,6 +1712,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
                 ? {
                     failure: result.failure.code,
                     ...(failureId ? { failureId } : {}),
+                    ...(failureEvidence ? { failureEvidence } : {}),
                   }
                 : {}),
             },
@@ -1688,6 +1721,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
           terminalCommitted = true;
         } catch {
           current.failure = "persistence_failed";
+          current.failureId = undefined;
+          current.failureEvidence = undefined;
           current.status = "recovery_required";
           result = persistenceFailure();
         }
@@ -1698,8 +1733,36 @@ export function createPiConversationCoordinator(options: Options = {}) {
             : result.status === "failed"
               ? "failed"
               : "idle";
+      if (
+        result.status === "failed" &&
+        failureId &&
+        result.failure.failureId === failureId
+      ) {
+        current.failureId = failureId;
+        current.failureEvidence = failureEvidence;
+      } else {
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
+      }
       if (result.status === "failed") {
         current.failure ||= result.failure.code;
+        appendRuntimeLog({
+          level: "error",
+          scope: "system",
+          component: "pi-conversation",
+          operation: "turn",
+          stage: "failed",
+          conversationId,
+          turnId,
+          failureId,
+          message: "Pi conversation turn failed.",
+          details: {
+            code: current.failure,
+            ...(current.httpFailure
+              ? { httpFailure: current.httpFailure }
+              : {}),
+          },
+        });
         if (
           [
             "recovery_required",
@@ -1718,6 +1781,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
         current.navigationTarget = undefined;
         current.definitions = [];
       }
+      current.streamingItem = undefined;
+      current.streamingThought = undefined;
       session.dispose();
       // The turn reached a durable terminal, so the consumed active budget is
       // checkpointed exactly once. A turn that ended in recovery records no
@@ -1780,6 +1845,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
     text: string,
     authorizeLocalNetwork?: LocalNetworkAuthorizer,
     navigationTarget?: WorkflowCallControl["target"],
+    onAdmitted?: (itemId: string) => void,
   ) {
     const current = idle(conversationId);
     // Bind this interaction once; a validator can only retain its original window.
@@ -1823,6 +1889,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
     current.status = "busy";
     current.abort = () => controller.abort();
     current.failure = undefined;
+    current.failureId = undefined;
+    current.failureEvidence = undefined;
+    current.httpFailure = undefined;
     current.composerError = undefined;
     emit(conversationId, ["control"]);
     try {
@@ -1850,7 +1919,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       checkPreflight();
       await authorizeModel(conversationId, model, authorizeLocalNetwork);
       checkPreflight();
-      const native = await workspace(conversationId);
+      current.skills = await skillSession(conversationId);
+      const native = await workspace(conversationId, current.skills);
       checkPreflight();
       const accepted: {
         ref: string;
@@ -1897,6 +1967,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
             current.navigationTarget,
           )
         : [];
+      if (model.policy.supportsTools && current.skills)
+        current.definitions.push(current.skills.definition);
       checkPreflight();
       if (
         accepted.some((resource) => resource.kind === "snapshot") &&
@@ -1911,6 +1983,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         current.definitions,
         anySignal(controller.signal, leaseOf.get(conversationId)?.signal) ??
           controller.signal,
+        model,
       );
       current.frozen = await frozenFacts(
         conversationId,
@@ -1928,6 +2001,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         options.root,
       );
       checkPreflight();
+      const userItemId = id("user");
       const admission = await admitPiConversationTurn(
         ref(conversationId),
         {
@@ -1938,7 +2012,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
           },
           entries: [
             {
-              entryId: id("user"),
+              entryId: userItemId,
               kind: "message",
               payload: json({ role: "user", text, resources: accepted }),
             },
@@ -1958,11 +2032,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
       admittedTurnId = turnId;
       current.sendAdmissionRevision += 1;
       drafts.delete(conversationId);
+      onAdmitted?.(userItemId);
       emit(conversationId, ["resources"]);
-      for (const entry of admission.entries) {
-        const item = messageItem(entry);
-        if (item) publishItem(conversationId, item);
-      }
+      publishEntries(conversationId, admission.entries);
       checkPreflight();
       const started = await startRuntime(conversationId, turnId, model, tools);
       const abortRuntime = started.abort;
@@ -1996,6 +2068,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       } else {
         current.status = "failed";
         current.failure = "admission_failed";
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
         setComposerError(conversationId, "pi_conversation_action_failed");
       }
       emit(conversationId, ["control"]);
@@ -2020,6 +2094,9 @@ export function createPiConversationCoordinator(options: Options = {}) {
     const controller = new Controller();
     current.abort = () => controller.abort();
     current.failure = undefined;
+    current.failureId = undefined;
+    current.failureEvidence = undefined;
+    current.httpFailure = undefined;
     current.status = "busy";
     emit(conversationId, ["control"]);
     const turnId = id("compaction");
@@ -2033,6 +2110,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
       );
       await authorizeModel(conversationId, model, authorizeLocalNetwork);
       if (controller.signal.aborted) throw new Error("pi_send_canceled");
+      current.skills = await skillSession(conversationId);
       const frozen = await frozenFacts(
         conversationId,
         turnId,
@@ -2056,6 +2134,8 @@ export function createPiConversationCoordinator(options: Options = {}) {
       await releaseLease(conversationId, false);
       if (controller.signal.aborted) {
         current.failure = undefined;
+        current.failureId = undefined;
+        current.failureEvidence = undefined;
         current.status = "idle";
         return;
       }
@@ -2156,7 +2236,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
         return;
       }
       if (result.status !== "permission_required") {
-        const entry = await fact(
+        await fact(
           conversationId,
           "tool_result",
           {
@@ -2168,7 +2248,6 @@ export function createPiConversationCoordinator(options: Options = {}) {
           },
           turnId,
         );
-        publishItem(conversationId, messageItem(entry.entry)!);
       }
       current.pending = current.pending.flatMap((item) =>
         item === pending ? (renewed ? [renewed] : []) : [item],
@@ -2269,11 +2348,20 @@ export function createPiConversationCoordinator(options: Options = {}) {
     } catch {
       current.status = "recovery_required";
       current.failure = "persistence_failed";
+      current.failureId = undefined;
+      current.failureEvidence = undefined;
       await releaseLease(conversationId, false);
     } finally {
       if (!runtimeOwnsAbort) current.abort = undefined;
       emit(conversationId, ["control", "permission"]);
     }
+  }
+
+  function setAutoApprovePermissions(conversationId: string, enabled: boolean) {
+    updatePiConversationMetadata(conversationId, {
+      autoApprove: enabled === true,
+    });
+    emit(conversationId, ["permission", "control"]);
   }
   async function title(
     conversationId: string,
@@ -2560,13 +2648,29 @@ export function createPiConversationCoordinator(options: Options = {}) {
     await result;
   }
 
-  async function workspace(conversationId: string) {
+  async function skillSession(conversationId: string) {
+    if (options.definitions && !options.skillRoots) return;
+    return createPiSkillSession({
+      owner: ref(conversationId),
+      root: options.root,
+      skillRoots: options.skillRoots,
+      python: state(conversationId).skillPython,
+      workspace: joinPath(
+        piOwnerPaths(ref(conversationId), options.root).dir,
+        "workspace",
+      ),
+      commit: (activation, turnId) =>
+        fact(conversationId, "skill_activation", activation, turnId),
+    });
+  }
+  async function workspace(conversationId: string, skills?: PiSkillSession) {
     const ownerRoot = piOwnerPaths(ref(conversationId), options.root).dir;
     const workspaceRoot = joinPath(ownerRoot, "workspace");
     await ensureRuntimeDirectoryStrict(workspaceRoot);
     return createPiTrustedNativeExecution({
       workspaceRoot,
       ownerRoot,
+      resolveSkill: skills?.resolve,
       mode: "trusted",
     });
   }
@@ -2659,11 +2763,15 @@ export function createPiConversationCoordinator(options: Options = {}) {
     if (assessment.hasHolds) {
       current.status = "recovery_required";
       current.failure = "owner_recovery_hold";
+      current.failureId = undefined;
+      current.failureEvidence = undefined;
     } else if (current.status === "recovery_required") {
       // Cleared holds restore the owner to its canonical resting state; the
       // next real prompt is a new foreground turn, not an automatic resume.
       current.status = "idle";
       current.failure = undefined;
+      current.failureId = undefined;
+      current.failureEvidence = undefined;
     }
     emit(conversationId, ["control", "navigation", "details"]);
     return {
@@ -2715,6 +2823,7 @@ export function createPiConversationCoordinator(options: Options = {}) {
     send,
     cancel,
     permission,
+    setAutoApprovePermissions,
     compact,
     rename,
     archive,

@@ -5,17 +5,26 @@ import {
 } from "../config/piRuntimeBuild";
 import { classifyPiEndpoint } from "../utils/endpoint";
 import { scanPiCredentialReferences } from "../shared/piCredentialReferenceScan";
-import { clonePiModelFacts as clone } from "../shared/piModelMetadata";
+import {
+  clonePiModelFacts as clone,
+  PI_MODEL_REASONING_LEVELS,
+} from "../shared/piModelMetadata";
 import {
   PI_API_AUTH_VARIANTS,
   PI_PROVIDER_EXECUTION_APIS,
   type PiExecutionApi,
 } from "../shared/piProviderContract";
-import type { PiCatalog, PiCatalogModel } from "./piModelCatalog";
+import {
+  loadedPiChatGPTModels,
+  type loadPiSelectionCatalog,
+  type PiCatalog,
+  type PiCatalogModel,
+} from "./piModelCatalog";
 import { commitPiCredentialChange } from "./piCredentialStore";
 import type {
   PiConnectionRemoval,
   PiCredentialMetadata,
+  PiCustomModelDeclaration,
   PiModelAvailability,
   PiModelConfiguration,
   PiModelKnowledge,
@@ -35,6 +44,7 @@ export type {
   PiAuthVariant,
   PiApiDialect,
   PiConnectionRemoval,
+  PiCustomModelDeclaration,
   PiModelAvailability,
   PiModelConfiguration,
   PiProviderConnection,
@@ -44,20 +54,13 @@ export type {
   PiModelSelectionSnapshot,
 } from "../shared/piProviderContract";
 
-export const PI_REASONING_LEVELS = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+export const PI_REASONING_LEVELS = PI_MODEL_REASONING_LEVELS;
 
 const PI_DEFAULT_KEYS = [
   "global",
   "conversation",
   "skillRun",
+  "subagent",
   "auxiliary",
 ] as const;
 
@@ -123,7 +126,85 @@ function isReasoning(value: unknown): value is PiReasoningLevel {
   return PI_REASONING_LEVELS.includes(value as PiReasoningLevel);
 }
 
+function positiveSafeInt(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
+    throw new Error(`Invalid Pi custom model ${field}`);
+  return value;
+}
+
+function normalizeCustomModelDeclaration(
+  raw: PiCustomModelDeclaration,
+): PiCustomModelDeclaration {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error("Invalid Pi custom model declaration");
+  const name = text(raw.name);
+  if (name.length > 256) throw new Error("Invalid Pi custom model name");
+  const contextWindow = positiveSafeInt(raw.contextWindow, "contextWindow");
+  const maxTokens = positiveSafeInt(raw.maxTokens, "maxTokens");
+  if (
+    !Array.isArray(raw.input) ||
+    !raw.input.length ||
+    !raw.input.every((item) => item === "text" || item === "image")
+  )
+    throw new Error("Invalid Pi custom model input");
+  const input = [...new Set(raw.input)] as ("text" | "image")[];
+  if (!input.includes("text"))
+    throw new Error("Pi custom model input must include text");
+  if (typeof raw.supportsTools !== "boolean")
+    throw new Error("Invalid Pi custom model supportsTools");
+  if (
+    !Array.isArray(raw.reasoning) ||
+    !raw.reasoning.length ||
+    !raw.reasoning.every((item) => isReasoning(item))
+  )
+    throw new Error("Invalid Pi custom model reasoning");
+  const reasoningSet = new Set<PiReasoningLevel>(raw.reasoning);
+  const reasoning = PI_REASONING_LEVELS.filter((level) =>
+    reasoningSet.has(level),
+  );
+  return {
+    ...(name ? { name } : {}),
+    contextWindow,
+    maxTokens,
+    input,
+    supportsTools: raw.supportsTools,
+    reasoning,
+  };
+}
+
+function customCatalogModelOf(
+  connection: PiProviderConnection,
+  modelId: string,
+  custom: PiCustomModelDeclaration,
+  target: Target,
+): PiCatalogModel {
+  return {
+    provider: connection.provider,
+    id: modelId,
+    name: custom.name || modelId,
+    api: target.api,
+    baseUrl: target.baseUrl,
+    contextWindow: custom.contextWindow,
+    maxTokens: custom.maxTokens,
+    input: [...custom.input],
+    supportsTools: custom.supportsTools,
+    reasoning: [...custom.reasoning],
+    source: "retained",
+    type: "chat",
+    availability: "available",
+    authVariants: [connection.authVariant],
+    knowledge: {
+      context: "known",
+      output: "known",
+      input: "known",
+      tools: custom.supportsTools ? "known" : "unsupported",
+      reasoning: "known",
+    },
+  };
+}
+
 type CatalogLike = Pick<PiCatalog, "models">;
+type SelectionCatalog = Awaited<ReturnType<typeof loadPiSelectionCatalog>>;
 
 function deepFreeze<T>(value: T): T {
   if (!value || typeof value !== "object") return value;
@@ -263,8 +344,20 @@ function readPersistedConnectionBinding(
 }
 
 /** The identity a card's admitted description is bound to. */
-function descriptionIdentity(model: PiCatalogModel): string {
-  return [model.provider, model.id, model.api, model.baseUrl].join("\n");
+function descriptionIdentity(model: PiCatalogModel, custom = false): string {
+  if (!custom)
+    return [model.provider, model.id, model.api, model.baseUrl].join("\n");
+  return [
+    model.provider,
+    model.id,
+    model.api,
+    model.baseUrl,
+    model.contextWindow,
+    model.maxTokens,
+    model.input.join(","),
+    model.supportsTools ? "1" : "0",
+    model.reasoning.join(","),
+  ].join("\n");
 }
 
 /**
@@ -278,8 +371,9 @@ function resolveModelBinding(args: {
   previous?: PiModelConfiguration;
   model?: PiCatalogModel;
   target?: Target;
+  custom?: boolean;
 }): ModelBinding | undefined {
-  const { raw, previous, model, target } = args;
+  const { raw, previous, model, target, custom } = args;
   const kept =
     previous?.binding ||
     (raw.binding ? readPersistedModelBinding(raw.binding) : undefined);
@@ -295,11 +389,14 @@ function resolveModelBinding(args: {
     model.baseUrl !== target.baseUrl
   )
     return persisted;
-  const description = savedDescription(model, kept?.model);
+  const description = custom
+    ? retainedModel(model)
+    : savedDescription(model, kept?.model);
   return {
     revision:
       kept?.model &&
-      descriptionIdentity(kept.model) === descriptionIdentity(description)
+      descriptionIdentity(kept.model, custom) ===
+        descriptionIdentity(description, custom)
         ? kept.revision
         : Math.max(MODEL_BINDING_REVISION, (kept?.revision || 0) + 1),
     model: description,
@@ -526,15 +623,28 @@ function normalizeModelConfiguration(
     throw new Error("Invalid Pi reasoning level");
   const connection = options.connection;
   const modelId = text(raw.modelId);
+  const customModel = raw.customModel
+    ? normalizeCustomModelDeclaration(raw.customModel)
+    : undefined;
+  if (customModel && connection?.authVariant === "chatgpt")
+    throw new Error(
+      "ChatGPT connections do not accept custom model declarations",
+    );
+  const target = connection ? configuredTarget(connection) : undefined;
+  if (customModel && connection && !target)
+    throw new Error("Pi connection has no target for custom model");
   const model =
-    options.catalog && connection
-      ? findPiCatalogModel(options.catalog, connection, modelId)
-      : undefined;
+    customModel && connection && target && modelId
+      ? customCatalogModelOf(connection, modelId, customModel, target)
+      : options.catalog && connection
+        ? findPiCatalogModel(options.catalog, connection, modelId)
+        : undefined;
   const binding = resolveModelBinding({
     raw,
     previous: options.previous,
     model,
-    target: connection ? configuredTarget(connection) : undefined,
+    target,
+    custom: !!customModel,
   });
   return {
     id,
@@ -542,6 +652,7 @@ function normalizeModelConfiguration(
     modelId,
     enabled: raw.enabled === true,
     reasoning: raw.reasoning,
+    ...(customModel ? { customModel } : {}),
     ...(binding ? { binding } : {}),
   };
 }
@@ -645,11 +756,13 @@ export function upsertPiModelConfiguration(
   // bound to that same target in the same save. A directory refresh afterwards
   // can then only refresh facts, never move where this connection points.
   if (!configuredTarget(connection)) {
+    const modelForTarget = catalog
+      ? findPiCatalogModel(catalog, connection, text(raw.modelId)) ||
+        (raw.customModel ? publicTargetOf(catalog, connection) : undefined)
+      : undefined;
     const adopted = normalizeConnection(connection, {
       previous: connection,
-      model: catalog
-        ? findPiCatalogModel(catalog, connection, text(raw.modelId))
-        : undefined,
+      model: modelForTarget,
     });
     if (adopted.binding) {
       connection = adopted;
@@ -810,6 +923,21 @@ function effectiveModel(
   connection: PiProviderConnection,
   card: PiModelConfiguration,
 ): { model: PiCatalogModel; listed: boolean } | undefined {
+  if (card.customModel) {
+    if (connection.authVariant === "chatgpt") return undefined;
+    const target = configuredTarget(connection);
+    if (target) {
+      return {
+        model: customCatalogModelOf(
+          connection,
+          card.modelId,
+          card.customModel,
+          target,
+        ),
+        listed: false,
+      };
+    }
+  }
   const present = catalog.models.find(
     (entry) =>
       entry.provider === connection.provider && entry.id === card.modelId,
@@ -866,7 +994,10 @@ function mergeSavedFacts(
     merged.supportsTools = true;
     factBase = saved.provenance;
   }
-  if (isUnknown(listed.knowledge?.reasoning) && saved.reasoning.length > 0) {
+  if (
+    isUnknown(listed.knowledge?.reasoning) &&
+    saved.reasoning.some((level) => level !== "off")
+  ) {
     merged.reasoning = [...saved.reasoning];
     factBase = saved.provenance;
   }
@@ -983,7 +1114,7 @@ function unavailable(reason: string): PiModelAvailability {
 function resolveCard(
   state: PiProviderConfigurationState,
   card: PiModelConfiguration,
-  catalog: CatalogLike,
+  catalog: CatalogLike | SelectionCatalog,
   credentials: readonly Pick<PiCredentialMetadata, "id" | "kind">[],
   reasoningOverride?: PiReasoningLevel,
   modelIdOverride?: string,
@@ -1014,7 +1145,13 @@ function resolveCard(
     )
       return "Pi connection has no usable credential";
   }
-  const found = effectiveModel(catalog, connection, selected);
+  const found = effectiveModel(
+    "modelsFor" in catalog
+      ? { models: catalog.modelsFor(connection.provider, modelId) }
+      : catalog,
+    connection,
+    selected,
+  );
   if (!found) return "Pi model is absent from catalog";
   if (!hasPiModelCapabilities(found.model))
     return "Pi model has incomplete capabilities";
@@ -1151,6 +1288,7 @@ export function piModelConfigurationBindingIdentity(args: {
 export function listPiModelConfigurationChoices(
   args: {
     state?: PiProviderConfigurationState;
+    catalog?: CatalogLike;
     includeDisabled?: boolean;
   } = {},
 ): {
@@ -1175,17 +1313,32 @@ export function listPiModelConfigurationChoices(
     .map((card) => {
       const connection = connections.get(card.connectionId);
       const label = text(connection?.label);
-      const bound = connection ? boundModelOf(connection, card) : undefined;
+      const discovered =
+        args.catalog?.models ??
+        (connection?.authVariant === "chatgpt"
+          ? loadedPiChatGPTModels()
+          : undefined);
+      const bound =
+        connection && discovered
+          ? effectiveModel({ models: discovered }, connection, card)?.model
+          : connection
+            ? boundModelOf(connection, card)
+            : undefined;
+      const modelLabel = text(card.customModel?.name) || card.modelId;
       return {
         id: card.id,
         connectionId: card.connectionId,
         modelId: card.modelId,
-        label: label ? `${label} · ${card.modelId}` : card.modelId,
+        label: label ? `${label} · ${modelLabel}` : modelLabel,
         enabled: card.enabled,
         purposes: PI_DEFAULT_KEYS.filter(
           (key) => state.defaults[key]?.configurationId === card.id,
         ),
-        reasoning: bound ? supportedReasoningLevels(bound) : [],
+        reasoning: card.customModel
+          ? [...card.customModel.reasoning]
+          : bound
+            ? supportedReasoningLevels(bound)
+            : [],
       };
     });
 }
@@ -1361,27 +1514,50 @@ export function hasPiModelCapabilities(
   );
 }
 
+export function piWorkflowSelection(
+  options?: Record<string, unknown>,
+): PiSelection | undefined {
+  const id = options?.piConfigurationId;
+  const reasoning = options?.piReasoning;
+  if (id === undefined && reasoning === undefined) return undefined;
+  if (typeof id !== "string" || !id.trim())
+    throw new Error("Missing Pi model configuration");
+  if (reasoning !== undefined && !isReasoning(reasoning))
+    throw new Error("Invalid Pi reasoning level");
+  return { configurationId: id, reasoning };
+}
+
 /**
  * Freeze the model a selection names. Precedence is explicit run override,
  * saved owner selection, kind default, then general default. A missing
  * selection is a configuration error: neither a directory row nor the first
  * available card is ever chosen on the user's behalf.
  */
-export function resolvePiModelSelection(args: {
-  kind: "conversation" | "skillRun";
-  catalog: Pick<PiCatalog, "revision" | "models">;
-  credentials?: readonly Pick<PiCredentialMetadata, "id" | "kind">[];
-  explicit?: PiSelection;
-  ownerSelection?: PiSelection;
-}): PiModelSelectionSnapshot {
+export function resolvePiModelSelection(
+  args: {
+    catalog: Pick<PiCatalog, "revision" | "models"> | SelectionCatalog;
+    credentials?: readonly Pick<PiCredentialMetadata, "id" | "kind">[];
+  } & (
+    | { kind: "subagent"; parent: PiModelSelectionSnapshot }
+    | {
+        kind: "conversation" | "skillRun";
+        explicit?: PiSelection;
+        ownerSelection?: PiSelection;
+      }
+  ),
+): PiModelSelectionSnapshot {
   const state = loadPiProviderConfigurationState();
   const credentials = args.credentials || [];
-  const options = [
-    args.explicit,
-    args.ownerSelection,
-    state.defaults[args.kind],
-    state.defaults.global,
-  ];
+  if (args.kind === "subagent" && !state.defaults.subagent) return args.parent;
+  const options =
+    args.kind === "subagent"
+      ? [state.defaults.subagent]
+      : [
+          args.explicit,
+          args.ownerSelection,
+          state.defaults[args.kind],
+          state.defaults.global,
+        ];
   for (const option of options) {
     if (!option) continue;
     const card = state.configurations.find(
@@ -1398,7 +1574,8 @@ export function resolvePiModelSelection(args: {
       card,
       args.catalog,
       credentials,
-      option.reasoning,
+      option.reasoning ??
+        (args.kind === "subagent" ? args.parent.reasoning : undefined),
       option.modelId,
     );
     if (typeof resolved === "string") throw new Error(resolved);

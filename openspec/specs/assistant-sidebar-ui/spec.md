@@ -1182,6 +1182,30 @@ The shared virtual transcript renderer SHALL retain non-overlapping cached pages
 - **THEN** the callback SHALL revalidate those conditions before writing `scrollTop`
 - **AND** stale work SHALL leave the viewport unchanged.
 
+#### Scenario: History remains accessible during streaming
+
+- **GIVEN** an incremental update has moved the tail past a cached history page
+- **WHEN** the user scrolls into an unloaded range before or between cached pages
+- **THEN** the renderer SHALL request the missing history without requiring a fresh tail snapshot
+- **AND** newly rendered collapsible rows SHALL remain interactive.
+
+#### Scenario: Delayed scroll events do not resume following
+
+- **GIVEN** a user reading history is near the bottom after the content shrinks
+- **WHEN** a delayed scroll event reports the restored position without downward movement
+- **THEN** following SHALL remain disabled until the user scrolls down near the tail or explicitly returns to the bottom.
+
+#### Scenario: Upward wheel input precedes the scroll event
+
+- **WHEN** the user wheels upward from the tail while a bottom adjustment is pending
+- **THEN** the pending adjustment SHALL NOT override that input.
+
+#### Scenario: A hidden transcript becomes visible
+
+- **WHEN** a hidden transcript is shown and its rows can be measured
+- **THEN** hidden measurements SHALL NOT displace the visible reading position
+- **AND** the virtual layout SHALL retain fractional row heights when summing spacer distances.
+
 ### Requirement: ACP task drawer status axes SHALL be source-aware and localized
 
 ACP Chat and ACP Skills task drawers SHALL use the shared task status projection and shared Assistant status labels. ACP Skills SHALL show Backend and Apply axes for every task. ACP Chat SHALL show Backend and SHALL hide Apply. Presentation fallbacks SHALL NOT replace nullable `backendStatus` or `applyState` facts in owner-navigation publications.
@@ -1364,13 +1388,13 @@ When an active plan has non-terminal entries, the Plan region SHALL default to a
 
 ### Requirement: Transcript rows provide uncluttered hierarchy, message copy, and scroll-to-bottom navigation
 
-The shared transcript renderer SHALL omit redundant nested rounded-card chrome around rows while preserving `plain` mode (ungrouped single-line tool rows, hidden tool/workspace role headers, expanded thoughts) versus `bubble` mode (folding consecutive 2+ `tool-call` items into collapsible `tool-activity-group`, visible role headers, collapsed thoughts, directional bubbles). User and assistant messages SHALL expose a keyboard-focusable copy button, and scrolling away from the tail SHALL show a scroll-to-bottom control driven by existing stickiness state.
+The shared transcript renderer SHALL omit redundant nested rounded-card chrome around rows while preserving `plain` mode (ungrouped single-line tool rows, hidden tool/workspace role headers, collapsed thoughts) versus `bubble` mode (folding consecutive 2+ `tool-call` items into collapsible `tool-activity-group`, visible role headers, collapsed thoughts, directional bubbles). User and assistant messages SHALL expose a keyboard-focusable copy button, and scrolling away from the tail SHALL show a scroll-to-bottom control driven by existing stickiness state.
 
 #### Scenario: Plain and Bubble modes preserve functional display differences
 
 - **GIVEN** a transcript contains consecutive tool calls, a workspace activity row, a thought row, and assistant/user messages
 - **WHEN** rendered in `plain` mode
-- **THEN** each tool call renders as an individual flat one-line row without role-meta headers and thoughts default to expanded
+- **THEN** each tool call renders as an individual flat one-line row without role-meta headers and thoughts default to a collapsed preview
 - **AND** when switched to `bubble` mode, consecutive 2+ tool calls fold into one collapsible `tool-activity-group`, role metadata labels appear, and thoughts default to collapsed.
 
 #### Scenario: User copies a transcript message
@@ -1385,6 +1409,12 @@ The shared transcript renderer SHALL omit redundant nested rounded-card chrome a
 - **WHEN** the user scrolls upward away from the bottom
 - **THEN** the scroll-to-bottom control becomes visible
 - **AND** clicking it returns the viewport to the tail and hides the control.
+
+#### Scenario: Hidden content does not inflate the scroll range
+
+- **WHEN** the renderer estimates unmeasured tool rows and collapsed thoughts with long bodies
+- **THEN** estimates SHALL reflect their compact presentation and exclude hidden content
+- **AND** expanding a thought SHALL account for its visible body.
 
 ### Requirement: Assistant sidebar UI respects Gecko 115/140 compatibility and Zotero single-threaded performance
 
@@ -1403,3 +1433,46 @@ All Assistant sidebar pages, chrome components, popovers, transcript enhancement
 - **THEN** transcript action handling uses container-level delegation without allocating per-chunk listeners
 - **AND** non-transcript chrome regions, open/closed popovers, and focused composer textareas remain undisturbed with zero full-panel layout thrash.
 
+### Requirement: Transcript hides empty assistant/thought rows and deduplicates turn headers
+
+The shared transcript renderer SHALL omit empty non-streaming assistant messages (without revision metadata) and empty non-streaming thoughts with zero virtual-scroll height. Within one assistant turn (since the last user or system message), continuation assistant messages after an earlier visible assistant message SHALL omit repeated `Assistant` role and timestamp headers while keeping revision badges and per-message copy buttons accessible.
+
+#### Scenario: Hidden empty assistant and thought rows contribute zero virtual height
+
+- **GIVEN** a virtualized transcript page includes an empty or whitespace-only non-streaming assistant message or thought row between visible items
+- **WHEN** the transcript renders
+- **THEN** those empty rows are omitted from the DOM
+- **AND** they contribute zero virtual height without inserting inter-page spacers.
+
+#### Scenario: Continuation assistant messages omit repeated role headers within one turn
+
+- **GIVEN** a turn contains a user message followed by an assistant message, intervening thought or tool rows, and one or more subsequent assistant messages
+- **WHEN** rendered in `plain` or `bubble` mode
+- **THEN** the first visible assistant message displays its role and timestamp header
+- **AND** subsequent assistant messages in the same turn omit the repeated role and timestamp header while keeping their copy button (and revision badge when present) accessible
+- **AND** the first assistant message after a new user message displays its role header again.
+
+### Requirement: Transcript failure status uses shared presentation
+
+Transcript failure status SHALL use the shared localized summary rather than a raw failure code in the primary row. Detailed identifiers SHALL remain available through existing details or Dashboard views.
+
+#### Scenario: Model failure arrives after streamed output
+
+- **WHEN** a turn that streamed visible text ends with a failure
+- **THEN** the transcript shows the same localized failure summary as the owner status and Dashboard
+- **AND** unrelated Workspace regions and the existing transcript scroll position retain their DOM identity
+
+#### Scenario: Details exposes technical identifiers
+
+- **WHEN** the user opens failure details after seeing the primary explanation
+- **THEN** the details region exposes only sanitized technical identifiers
+- **AND** opening or closing details does not rebuild the transcript or unrelated chrome
+
+### Requirement: Failure updates preserve managed region identity
+
+Failure arrival, detail updates, retry settlement and repeated identical states SHALL update only the affected transcript item, owner status, banner or details region. They SHALL NOT rebuild toolbar, plan, hint, reply, drawers, other chrome or the transcript virtual list. Region signatures SHALL include only visible failure text and open state.
+
+#### Scenario: Repeated failure state does not recreate transcript
+
+- **WHEN** the same owner failure is projected again with unchanged visible text
+- **THEN** the transcript window and failure row are not cleared or rebuilt

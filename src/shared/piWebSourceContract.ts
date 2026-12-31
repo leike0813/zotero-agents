@@ -2,6 +2,8 @@
 // Web domain owner. This file holds only DTOs, the canonical curated source
 // catalog, and the service seam; it performs no network or preference access.
 
+export const PI_EXA_ORIGIN = "https://mcp.exa.ai";
+
 export type PiWebSourceKind =
   | "exa-mcp"
   | "tavily-mcp"
@@ -10,7 +12,8 @@ export type PiWebSourceKind =
   | "searxng"
   | "perplexity"
   | "openai-native"
-  | "anthropic-native";
+  | "anthropic-native"
+  | "deepseek-native";
 
 // Saved array order is the aggregate web_search priority. Only Exa is enabled
 // by default; every other source is explicit user opt-in.
@@ -116,6 +119,7 @@ type PiCuratedWebSource = {
   kind: PiWebSourceKind;
   label: string;
   enabledByDefault: boolean;
+  provider?: "deepseek" | "openai" | "anthropic";
 };
 
 export const PI_WEB_SOURCE_CATALOG: Record<string, PiCuratedWebSource> = {
@@ -139,12 +143,20 @@ export const PI_WEB_SOURCE_CATALOG: Record<string, PiCuratedWebSource> = {
   },
   "openai-native": {
     kind: "openai-native",
+    provider: "openai",
     label: "OpenAI Web Search",
     enabledByDefault: false,
   },
   "anthropic-native": {
     kind: "anthropic-native",
+    provider: "anthropic",
     label: "Anthropic Web Search",
+    enabledByDefault: false,
+  },
+  "deepseek-native": {
+    kind: "deepseek-native",
+    provider: "deepseek",
+    label: "DeepSeek Web Search",
     enabledByDefault: false,
   },
 };
@@ -160,6 +172,7 @@ export const PI_WEB_SOURCE_BILLABLE = new Set<PiWebSourceKind>([
   "perplexity",
   "openai-native",
   "anthropic-native",
+  "deepseek-native",
 ]);
 
 export const BRAVE_MCP_PACKAGE_VERSION = "2.1.4";

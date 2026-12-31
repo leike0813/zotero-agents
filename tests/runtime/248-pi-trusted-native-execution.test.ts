@@ -135,6 +135,125 @@ describe("Pi Trusted Native execution", function () {
     }
   });
 
+  it("restricts Skill reads and virtual searches to the activated inventory", async function () {
+    const root = await mkdtemp(join(tmpdir(), "pi-resource-"));
+    const pkg = await mkdtemp(join(tmpdir(), "pi-package-"));
+    await mkdir(join(pkg, "assets"));
+    await writeFile(join(pkg, "assets", "a b.txt"), "first\nneedle\n");
+    await writeFile(join(pkg, "assets", "hidden.txt"), "needle");
+    await writeFile(join(pkg, "assets", "ignored.txt"), "needle");
+    await writeFile(
+      join(pkg, "assets", "image.png"),
+      new Uint8Array([137, 80, 78, 71, 0]),
+    );
+    await writeFile(join(pkg, "assets", ".gitignore"), "ignored.txt");
+    await writeFile(join(pkg, ".gitignore"), "assets/private.txt");
+    await writeFile(join(pkg, "assets", "private.txt"), "needle");
+    await symlink(root, join(pkg, "escape"), directoryLinkType);
+    const native = await createPiTrustedNativeExecution({
+      mode: "restricted",
+      workspaceRoot: root,
+      ownerRoot: join(root, ".owner"),
+      resolveSkill: async (id) => {
+        if (id !== "demo") throw new Error("pi_skill_not_active");
+        return {
+          root: pkg,
+          checksum: "package",
+          files: [
+            ".gitignore",
+            "assets/private.txt",
+            "assets/a b.txt",
+            "assets/.gitignore",
+            "assets/ignored.txt",
+            "assets/image.png",
+            "escape/x",
+          ],
+        };
+      },
+    });
+    const tool = (name: string) =>
+      native.definitions.find((t) => t.name === name)!;
+    const uri = "skill://demo/assets/";
+    const ctx = { signal: new AbortController().signal, onUpdate: () => {} };
+    const read = await tool("read").execute(
+      { path: uri + "a%20b.txt", offset: 2, limit: 1 },
+      ctx,
+    );
+    assert.include(JSON.stringify(read.value), "needle");
+    assert.equal(
+      (await tool("read").execute({ path: uri + "image.png" }, ctx)).status,
+      "failed",
+    );
+    await expectFailure(
+      () => native.prepareStoredAttachment(uri + "a b.txt"),
+      /pi_skill_path_invalid/,
+    );
+    await expectFailure(
+      () => native.snapshotUserFiles([{ path: uri + "a b.txt" }]),
+      /pi_skill_path_invalid/,
+    );
+    await expectFailure(
+      () => native.commitGeneratedOutputs([{ stagedPath: uri + "a b.txt" }]),
+      /pi_skill_path_invalid/,
+    );
+    const found = await tool("grep").execute(
+      { path: "skill://demo/", pattern: "needle" },
+      ctx,
+    );
+    assert.deepEqual(
+      (found.value as { matches: { path: string }[] }).matches.map(
+        (m) => m.path,
+      ),
+      [uri + "a%20b.txt"],
+    );
+    for (const name of ["find", "ls"]) {
+      const result = await tool(name).execute(
+        { path: uri, pattern: "*.txt" },
+        ctx,
+      );
+      assert.include(JSON.stringify(result.value), uri + "a%20b.txt");
+      assert.notInclude(JSON.stringify(result.value), "hidden");
+      assert.notInclude(JSON.stringify(result.value), "private.txt");
+    }
+    for (const path of [
+      "skill://other/assets/a",
+      "skill://demo/escape/x",
+      ...[
+        "hidden.txt",
+        "../x",
+        "%252e%252e/x",
+        "%2Fsecret",
+        "C:/a",
+        "a?b",
+        "a#b",
+      ].map((p) => uri + p),
+    ])
+      assert.equal(
+        (await tool("read").execute({ path }, ctx)).status,
+        "failed",
+        path,
+      );
+    for (const name of ["write", "edit"])
+      assert.equal(
+        (
+          await tool(name).execute(
+            {
+              path: uri + "a b.txt",
+              content: "change",
+              oldText: "first",
+              newText: "change",
+            },
+            ctx,
+          )
+        ).status,
+        "failed",
+      );
+    assert.equal(
+      await readFile(join(pkg, "assets", "a b.txt"), "utf8"),
+      "first\nneedle\n",
+    );
+  });
+
   it("searches within limits without crossing links or ignored paths", async function () {
     const root = await mkdtemp(join(tmpdir(), "pi-native-search-"));
     await writeFile(join(root, ".gitignore"), "private.txt\n");
@@ -156,6 +275,18 @@ describe("Pi Trusted Native execution", function () {
         onUpdate: () => undefined,
       });
     };
+    const { default: Ajv2020 } = await import("ajv/dist/2020");
+    const ajv = new Ajv2020({ strict: false });
+    for (const [name, limit] of [
+      ["grep", 128],
+      ["find", 256],
+    ] as const) {
+      const validate = ajv.compile(
+        native.definitions.find((item) => item.name === name)!.schema,
+      );
+      assert.isFalse(validate({ pattern: "x".repeat(limit + 1) }));
+      assert.isTrue(validate({ pattern: "x".repeat(limit) }));
+    }
     const found = await call("find", { pattern: "*.txt" });
     assert.deepInclude(found.value as object, { paths: ["public.txt"] });
     const recursive = await call("find", { pattern: "**/*.txt" });
@@ -316,10 +447,13 @@ describe("Pi Trusted Native execution", function () {
   });
 
   it("commits bounded staged text and discards an interrupted output", async function () {
-    const root = await mkdtemp(join(tmpdir(), "pi-native-text-"));
+    const base = await mkdtemp(join(tmpdir(), "pi-native-text-"));
+    const ownerRoot = join(base, "owner");
+    const root = join(ownerRoot, "workspace");
+    await mkdir(root, { recursive: true });
     const native = await createPiTrustedNativeExecution({
       workspaceRoot: root,
-      ownerRoot: join(root, ".owner"),
+      ownerRoot,
       mode: "restricted",
     });
     const output = await native.beginGeneratedTextOutput(".ndjson");
@@ -336,26 +470,60 @@ describe("Pi Trusted Native execution", function () {
     await interrupted.append("unfinished");
     await interrupted.discard();
     await interrupted.discard();
+    assert.deepEqual(
+      await readdir(join(ownerRoot, "staging")).catch(() => []),
+      [],
+    );
     const manifest = await readFile(
-      join(root, ".owner", "managed-files.json"),
+      join(ownerRoot, "managed-files.json"),
       "utf8",
     );
     assert.notInclude(manifest, "unfinished");
   });
 
-  it("commits generated output into an owner path and rejects an escaping stage", async function () {
-    const root = await mkdtemp(join(tmpdir(), "pi-native-generated-"));
+  it("rejects a linked staging directory before creating a generated file", async function () {
+    const ownerRoot = await mkdtemp(join(tmpdir(), "pi-native-linked-"));
+    const workspaceRoot = join(ownerRoot, "workspace");
+    await mkdir(workspaceRoot);
+    await symlink(workspaceRoot, join(ownerRoot, "staging"), directoryLinkType);
+    const native = await createPiTrustedNativeExecution({
+      workspaceRoot,
+      ownerRoot,
+      mode: "restricted",
+    });
+    await expectFailure(
+      () => native.beginGeneratedTextOutput(".ndjson"),
+      /pi_path_link_unverified/,
+    );
+    assert.deepEqual(await readdir(workspaceRoot), []);
+  });
+
+  it("commits generated output from sibling private staging and rejects other sources", async function () {
+    const base = await mkdtemp(join(tmpdir(), "pi-native-generated-"));
+    const ownerRoot = join(base, "owner");
+    const root = join(ownerRoot, "workspace");
+    await mkdir(root, { recursive: true });
+    await mkdir(join(ownerRoot, "staging"));
     const outside = await mkdtemp(join(tmpdir(), "pi-native-outside-"));
-    const stagedPath = join(root, "draft.md");
+    const stagedPath = join(ownerRoot, "staging", "draft.md");
     await writeFile(stagedPath, "generated");
     const native = await createPiTrustedNativeExecution({
       workspaceRoot: root,
-      ownerRoot: join(root, ".owner"),
+      ownerRoot,
       mode: "restricted",
     });
     const committed = await native.commitGeneratedOutputs([{ stagedPath }]);
     assert.lengthOf(committed, 1);
-    assert.include(committed[0], join(root, ".owner", "files"));
+    assert.include(committed[0], join(ownerRoot, "files"));
+    assert.equal(await readFile(committed[0], "utf8"), "generated");
+    await writeFile(join(root, "workspace-draft.md"), "workspace");
+    await expectFailure(
+      () =>
+        native.commitGeneratedOutputs([
+          { stagedPath: join(root, "workspace-draft.md") },
+        ]),
+      /pi_path_outside_workspace/,
+    );
     try {
       await native.commitGeneratedOutputs([
         { stagedPath: join(outside, "escape.md") },
@@ -364,6 +532,18 @@ describe("Pi Trusted Native execution", function () {
     } catch (error) {
       assert.include(String(error), "pi_path_");
     }
+    await symlink(
+      outside,
+      join(ownerRoot, "staging", "linked"),
+      directoryLinkType,
+    );
+    await expectFailure(
+      () =>
+        native.commitGeneratedOutputs([
+          { stagedPath: join(ownerRoot, "staging", "linked", "escape.md") },
+        ]),
+      /pi_path_link_unverified/,
+    );
   });
 
   it("runs Shell with a replacement environment and returns bounded output evidence", async function () {
@@ -371,6 +551,9 @@ describe("Pi Trusted Native execution", function () {
     const existingChromeUtils = (globalThis as { ChromeUtils?: unknown })
       .ChromeUtils;
     let launch: Record<string, unknown> | undefined;
+    let stdin = "";
+    let closed = false;
+    let exitCode = 0;
     try {
       (globalThis as { ChromeUtils?: unknown }).ChromeUtils = {
         importESModule: () => ({
@@ -379,6 +562,14 @@ describe("Pi Trusted Native execution", function () {
               launch = args;
               let read = false;
               return {
+                stdin: {
+                  write: async (text: string) => {
+                    stdin += text;
+                  },
+                  close: async () => {
+                    closed = true;
+                  },
+                },
                 stdout: {
                   readString: async () => {
                     if (read) return "";
@@ -387,17 +578,45 @@ describe("Pi Trusted Native execution", function () {
                   },
                 },
                 stderr: { readString: async () => "" },
-                wait: async () => ({ exitCode: 0 }),
+                wait: async () => ({ exitCode }),
                 kill: () => undefined,
               };
             },
           },
         }),
       };
+      const python = {
+        executable: join(root, "env", "python"),
+        skillRoot: join(root, "my skill"),
+      };
       const native = await createPiTrustedNativeExecution({
         workspaceRoot: root,
         ownerRoot: join(root, ".owner"),
         mode: "trusted",
+        python,
+        resolveSkill: async (id) => {
+          if (id === "missing-python")
+            return {
+              root: python.skillRoot,
+              checksum: "py",
+              files: [],
+              needsPython: true,
+            };
+          if (id === "declared")
+            return {
+              root: python.skillRoot,
+              checksum: "py",
+              files: [],
+              python: python.executable,
+              needsPython: true,
+            };
+          if (id !== "non-python") throw new Error("pi_skill_not_active");
+          return {
+            root: join(root, "other package"),
+            checksum: "js",
+            files: ["tool.js"],
+          };
+        },
       });
       const shell = native.definitions.find((item) => item.name === shellName)!;
       const execution = await shell.execute(
@@ -406,6 +625,10 @@ describe("Pi Trusted Native execution", function () {
       );
       assert.equal(execution.status, "completed");
       assert.equal(launch?.environmentAppend, false);
+      assert.include(launch?.environment as object, {
+        ZOTERO_SKILL_PYTHON: python.executable,
+        ZOTERO_SKILL_ROOT: python.skillRoot,
+      });
       assert.deepEqual(
         (launch?.arguments as string[]).slice(0, 2),
         process.platform === "win32"
@@ -414,6 +637,77 @@ describe("Pi Trusted Native execution", function () {
       );
       assert.notProperty(launch?.environment as object, "OPENAI_API_KEY");
       assert.include((execution.value as { text: string }).text, "hello");
+      assert.isFalse(closed);
+      const bound = {
+        command: "echo 'skill://literal/example'",
+        skill: "non-python",
+      };
+      const declared = { ...bound, skill: "declared" };
+      const approved = await shell.classify(declared);
+      const approvedContext = {
+        signal: new AbortController().signal,
+        onUpdate: () => {},
+        authorizedKeys: approved.authorizationKeys,
+      };
+      assert.equal(
+        (await shell.execute(declared, approvedContext)).status,
+        "completed",
+      );
+      assert.include(launch?.environment as object, {
+        ZOTERO_SKILL_PYTHON: python.executable,
+        ZOTERO_SKILL_ROOT: python.skillRoot,
+      });
+      assert.equal(
+        (await shell.execute(bound, approvedContext)).status,
+        "failed",
+      );
+      assert.equal(
+        (
+          await shell.execute(
+            { ...bound, skill: "missing-python" },
+            approvedContext,
+          )
+        ).status,
+        "failed",
+      );
+      const claims = await shell.classify(bound);
+      const ctx = {
+        signal: new AbortController().signal,
+        onUpdate: () => {},
+        authorizedKeys: claims.authorizationKeys,
+      };
+      assert.equal((await shell.execute(bound, ctx)).status, "completed");
+      assert.include(launch?.environment as object, {
+        ZOTERO_SKILL_ROOT: join(root, "other package"),
+      });
+      assert.notProperty(launch?.environment as object, "ZOTERO_SKILL_PYTHON");
+      assert.include(launch?.arguments as string[], bound.command);
+      assert.equal(
+        (await shell.execute({ ...bound, skill: "missing" }, ctx)).status,
+        "failed",
+      );
+      if (shellName === "powershell") {
+        const command =
+          "$data = @'\n" + '"文"'.repeat(12000) + "\n'@\n$data.Length";
+        const long = await shell.execute(
+          { command },
+          { signal: new AbortController().signal, onUpdate: () => undefined },
+        );
+        assert.equal(long.status, "completed");
+        assert.isBelow((launch?.arguments as string[]).join(" ").length, 32767);
+        assert.equal(stdin, command);
+        assert.isTrue(closed);
+      }
+      exitCode = 7;
+      const failed = await shell.execute(
+        { command: "exit 7" },
+        { signal: new AbortController().signal, onUpdate: () => undefined },
+      );
+      assert.equal(failed.code, "pi_shell_exit_nonzero");
+      assert.include(failed.details as object, {
+        exitCode: 7,
+        text: "hello\n",
+      });
     } finally {
       (globalThis as { ChromeUtils?: unknown }).ChromeUtils =
         existingChromeUtils;
@@ -631,6 +925,70 @@ describe("Pi Trusted Native execution", function () {
       { signal: new AbortController().signal, onUpdate: () => undefined },
     );
     assert.deepInclude(again.value as object, { text: "hello snapshot" });
+  });
+
+  it("restricts native tools to public workspace files when workspaceOnly is enabled", async function () {
+    const base = await mkdtemp(join(tmpdir(), "pi-native-workspace-only-"));
+    const root = join(base, "workspace");
+    const ownerRoot = join(root, ".owner");
+    await mkdir(root);
+    const source = join(base, "source.txt");
+    await writeFile(source, "snapshot\n");
+    const native = await createPiTrustedNativeExecution({
+      workspaceRoot: root,
+      ownerRoot,
+      mode: "restricted",
+      workspaceOnly: true,
+    });
+    const tool = (name: string) =>
+      native.definitions.find((item) => item.name === name)!;
+    const context = {
+      signal: new AbortController().signal,
+      onUpdate: () => undefined,
+    };
+    const call = async (name: string, args: Record<string, unknown>) => {
+      await tool(name).classify(args as never);
+      return tool(name).execute(args as never, context);
+    };
+    try {
+      const [snapshot] = await native.snapshotUserFiles([{ path: source }]);
+      for (const [name, args] of [
+        ["write", { path: "a.txt", content: "ok" }],
+        ["read", { path: "a.txt" }],
+        ["edit", { path: "a.txt", edits: [{ oldText: "ok", newText: "yes" }] }],
+        ["grep", { pattern: "yes" }],
+        ["find", { pattern: "*.txt" }],
+        ["ls", {}],
+      ] as const)
+        assert.equal((await call(name, args)).status, "completed", name);
+      for (const [name, args] of [
+        ["read", { path: "skill://demo/asset.txt" }],
+        ["read", { path: snapshot.ref }],
+        ["read", { path: snapshot.path }],
+        ["write", { path: snapshot.path, content: "blocked" }],
+        [
+          "edit",
+          {
+            path: snapshot.path,
+            edits: [{ oldText: "snapshot", newText: "blocked" }],
+          },
+        ],
+        ["grep", { path: "skill://demo/", pattern: "needle" }],
+        ["ls", { path: snapshot.path }],
+      ] as const) {
+        await expectFailure(
+          () => tool(name).classify(args as never),
+          /pi_path_/,
+        );
+        assert.equal(
+          (await tool(name).execute(args as never, context)).status,
+          "failed",
+        );
+      }
+      assert.equal(await readFile(snapshot.path, "utf8"), "snapshot\n");
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   it("enforces combined snapshot limits with all-or-nothing preflight", async function () {

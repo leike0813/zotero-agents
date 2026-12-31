@@ -2,7 +2,7 @@
 
 ## 1. Install Official Workflow Packages
 
-The plugin itself contains no business logic. After installing the plugin, you first need to install the official workflow packages:
+The plugin itself contains no business logic. After installing the plugin, first install the official content package for workflows:
 
 1. Right-click any Zotero item → **Zotero Agents** → **📦 Install Official Workflow Packages**
 2. Wait for the download and installation to complete
@@ -10,9 +10,23 @@ The plugin itself contains no business logic. After installing the plugin, you f
 
 You can also install or update the official packages at any time from **Zotero → Settings → Zotero Agents**.
 
+Official content packages are distributed independently on the `stable` / `beta` / `dev` channels, and the plugin checks for updates at startup.
+
 ## 2. Configure a Backend
 
-### ACP Backend (Recommended)
+### Built-in Agent (Recommended)
+
+No local Agent CLI or separate backend service is required. The Built-in Agent connects to model services directly inside Zotero, using either your ChatGPT plan or an API key.
+
+1. Open **Zotero → Settings → Zotero Agents** and click **Open Built-in Agent Settings** (or **Tools → Backend Manager → Built-in Agent**)
+2. On **Get started**, choose **Use a ChatGPT plan** and complete browser sign-in and plan confirmation, or choose **Use a model service API key**, select the service, and save the API key
+3. Add a model if needed, choose the default model for conversations and Skill Runs, then close the settings window
+
+ChatGPT plan usage and model-provider charges apply to conversations, workflows, and connection tests.
+
+External backends remain available in Backend Manager:
+
+### ACP Backend
 
 Choose ACP if you already use a compatible agent. Check the preset’s installation and sign-in requirements before adding it in Backend Manager.
 
@@ -51,7 +65,17 @@ If you need persistent background execution or LAN sharing, you can [deploy Skil
 
 > For detailed operation instructions, see [Backend Manager](backends/backend-manager).
 
-## 3. Complete Workflow
+## 3. First Conversation and Workflow
+
+### Start your first conversation
+
+Open the sidebar from the toolbar or **Tools → Open Sidebar**. In **Conversations**, select **Zotero Agent**, choose a default model in the toolbar if needed, select an item, and ask about it. If no usable model is configured, click **Configure** to open Built-in Agent settings.
+
+### Run your first workflow
+
+Right-click a paper (or its `.md` attachment) → **Zotero Agents → Literature Analysis**. Before submitting, check the backend and model in the run settings. When no backend was explicitly chosen, workflows that support Built-in Agent prefer it if a usable model is available; saved or explicitly selected external backends remain available. If no usable model is available, open settings from the workflow and return without losing your draft. A complete run creates or updates four notes: **Digest**, **References**, **Citation Analysis**, and **Literature Score**.
+
+## 4. Complete Workflow
 
 Below is a complete end-to-end workflow. It is recommended to try each step in order. First, select a paper with a PDF attachment from your library.
 

@@ -79,9 +79,7 @@ async function turn(
     systemAllowedEffects: ["bounded-read"],
     authorizedEffects: ["bounded-read"],
     authorizedKeys: [],
-    maxCalls: 1,
     maxConcurrent: 1,
-    maxCost: 1,
   };
   const definitions = [
     ...createZoteroNativeToolDefinitions({ broker, workspace }),
@@ -469,7 +467,10 @@ describe("Pi Zotero Native Tool Catalog", function () {
       ).results[0];
       assert.equal(result.failure?.code, code);
       assert.equal(result.failure?.retryable, retryable);
-      assert.deepEqual(result.failure?.details, details);
+      if (code === "conflict") {
+        assert.deepInclude(result.failure?.details, details);
+        assert.include((result.failure?.details as any).suggestion, "cursor");
+      } else assert.deepEqual(result.failure?.details, details);
       assert.notInclude(JSON.stringify(result), "private");
     }
   });
@@ -819,9 +820,7 @@ describe("Pi Zotero Native Tool Catalog", function () {
         systemAllowedEffects: ["bounded-read"],
         authorizedEffects: ["bounded-read"],
         authorizedKeys: [],
-        maxCalls: 1,
         maxConcurrent: 1,
-        maxCost: 1,
       },
       runtimeCapability: {
         identity: "page",
@@ -844,6 +843,198 @@ describe("Pi Zotero Native Tool Catalog", function () {
     ).results[0];
     assert.equal(result.failure?.code, "resource_limited");
     assert.notInclude(JSON.stringify(result), "x".repeat(100));
+  });
+
+  it("maps an oversized library index page to resource_limited without losing effect certainty", async function () {
+    const page = (count: number) => {
+      const papers = Array.from({ length: count }, (_, index) => ({
+        paper_ref: `1:INDEX${String(index).padStart(3, "0")}`,
+        library_id: 1,
+        item_key: `INDEX${String(index).padStart(3, "0")}`,
+        title: "private-index-title-" + "x".repeat(700),
+        year: "2026",
+        item_type: "journalArticle",
+        creators: [],
+        tags: [],
+        collections: [],
+      }));
+      return {
+        libraryId: 1,
+        papers,
+        cursor: "0",
+        next_cursor: "",
+        has_more: false,
+        returned: papers.length,
+        total_papers: papers.length,
+        limit: papers.length,
+        index_hash: "sha256:" + "a".repeat(64),
+        page_hash: "sha256:" + "b".repeat(64),
+        pagination: {
+          papers: {
+            cursor: "0",
+            nextCursor: "",
+            hasMore: false,
+            returned: papers.length,
+            total: papers.length,
+            limit: papers.length,
+          },
+        },
+      };
+    };
+    const client = {
+      libraryIndex: {
+        getPage: async (request?: { limit?: number }) =>
+          page(request?.limit === 1 ? 1 : 100),
+      },
+    } as unknown as SynthesisClient;
+    const large = await turn(undefined, ["library_index.get"], () => client);
+    const largeResult = (
+      await large.gateway.executeBatch([
+        {
+          callId: "large-index",
+          name: "zotero_library_index_get",
+          arguments: { limit: 100 },
+        },
+      ])
+    ).results[0];
+    assert.equal(largeResult.status, "failed");
+    assert.equal(largeResult.failure?.code, "resource_limited");
+    assert.equal(largeResult.effectCertainty, "not_applicable");
+    assert.notInclude(JSON.stringify(largeResult), "private-index-title");
+
+    const small = await turn(undefined, ["library_index.get"], () => client);
+    const smallResult = (
+      await small.gateway.executeBatch([
+        {
+          callId: "small-index",
+          name: "zotero_library_index_get",
+          arguments: { limit: 1 },
+        },
+      ])
+    ).results[0];
+    assert.equal(smallResult.status, "completed");
+    assert.equal((smallResult.value as { returned: number }).returned, 1);
+  });
+
+  it("keeps a generated-output workspace claim only while cleanup is unresolved", async function () {
+    let generation = 0;
+    const owner = {
+      ...workspace,
+      outputResourceKey: "workspace:/generated-output-cleanup",
+      beginGeneratedTextOutput: async () => {
+        generation += 1;
+        const current = generation;
+        return {
+          append: async (_text: string) => undefined,
+          commit: async () => {
+            if (current === 1) throw new Error("private generated cause");
+            return {
+              path: "/owner/files/second.md",
+              sizeBytes: 2,
+              sha256: "sha256:second",
+            };
+          },
+          discard: async () => undefined,
+        };
+      },
+    };
+    const broker = createFailClosedZoteroHostCapabilityBroker({
+      library: {
+        exportAnnotations: async () => ({
+          format: "markdown",
+          annotations: [],
+          markdown: "generated",
+        }),
+      },
+    });
+    const controller = new AbortController();
+    const definitions = createZoteroNativeToolDefinitions({
+      broker,
+      workspace: owner as never,
+    });
+    const gateway = await freezePiToolGatewayTurn({
+      owner: { kind: "conversation", ownerId: "owner" },
+      turnId: "generated-output-cleanup",
+      definitions,
+      policy: {
+        mode: "interactive",
+        systemAllowedEffects: ["bounded-read", "workspace-mutation"],
+        authorizedEffects: ["bounded-read", "workspace-mutation"],
+        authorizedKeys: [],
+        maxConcurrent: 1,
+      },
+      runtimeCapability: {
+        identity: "generated-output-cleanup",
+        availableCapabilityIds: ["library.export_annotations"],
+      },
+      signal: controller.signal,
+      hooks: {
+        recordStarted: async () => undefined,
+        recordReceipt: async () => undefined,
+        recordPermission: async () => undefined,
+      },
+    });
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await gateway.executeBatch([
+        {
+          callId: "failed-export",
+          name: "zotero_library_export_annotations",
+          arguments: {
+            ref: { libraryId: 1, key: "ITEM0001" },
+            format: "markdown",
+          },
+        },
+        {
+          callId: "retry-export",
+          name: "zotero_library_export_annotations",
+          arguments: {
+            ref: { libraryId: 1, key: "ITEM0001" },
+            format: "markdown",
+          },
+        },
+      ]);
+      const failed = response.results[0];
+      assert.equal(failed.status, "failed");
+      assert.equal(failed.failure?.code, "internal_error");
+      assert.equal(failed.effectCertainty, "confirmed_none");
+      assert.notInclude(JSON.stringify(failed), "private generated cause");
+      assert.equal(response.results[1].status, "completed");
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const unresolved = {
+      ...owner,
+      outputResourceKey: "workspace:/generated-output-unresolved",
+      beginGeneratedTextOutput: async () => ({
+        append: async (_text: string) => undefined,
+        commit: async () => {
+          throw new Error("private generated cause");
+        },
+        discard: async () => {
+          throw new Error("pi_managed_cleanup_pending");
+        },
+      }),
+    };
+    const unresolvedResult = await createZoteroNativeToolDefinitions({
+      broker,
+      workspace: unresolved as never,
+    })
+      .find(
+        (definition) =>
+          definition.capabilityId === "library.export_annotations",
+      )!
+      .execute(
+        {
+          ref: { libraryId: 1, key: "ITEM0001" },
+          format: "markdown",
+        },
+        { signal: new AbortController().signal, onUpdate: () => undefined },
+      );
+    assert.equal(unresolvedResult.status, "failed");
+    assert.equal(unresolvedResult.code, "cleanup_pending");
+    assert.equal(unresolvedResult.effectCertainty, "unknown");
   });
 
   it("admits Native file delivery with a trusted owner workspace claim", async function () {
@@ -881,9 +1072,7 @@ describe("Pi Zotero Native Tool Catalog", function () {
         systemAllowedEffects: ["bounded-read", "workspace-mutation"],
         authorizedEffects: ["bounded-read", "workspace-mutation"],
         authorizedKeys: [],
-        maxCalls: 1,
         maxConcurrent: 1,
-        maxCost: 1,
       },
       hooks: {
         recordStarted: async () => undefined,
@@ -1496,9 +1685,7 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
         systemAllowedEffects: ["bounded-read", "zotero-mutation"],
         authorizedEffects: ["bounded-read", "zotero-mutation"],
         authorizedKeys: ["zotero-mutation:enhanced"],
-        maxCalls: 1,
         maxConcurrent: 1,
-        maxCost: 1,
       },
       runtimeCapability: {
         identity: "mutation-catalog",
@@ -1840,6 +2027,16 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
   it("rejects a combined logical list beyond the shared bound before any effect", async function () {
     const { calls, dependencies } = mutationDependencies();
     const tool = mutationTool(dependencies, "collection.update_membership");
+    const validate = new Ajv2020({ strict: false }).compile(tool.schema);
+    const collectionRef = { libraryId: 1, key: "COLL0001" };
+    assert.isFalse(validate({ collectionRef, add: [], remove: [] }));
+    assert.isTrue(
+      validate({
+        collectionRef,
+        add: [{ libraryId: 1, key: "ITEM0001" }],
+        remove: [],
+      }),
+    );
     const refs = (offset: number) =>
       Array.from({ length: 60 }, (_, index) => ({
         libraryId: 1,
@@ -1855,6 +2052,7 @@ describe("Pi Zotero Native Mutation Tool Catalog", function () {
     );
     assert.equal(result.status, "failed");
     assert.equal((result as { code: string }).code, "resource_limited");
+    assert.property((result as any).details, "suggestion");
     assert.equal(calls.identity, 0);
     assert.lengthOf(calls.results, 0);
   });
@@ -2134,9 +2332,7 @@ describe("Pi Zotero Native Navigation Tool Catalog", function () {
         systemAllowedEffects: ["host-control"],
         authorizedEffects: [],
         authorizedKeys: [],
-        maxCalls: 4,
         maxConcurrent: 1,
-        maxCost: 4,
       },
       runtimeCapability: {
         identity: "navigation",
@@ -2202,9 +2398,7 @@ describe("Pi Zotero Native Navigation Tool Catalog", function () {
         systemAllowedEffects: ["host-control"],
         authorizedEffects: [],
         authorizedKeys: [],
-        maxCalls: 1,
         maxConcurrent: 1,
-        maxCost: 1,
       },
       runtimeCapability: {
         identity: "hidden-navigation",

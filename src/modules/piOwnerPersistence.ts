@@ -38,6 +38,7 @@ import {
   upsertPiConversationCleanupReceipt,
   upsertPiSkillRunCleanupReceipt,
   upsertPiOwnerRegistry,
+  indexPiOperations,
   writePiConversationMetadata,
   type PiConversationCleanupReceipt,
   type PiSkillRunCleanupReceipt,
@@ -81,7 +82,7 @@ import type {
 } from "../workflows/types";
 import type { ZoteroHostMutationCallerScope } from "./zoteroHostMutationAuthority";
 import { record as recordPiRuntimeAudit } from "./piRuntimeAudit";
-import { joinPath } from "../utils/path";
+import { getBaseName, joinPath } from "../utils/path";
 
 export {
   getPiConversationCleanupReceipt,
@@ -158,6 +159,8 @@ function piSkillRunScalarsFor(
   if (!admission) return undefined;
   const counts = { user: 0, assistant: 0, tool: 0, thought: 0 };
   let status = "queued";
+  let applyState: PiSkillRunRegistryScalars["applyState"];
+  let applyError: string | undefined;
   let archived = false;
   const boundedStatus = (value: unknown) => {
     if (typeof value !== "string") return null;
@@ -171,6 +174,17 @@ function piSkillRunScalarsFor(
     } else if (entry.kind === "skill_run_outcome") {
       const result = payload.result as { status?: unknown } | undefined;
       status = boundedStatus(result?.status) ?? status;
+    } else if (entry.kind === "skill_run_apply_receipt") {
+      const value = payload.status;
+      if (
+        value === "claimed" ||
+        value === "succeeded" ||
+        value === "failed" ||
+        value === "skipped"
+      ) {
+        applyState = value;
+        applyError = boundedStatus(payload.code) ?? undefined;
+      }
     } else if (entry.kind === "skill_run_archive") {
       archived = true;
     } else if (entry.kind === "message") {
@@ -186,6 +200,8 @@ function piSkillRunScalarsFor(
     taskName: String(admission.taskName ?? ""),
     skillId: String(admission.skillId ?? ""),
     status,
+    applyState,
+    applyError,
     archived,
     counts,
   };
@@ -313,25 +329,28 @@ async function project(
       ref.kind === "skill_run"
         ? piSkillRunReservationFor(inspection)
         : undefined;
-    upsertPiOwnerRegistry({
-      ownerKind: ref.kind,
-      ownerId: ref.ownerId,
-      entryCount: inspection.entries.length,
-      lastSequence: inspection.entries.length,
-      updatedAt,
-      ...(skillRun ? { skillRun } : {}),
-      ...(reservation ? { reservation } : {}),
-    });
-    if (ref.kind === "conversation") {
-      insertPiConversationMetadata({
-        conversationId: ref.ownerId,
-        createdAt: inspection.header!.createdAt,
+    const conversation =
+      ref.kind === "conversation"
+        ? piConversationProjectionFor(inspection)
+        : undefined;
+    indexPiOperations(ref, inspection.entries, !updateIndex, () => {
+      upsertPiOwnerRegistry({
+        ownerKind: ref.kind,
+        ownerId: ref.ownerId,
+        entryCount: inspection.entries.length,
+        lastSequence: inspection.entries.length,
+        updatedAt,
+        ...(skillRun ? { skillRun } : {}),
+        ...(reservation ? { reservation } : {}),
       });
-      updatePiConversationProjection(
-        ref.ownerId,
-        piConversationProjectionFor(inspection),
-      );
-    }
+      if (conversation) {
+        insertPiConversationMetadata({
+          conversationId: ref.ownerId,
+          createdAt: inspection.header!.createdAt,
+        });
+        updatePiConversationProjection(ref.ownerId, conversation);
+      }
+    });
     return "ready";
   } catch {
     return "pending";
@@ -1172,13 +1191,70 @@ export type PiOwnerEvidenceReconciliation = {
   unresolved: PiUnresolvedOperation[];
 };
 
-/**
- * Reconcile original tool invocations against authoritative Broker evidence.
- * The Broker is observed, never invoked: a settled observation is appended as
- * a late canonical fact under the original invocation identity, and anything
- * that is running, unavailable, unbound or unreachable stays an unresolved
- * hold. No execution path is reachable from here, so no replay is possible.
- */
+// A synchronous traversal can only publish a private managed file. Neither
+// a missing receipt nor a timeout proves that the writer has stopped.
+async function reconcileFailedTraversal(
+  ref: PiOwnerRef,
+  root: string | undefined,
+  entries: readonly PiTranscriptEntry[],
+  { turnId, callId }: PiUnresolvedOperation,
+) {
+  const capabilityId = "library.traverse_items";
+  const facts = entries.filter(
+    (entry) =>
+      entry.turnId === turnId &&
+      (entry.payload as { callId?: string } | null)?.callId === callId,
+  );
+  const receipt = facts.find((entry) => entry.kind === "tool_call_receipt")
+    ?.payload as
+    | { capabilityId?: string; outcome?: string; effectCertainty?: string }
+    | undefined;
+  const result = facts.find((entry) => entry.kind === "tool_result")
+    ?.payload as { name?: string; status?: string; text?: string } | undefined;
+  if (
+    receipt?.capabilityId !== capabilityId ||
+    receipt.outcome !== "state_unknown" ||
+    receipt.effectCertainty !== "unknown" ||
+    result?.name !== "zotero_library_traverse_items" ||
+    result.status !== "state_unknown" ||
+    !result.text ||
+    facts.some((entry) => entry.kind === "tool_call_physical_evidence")
+  )
+    return false;
+  const dir = piOwnerPaths(ref, root).dir;
+  try {
+    if (JSON.parse(result.text)?.failure?.code !== "internal_error")
+      return false;
+    const staging = joinPath(dir, "staging");
+    const children: string[] = await listRuntimeChildrenStrict(dir);
+    if (
+      children.some((child) =>
+        ["files", "managed-files.json"].includes(
+          getBaseName(child).toLowerCase(),
+        ),
+      ) ||
+      !(await statRuntimePathStrict(staging)).isDir ||
+      (await listRuntimeChildrenStrict(staging)).length
+    )
+      return false;
+  } catch {
+    return false;
+  }
+  await recordPiToolPhysicalEvidence(
+    ref,
+    {
+      turnId,
+      callId,
+      capabilityId,
+      state: "settled",
+      outcome: { status: "failed", effectCertainty: "confirmed_none" },
+    },
+    root,
+  );
+  return true;
+}
+
+/** Observe private outputs or Broker receipts without replaying the call. */
 export async function reconcilePiOwnerOperationEvidence(
   ref: PiOwnerRef,
   root?: string,
@@ -1198,7 +1274,11 @@ export async function reconcilePiOwnerOperationEvidence(
     // Without a bound operation identity there is nothing authoritative to
     // ask, so the hold stands rather than being cleared by assumption.
     if (!operation.operationId) {
-      unresolved.push(operation);
+      if (
+        await reconcileFailedTraversal(ref, root, inspection.entries, operation)
+      )
+        settled.push(operation);
+      else unresolved.push(operation);
       continue;
     }
     let observation: MutationOperationObservation;
@@ -1480,6 +1560,7 @@ export type PiConversationMetadataPatch = {
   titleSource?: PiConversationTitleSource;
   selection?: string | null;
   lifecycle?: PiConversationLifecycle;
+  autoApprove?: boolean;
 };
 export type PiConversationMetadataExpectation = {
   generation?: number;
@@ -1853,6 +1934,16 @@ function piConversationProjectionFor(
           ? "state_unknown"
           : (status ?? outcome);
     }
+    if (
+      entry.kind === "tool_call_physical_evidence" &&
+      entry.turnId === latestTurnId &&
+      latestTurnStatus === "state_unknown" &&
+      payload?.capabilityId === "library.traverse_items" &&
+      payload.effectCertainty === "confirmed_none" &&
+      !piUnresolvedOperations(payload.owner as PiOwnerRef, inspection.entries)
+        .length
+    )
+      latestTurnStatus = "failed";
     const contribution = readPiUsageContribution(
       entry.kind,
       entry.entryId,
@@ -1993,6 +2084,8 @@ export function updatePiConversationMetadata(
   }
   if (patch.selection !== undefined)
     next.selection = normalizeConversationSelection(patch.selection);
+  if (patch.autoApprove !== undefined)
+    next.autoApprove = patch.autoApprove === true;
   if (patch.lifecycle !== undefined) {
     const target = patch.lifecycle;
     if (
@@ -2298,6 +2391,7 @@ export async function recordPiConversationPreparation(
 export function createPiConversationPreparationAdapter(
   ref: PiOwnerRef,
   root?: string,
+  onCompaction?: (entry: PiTranscriptEntry) => void,
 ): Pick<PiTurnPreparationPorts, "record" | "commitCompaction"> {
   return {
     async record(record: TurnPreparationRecord, expected: PiTranscriptBasis) {
@@ -2351,7 +2445,7 @@ export function createPiConversationPreparationAdapter(
         )
           return { status: "stale" as const };
         const parent = inspection.entries.at(-1)?.entryId;
-        await transaction.append({
+        const { entry } = await transaction.append({
           entryId: `compaction-${inspection.entries.length + 1}`,
           turnId,
           kind: "compaction",
@@ -2363,6 +2457,7 @@ export function createPiConversationPreparationAdapter(
           ...(parent ? { parentEntryId: parent } : {}),
         });
         await project(ref, inspection, root, transaction.updateIndex);
+        onCompaction?.(entry);
         // Recorded only after the compaction entry is durable, so the evidence
         // never claims a summary the transcript does not contain.
         recordPiRuntimeAudit({

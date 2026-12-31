@@ -1004,6 +1004,25 @@ export function inspectAssistantWorkspaceReplayPostSnapshotTimer(args: {
   };
 }
 
+export function refreshPiTranscriptDisplayMode(
+  host: AssistantWorkspaceHostRuntime,
+) {
+  if (!host.activeTarget || !host.publicationRuntime) return;
+  const adapter =
+    host.activeTab === "pi-conversations"
+      ? requirePiPublicationAdapters().conversations
+      : requirePiPublicationAdapters().skillRuns;
+  const owner = adapter.selectedOwner();
+  if (owner)
+    void host.publicationRuntime.requestTranscriptPage({
+      adapter,
+      owner,
+      context: undefined,
+      cause: "rebase",
+      force: true,
+    });
+}
+
 export function setAssistantWorkspaceExecutionDisplayMode(
   host: AssistantWorkspaceHostRuntime,
   mode: unknown,
@@ -1015,7 +1034,12 @@ export function setAssistantWorkspaceExecutionDisplayMode(
   try {
     const next = setAssistantExecutionDisplayMode(mode);
     postAssistantWorkspacePublicationConfiguration(host);
-    if (host.activeTarget && host.activeTab === "acp-chat") {
+    if (
+      host.activeTab === "pi-conversations" ||
+      host.activeTab === "pi-skill-runs"
+    ) {
+      refreshPiTranscriptDisplayMode(host);
+    } else if (host.activeTarget && host.activeTab === "acp-chat") {
       const ownerKey = getActiveAcpChatOwnerKey();
       if (ownerKey) {
         const [backendId, conversationId] = ownerKey.split("\n", 2);

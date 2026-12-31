@@ -2,6 +2,14 @@ import { assert } from "chai";
 import manifest from "../../package.json";
 import { getPref, setPref } from "../../src/utils/prefs";
 import {
+  buildWorkflowSettingsUiDescriptor,
+  updateWorkflowSettings,
+  rebaseWorkflowProviderOptionsForModelProviderChange,
+  resolveWorkflowSettingsSubmission,
+  resolveWorkflowExecutionSubmission,
+} from "../../src/modules/workflow/settings/workflowSettings";
+import { builtinPiBackendInstance } from "../../src/backends/registry";
+import {
   listPiModelConfigurationChoices,
   loadPiProviderConfigurationState,
   PiProviderConfigurationFailure,
@@ -135,6 +143,289 @@ describe("Pi provider configuration", function () {
     assert.equal(main.reasoning, "high");
     assert.lengthOf(state().connections, 1);
     assert.lengthOf(state().configurations, 2);
+  });
+
+  it("offers the Skill Run default without pinning it and resets effort on model change", async function () {
+    await savePiProviderConnection({
+      connection: connection({ credentialRef: "key-a" }),
+      catalog,
+      secret: "test-secret",
+    });
+    upsertPiModelConfiguration(card(), catalog);
+    upsertPiModelConfiguration(
+      card({ id: "other", modelId: other.id }),
+      catalog,
+    );
+    setPiProviderDefaults(
+      { skillRun: select("card"), global: select("other") },
+      credentials,
+      catalog,
+    );
+    const backend = builtinPiBackendInstance();
+    const workflow = {
+      hooks: {},
+      manifest: {
+        id: "test-pi",
+        provider: "skillrunner",
+        request: { kind: "skillrunner.job.v1" },
+      },
+    } as Parameters<typeof buildWorkflowSettingsUiDescriptor>[0]["workflow"];
+    const context = { workflow, candidateBackends: [backend] };
+    const external = {
+      id: "external",
+      type: "skillrunner" as const,
+      baseUrl: "http://localhost",
+    };
+    const firstUse = {
+      workflow,
+      candidateBackends: [external, backend],
+      autoSelectFallbackProfile: true,
+      ignoreSavedSettings: true,
+    };
+    const priorSettings = getPref("workflowSettingsJson");
+    try {
+      updateWorkflowSettings(workflow.manifest.id, { backendId: external.id });
+      const reopened = await buildWorkflowSettingsUiDescriptor({
+        ...firstUse,
+        ignoreSavedSettings: false,
+      });
+      assert.equal(reopened.selectedProfile, external.id);
+    } finally {
+      setPref("workflowSettingsJson", priorSettings);
+    }
+    assert.equal(
+      (await buildWorkflowSettingsUiDescriptor(firstUse)).selectedProfile,
+      backend.id,
+    );
+    assert.equal(
+      (
+        await buildWorkflowSettingsUiDescriptor({
+          ...firstUse,
+          draft: { backendId: external.id },
+        })
+      ).selectedProfile,
+      external.id,
+    );
+    const form = await buildWorkflowSettingsUiDescriptor({
+      ...context,
+      forSubmission: true,
+    });
+    const fields = form.providerSchemaEntries;
+    assert.include(
+      fields.find((entry) => entry.key === "piConfigurationId")?.options?.[0]
+        .label,
+      model.id,
+    );
+    assert.include(
+      fields
+        .find((entry) => entry.key === "piReasoning")
+        ?.options?.map((item) => item.value),
+      "high",
+    );
+    assert.notProperty(form.providerOptions, "piConfigurationId");
+    assert.isFalse(form.piModelUnavailable);
+    const inherited = await resolveWorkflowExecutionSubmission({
+      workflow,
+      backend,
+      settings: {},
+    });
+    assert.notProperty(inherited.settings.providerOptions, "piConfigurationId");
+    const submission = resolveWorkflowSettingsSubmission({
+      workflow,
+      backend,
+      settings: { providerOptions: { piReasoning: "high" } },
+    });
+    assert.deepInclude(submission.runtimeProviderOptions, {
+      piConfigurationId: "card",
+      piReasoning: "high",
+    });
+    assert.notProperty(
+      submission.settings.providerOptions,
+      "piConfigurationId",
+    );
+    const stored = getPref("piCredentialEncryptedJson");
+    setPref("piCredentialEncryptedJson", "");
+    try {
+      assert.isTrue(
+        (
+          await buildWorkflowSettingsUiDescriptor({
+            ...context,
+            forSubmission: true,
+          })
+        ).piModelUnavailable,
+      );
+      for (const providerOptions of [{}, { piConfigurationId: "other" }]) {
+        const accepted = await resolveWorkflowExecutionSubmission({
+          workflow,
+          backend,
+          settings: { providerOptions },
+        }).then(
+          () => true,
+          () => false,
+        );
+        assert.isFalse(accepted);
+      }
+      assert.equal(
+        (
+          await buildWorkflowSettingsUiDescriptor({
+            ...firstUse,
+            candidateBackends: [backend, external],
+          })
+        ).selectedProfile,
+        external.id,
+      );
+      const unconfigured = await buildWorkflowSettingsUiDescriptor({
+        ...firstUse,
+        forSubmission: true,
+        candidateBackends: [{ ...external, enabled: false }, backend],
+      });
+      assert.equal(unconfigured.selectedProfile, backend.id);
+      assert.isTrue(unconfigured.piModelUnavailable);
+    } finally {
+      setPref("piCredentialEncryptedJson", stored);
+    }
+    assert.deepEqual(
+      rebaseWorkflowProviderOptionsForModelProviderChange({
+        ...context,
+        backendId: backend.id,
+        changedSection: "providerOptions",
+        changedKey: "piConfigurationId",
+        origin: "choice",
+        options: { piConfigurationId: "other", piReasoning: "high" },
+      }),
+      { piConfigurationId: "other" },
+    );
+
+    // Second connection to exercise two-level piConnectionId -> piConfigurationId selection
+    upsertPiProviderConnection(
+      connection({
+        id: "conn-anthropic",
+        label: "Anthropic",
+        provider: "anthropic",
+        credentialRef: "key-a",
+      }),
+    );
+    const secondModel: PiCatalogModel = {
+      ...model,
+      provider: "anthropic",
+      id: "claude-test",
+      name: "Claude Test",
+      api: "anthropic-messages",
+      baseUrl: "https://api.anthropic.com",
+    };
+    const multiCatalog = {
+      revision: "rev-2",
+      models: [...catalog.models, secondModel],
+    };
+    upsertPiModelConfiguration(
+      card({
+        id: "card-claude",
+        connectionId: "conn-anthropic",
+        modelId: secondModel.id,
+      }),
+      multiCatalog,
+    );
+    const switched = rebaseWorkflowProviderOptionsForModelProviderChange({
+      ...context,
+      backendId: backend.id,
+      changedSection: "providerOptions",
+      changedKey: "piConnectionId",
+      origin: "choice",
+      options: {
+        piConnectionId: "conn-anthropic",
+        piConfigurationId: "card",
+        piReasoning: "high",
+      },
+    });
+    assert.deepEqual(switched, {
+      piConnectionId: "conn-anthropic",
+      piConfigurationId: "card-claude",
+    });
+    const scopedForm = await buildWorkflowSettingsUiDescriptor({
+      ...context,
+      draft: { backendId: backend.id, providerOptions: switched },
+    });
+    const scopedModels = scopedForm.providerSchemaEntries.find(
+      (entry) => entry.key === "piConfigurationId",
+    )?.options;
+    assert.deepEqual(
+      scopedModels?.map((entry) => entry.value),
+      ["card-claude"],
+      "models are filtered to the selected provider connection",
+    );
+    const switchedSubmission = await resolveWorkflowExecutionSubmission({
+      workflow,
+      backend,
+      settings: { providerOptions: scopedForm.providerOptions },
+    });
+    assert.equal(
+      switchedSubmission.runtimeProviderOptions.piConfigurationId,
+      "card-claude",
+    );
+    assert.notProperty(
+      switchedSubmission.runtimeProviderOptions,
+      "piConnectionId",
+    );
+    assert.deepEqual(
+      rebaseWorkflowProviderOptionsForModelProviderChange({
+        ...context,
+        backendId: backend.id,
+        changedSection: "providerOptions",
+        changedKey: "piConnectionId",
+        origin: "choice",
+        options: {
+          piConnectionId: "",
+          piConfigurationId: "card-claude",
+          piReasoning: "high",
+        },
+      }),
+      {},
+      "selecting follow-default connection clears model and reasoning overrides",
+    );
+  });
+
+  it("inherits the frozen parent until a subagent model is selected and never falls back on a broken selection", function () {
+    upsertPiProviderConnection(connection({ credentialRef: "key-a" }));
+    upsertPiModelConfiguration(card(), catalog);
+    upsertPiModelConfiguration(
+      card({ id: "worker", modelId: "gpt-other" }),
+      catalog,
+    );
+    setPiProviderDefaults({ global: select("worker") }, credentials, catalog);
+    const parent = resolvePiModelSelection({
+      kind: "skillRun",
+      explicit: { ...select("card"), reasoning: "high" },
+      catalog,
+      credentials,
+    });
+    const resolve = () =>
+      resolvePiModelSelection({
+        kind: "subagent",
+        parent,
+        catalog,
+        credentials,
+      });
+    assert.strictEqual(resolve(), parent);
+    setPiProviderDefaults(
+      { global: select("card"), subagent: select("worker") },
+      credentials,
+      catalog,
+    );
+    assert.include(resolve(), { modelId: "gpt-other", reasoning: "high" });
+    setPiProviderDefaults(
+      {
+        global: select("card"),
+        subagent: { ...select("worker"), reasoning: "low" },
+      },
+      credentials,
+      catalog,
+    );
+    assert.include(resolve(), { modelId: "gpt-other", reasoning: "low" });
+    upsertPiModelConfiguration(
+      card({ id: "worker", modelId: "gpt-other", enabled: false }),
+      catalog,
+    );
+    assert.throws(resolve);
   });
 
   it("applies explicit precedence and refuses any implicit fallback", function () {
@@ -628,6 +919,24 @@ describe("Pi provider configuration", function () {
       ...args,
       explicit: select("chatgpt-a"),
     });
+    upsertPiModelConfiguration(
+      card({
+        id: "chatgpt-a",
+        connectionId: "chatgpt-a",
+        modelId: "gpt-shared",
+        reasoning: "off",
+      }),
+      { ...args.catalog, models: [{ ...discoveredA, reasoning: ["off"] }] },
+    );
+    const choices = listPiModelConfigurationChoices({ catalog: args.catalog });
+    assert.include(
+      choices.find((choice) => choice.id === "chatgpt-a")!.reasoning,
+      "high",
+    );
+    assert.notInclude(
+      choices.find((choice) => choice.id === "chatgpt-b")!.reasoning,
+      "high",
+    );
     assert.equal(selected.baseUrl, "https://api.openai.com/v1");
     assert.equal(selected.policy.maxTokens, 0);
     assert.isUndefined(selected.metadata?.cost);
@@ -862,5 +1171,178 @@ describe("Pi provider configuration", function () {
       api: "bedrock-converse-stream",
     });
     assert.isFalse(unusableRow.supported);
+  });
+
+  it("supports card-level custom models on built-in and custom connections while rejecting ChatGPT", function () {
+    const minimaxEntry = {
+      provider: "minimax-cn",
+      id: "MiniMax-M3",
+      name: "MiniMax M3",
+      api: "anthropic-messages" as const,
+      baseUrl: "https://api.minimaxi.com/anthropic",
+      contextWindow: 1_000_000,
+      maxTokens: 512_000,
+      input: ["text"] as const,
+      supportsTools: true,
+      reasoning: ["off", "low", "high"] as const,
+      source: "bundled" as const,
+    };
+    upsertPiProviderConnection(
+      connection({
+        id: "conn-minimax",
+        label: "MiniMax CN",
+        provider: "minimax-cn",
+        credentialRef: "key-a",
+      }),
+    );
+    upsertPiModelConfiguration(
+      card({
+        id: "card-m31",
+        connectionId: "conn-minimax",
+        modelId: "MiniMax-M3.1-Flash",
+        reasoning: "low",
+        customModel: {
+          name: "MiniMax M3.1 Flash",
+          contextWindow: 1_000_000,
+          maxTokens: 128_000,
+          input: ["text"],
+          supportsTools: true,
+          reasoning: ["off", "low", "high"],
+        },
+      }),
+      { models: [minimaxEntry] },
+    );
+
+    const selected = resolvePiModelSelection({
+      kind: "conversation",
+      catalog: { revision: "rev-empty", models: [] },
+      credentials,
+      explicit: select("card-m31"),
+    });
+    assert.equal(selected.provider, "minimax-cn");
+    assert.equal(selected.api, "anthropic-messages");
+    assert.equal(selected.baseUrl, "https://api.minimaxi.com/anthropic");
+    assert.equal(selected.modelId, "MiniMax-M3.1-Flash");
+    assert.equal(selected.policy.contextWindow, 1_000_000);
+    assert.equal(selected.policy.maxTokens, 128_000);
+    assert.isTrue(selected.policy.supportsTools);
+    assert.equal(selected.reasoning, "low");
+
+    const identityBefore = piModelConfigurationBindingIdentity({
+      configurationId: "card-m31",
+    });
+    // Renaming a custom model preserves its binding identity.
+    upsertPiModelConfiguration(
+      card({
+        id: "card-m31",
+        connectionId: "conn-minimax",
+        modelId: "MiniMax-M3.1-Flash",
+        reasoning: "low",
+        customModel: {
+          name: "MiniMax M3.1 Flash (Renamed)",
+          contextWindow: 1_000_000,
+          maxTokens: 128_000,
+          input: ["text"],
+          supportsTools: true,
+          reasoning: ["off", "low", "high"],
+        },
+      }),
+      { models: [minimaxEntry] },
+    );
+    assert.equal(
+      piModelConfigurationBindingIdentity({ configurationId: "card-m31" }),
+      identityBefore,
+    );
+
+    // Changing declared capabilities advances binding revision.
+    upsertPiModelConfiguration(
+      card({
+        id: "card-m31",
+        connectionId: "conn-minimax",
+        modelId: "MiniMax-M3.1-Flash",
+        reasoning: "low",
+        customModel: {
+          name: "MiniMax M3.1 Flash (Renamed)",
+          contextWindow: 2_000_000,
+          maxTokens: 128_000,
+          input: ["text", "image"],
+          supportsTools: true,
+          reasoning: ["off", "low", "high"],
+        },
+      }),
+      { models: [minimaxEntry] },
+    );
+    assert.notEqual(
+      piModelConfigurationBindingIdentity({ configurationId: "card-m31" }),
+      identityBefore,
+    );
+
+    // Custom endpoints can declare anthropic-messages and custom models.
+    upsertPiProviderConnection(
+      connection({
+        id: "conn-custom-anthropic",
+        label: "Custom Anthropic",
+        provider: "openai",
+        authVariant: "api-key",
+        credentialRef: "key-a",
+        api: "anthropic-messages",
+        baseUrl: "https://proxy.example.test/anthropic",
+      }),
+    );
+    upsertPiModelConfiguration(
+      card({
+        id: "card-custom-a",
+        connectionId: "conn-custom-anthropic",
+        modelId: "MiniMax-M4",
+        reasoning: "off",
+        customModel: {
+          contextWindow: 512_000,
+          maxTokens: 64_000,
+          input: ["text"],
+          supportsTools: true,
+          reasoning: ["off"],
+        },
+      }),
+    );
+    const customSelected = resolvePiModelSelection({
+      kind: "conversation",
+      catalog: { revision: "rev-empty", models: [] },
+      credentials,
+      explicit: select("card-custom-a"),
+    });
+    assert.equal(customSelected.api, "anthropic-messages");
+    assert.equal(
+      customSelected.baseUrl,
+      "https://proxy.example.test/anthropic",
+    );
+    assert.equal(customSelected.modelId, "MiniMax-M4");
+
+    // ChatGPT subscription connections reject custom model declarations.
+    upsertPiProviderConnection(
+      connection({
+        id: "conn-chatgpt",
+        provider: "openai",
+        authVariant: "chatgpt",
+        credentialRef: "reg-1",
+      }),
+    );
+    assert.throws(
+      () =>
+        upsertPiModelConfiguration(
+          card({
+            id: "card-chatgpt-custom",
+            connectionId: "conn-chatgpt",
+            modelId: "gpt-custom",
+            customModel: {
+              contextWindow: 128_000,
+              maxTokens: 16_384,
+              input: ["text"],
+              supportsTools: true,
+              reasoning: ["off"],
+            },
+          }),
+        ),
+      /ChatGPT connections do not accept custom model declarations/i,
+    );
   });
 });

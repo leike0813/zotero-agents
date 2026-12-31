@@ -1,4 +1,5 @@
 import { appendRuntimeLog } from "../runtimeLogManager";
+import { isSystemE2ETestRun } from "../systemE2ETestRun";
 import {
   listActiveWorkflowTaskSummaries,
   type WorkflowTaskRecord,
@@ -33,6 +34,7 @@ const defaultDuplicateGuardDeps: Omit<
   listActiveWorkflowTasks: listActiveWorkflowTaskSummaries,
   appendRuntimeLog,
   confirmDuplicateSubmission: ({ win, title, message, yesLabel, noLabel }) => {
+    if (isSystemE2ETestRun()) return false;
     const runtime = globalThis as {
       Zotero?: {
         Prompt?: {

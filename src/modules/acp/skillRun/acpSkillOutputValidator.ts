@@ -1,4 +1,4 @@
-import Ajv from "ajv";
+import Ajv, { type ValidateFunction } from "ajv";
 import { joinPath, normalizeNativeLocalPath } from "../../../utils/path";
 import {
   loadResolvedAcpSkillJson,
@@ -47,11 +47,37 @@ async function readWorkspaceArtifactText(args: {
 
 export type AcpSkillOutputValidationResult = {
   ok: boolean;
+  artifactFailure?: string;
   resultJson?: unknown;
   errors: string[];
   schemaPath?: string;
   artifactPaths?: string[];
 };
+
+// Consecutive runs often use fresh copies of the same JSON document.
+let lastOutputSchema: { key: string; validate: ValidateFunction } | undefined;
+
+function outputValidator(schema: object) {
+  let cacheable = true;
+  const key = JSON.stringify(schema, (_, value) => {
+    if (
+      typeof value === "undefined" ||
+      typeof value === "function" ||
+      typeof value === "symbol" ||
+      (typeof value === "number" && !Number.isFinite(value))
+    )
+      cacheable = false;
+    return value;
+  });
+  cacheable = cacheable && !!key && key.length <= 65_536;
+  if (cacheable && lastOutputSchema?.key === key)
+    return lastOutputSchema.validate;
+  const ajv = new Ajv({ allErrors: true, strict: false, logger: false });
+  // Ajv may retain references into the schema. Keep the cached copy private.
+  const validate = ajv.compile(cacheable ? JSON.parse(key) : schema);
+  if (cacheable) lastOutputSchema = { key, validate };
+  return validate;
+}
 
 export async function validateAcpSkillFinalPayload(args: {
   payload: unknown;
@@ -125,8 +151,7 @@ export async function validateAcpSkillFinalPayload(args: {
       };
     }
   }
-  const ajv = new Ajv({ allErrors: true, strict: false, logger: false });
-  const validate = ajv.compile(schema as Parameters<typeof ajv.compile>[0]);
+  const validate = outputValidator(schema);
   if (validate(resultJson)) {
     const artifactValidation = await collectOutputBundleArtifactPaths({
       output: resultJson,
@@ -145,6 +170,7 @@ export async function validateAcpSkillFinalPayload(args: {
         ok: false,
         resultJson,
         schemaPath,
+        artifactFailure: artifactValidation.diagnostics[0]?.code,
         errors: artifactValidation.diagnostics.map((entry) =>
           [entry.path ? `${entry.path}:` : "", entry.message || entry.code]
             .filter(Boolean)
@@ -160,11 +186,13 @@ export async function validateAcpSkillFinalPayload(args: {
       artifactPaths: artifactValidation.paths,
     };
   }
+  const errors = validate.errors;
+  validate.errors = null;
   return {
     ok: false,
     resultJson,
     schemaPath,
-    errors: (validate.errors || []).map((entry) => {
+    errors: (errors || []).map((entry) => {
       const path = entry.instancePath || "/";
       return `${path} ${entry.message || "is invalid"}`;
     }),

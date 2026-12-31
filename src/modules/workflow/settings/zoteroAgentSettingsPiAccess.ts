@@ -5,14 +5,19 @@ import * as mcp from "../../piMcpSourceRegistry";
 import * as web from "../../piBrokeredWebTools";
 import * as catalogOwner from "../../piModelCatalog";
 import { openRuntimeFilePicker } from "../../../platform/filePicker";
-import type { PiCatalog } from "../../../shared/piProviderContract";
+import type {
+  PiCatalog,
+  PiReasoningLevel,
+} from "../../../shared/piProviderContract";
 import type {
   ZoteroAgentSettingsSnapshot,
   ZoteroAgentSettingsModelsQuery,
 } from "../../../shared/zoteroAgentSettingsWireContract";
 import { PI_WEB_SOURCE_BILLABLE } from "../../../shared/piWebSourceContract";
+import { getPref, setPref } from "../../../utils/prefs";
+import { getStringOrFallback } from "../../../utils/locale";
 import { getPiProviderConnectionSupport } from "../../piProviderExecution";
-import { classifyPiOutboundUrl } from "../../piOutboundNetworkPolicy";
+import { classifyPiOutboundUrl } from "../../../shared/piOutboundNetworkPolicy";
 import { buildZoteroAgentSettingsLabels } from "./zoteroAgentSettingsLabels";
 
 type Request = {
@@ -61,6 +66,15 @@ export async function createZoteroAgentSettingsOwner(
   }
   async function snapshot(): Promise<ZoteroAgentSettingsSnapshot> {
     const state = providers.loadPiProviderConfigurationState();
+    const choices = new Map(
+      providers
+        .listPiModelConfigurationChoices({
+          state,
+          catalog,
+          includeDisabled: true,
+        })
+        .map((choice) => [choice.id, choice.reasoning]),
+    );
     const savedCredentials = credentials.listPiCredentials();
     const registrations = auth.listPiChatGPTRegistrations();
     const identity = (id: string) =>
@@ -141,11 +155,10 @@ export async function createZoteroAgentSettingsOwner(
           const connection = state.connections.find(
             (entry) => entry.id === card.connectionId,
           )!;
-          const model = providers.findPiCatalogModel(
-            catalog,
-            connection,
-            card.modelId,
-          );
+          const model = card.customModel
+            ? undefined
+            : providers.findPiCatalogModel(catalog, connection, card.modelId);
+          const boundModel = card.binding?.model;
           const availability = providers.resolvePiModelAvailability({
             configurationId: card.id,
             catalog,
@@ -154,13 +167,17 @@ export async function createZoteroAgentSettingsOwner(
           return {
             ...card,
             provider: connection.provider,
-            name: model?.name || card.modelId,
+            name:
+              card.customModel?.name ||
+              model?.name ||
+              boundModel?.name ||
+              card.modelId,
             baseUrl: connection.binding?.baseUrl || connection.baseUrl,
             api: connection.binding?.api || connection.api,
-            reasoningLevels:
-              model?.reasoning as import("../../../shared/piProviderContract").PiReasoningLevel[],
+            reasoningLevels: choices.get(card.id),
             availability,
-            overlayApplied: model?.source === "overlay",
+            overlayApplied: !card.customModel && model?.source === "overlay",
+            isCustom: !!card.customModel,
             bindingIdentity: JSON.stringify([
               providers.piModelConfigurationBindingIdentity({
                 configurationId: card.id,
@@ -188,6 +205,7 @@ export async function createZoteroAgentSettingsOwner(
           ]),
       ),
       mcpCredentials: credentials.listPiCredentials("mcp-source"),
+      fakeIpCompatibility: getPref("piFakeIpCompatibility") === true,
       webSources: web
         .getPiBrokeredWebTools()
         .listSources()
@@ -251,6 +269,12 @@ export async function createZoteroAgentSettingsOwner(
   ): Promise<Record<string, unknown>> {
     if (closed || signal.aborted) return { ok: false, code: "canceled" };
     const { action, payload, requestId } = request;
+    if (action === "pi-set-fake-ip-compatibility") {
+      if (request.objectId !== "window" || typeof payload.enabled !== "boolean")
+        return { ok: false, code: "invalid_request" };
+      setPref("piFakeIpCompatibility", payload.enabled);
+      return { ok: true };
+    }
     if (action === "pi-upsert-configuration") {
       const raw =
         payload.connection as import("../../../shared/zoteroAgentSettingsWireContract").ZoteroAgentSettingsConnectionInput;
@@ -315,6 +339,18 @@ export async function createZoteroAgentSettingsOwner(
         (entry) => entry.id === (existing?.connectionId || connectionId),
       );
       if (!target) return { ok: false, code: "connection_not_found" };
+      const customModel =
+        (payload.customModel as
+          | import("../../../shared/piProviderContract").PiCustomModelDeclaration
+          | undefined) ?? existing?.customModel;
+      const requestedReasoning =
+        (payload.reasoning as import("../../../shared/piProviderContract").PiReasoningLevel) ||
+        existing?.reasoning ||
+        "off";
+      const reasoning =
+        customModel && !customModel.reasoning.includes(requestedReasoning)
+          ? customModel.reasoning[0] || "off"
+          : requestedReasoning;
       providers.upsertPiModelConfiguration(
         {
           id: existing?.id || `model-${globalThis.crypto.randomUUID()}`,
@@ -324,10 +360,8 @@ export async function createZoteroAgentSettingsOwner(
             typeof payload.enabled === "boolean"
               ? payload.enabled
               : (existing?.enabled ?? true),
-          reasoning:
-            (payload.reasoning as import("../../../shared/piProviderContract").PiReasoningLevel) ||
-            existing?.reasoning ||
-            "off",
+          reasoning,
+          ...(customModel ? { customModel } : {}),
         },
         catalog,
       );
@@ -339,12 +373,31 @@ export async function createZoteroAgentSettingsOwner(
       };
       const purpose = payload.purpose as keyof typeof defaults;
       if (
-        !["global", "conversation", "skillRun", "auxiliary"].includes(purpose)
+        ![
+          "global",
+          "conversation",
+          "skillRun",
+          "subagent",
+          "auxiliary",
+        ].includes(purpose)
       )
         return { ok: false, code: "invalid_default_purpose" };
+      if (
+        purpose === "subagent" &&
+        payload.reasoning !== undefined &&
+        !providers.PI_REASONING_LEVELS.includes(
+          payload.reasoning as PiReasoningLevel,
+        )
+      )
+        return { ok: false, code: "invalid_reasoning" };
       if (payload.configurationId)
         defaults[purpose] = {
           configurationId: String(payload.configurationId),
+          ...(purpose === "subagent" && payload.reasoning !== undefined
+            ? {
+                reasoning: payload.reasoning as PiReasoningLevel,
+              }
+            : {}),
         };
       else delete defaults[purpose];
       providers.setPiProviderDefaults(
@@ -447,8 +500,14 @@ export async function createZoteroAgentSettingsOwner(
         action === "pi-select-overlay-file"
           ? await openRuntimeFilePicker({
               mode: "open",
-              title: "Model information",
-              filters: [["JSON", "*.json"]],
+              title: getStringOrFallback(
+                "zotero-agent-settings-catalog-overlay-picker-title",
+                "Model information",
+              ),
+              filters: [
+                ["YAML / JSON", "*.yml; *.yaml; *.json"],
+                ["All Files", "*.*"],
+              ],
             })
           : providers.loadPiProviderConfigurationState().overlayPath;
       if (typeof picked !== "string" || !picked)
@@ -716,7 +775,9 @@ export async function createZoteroAgentSettingsOwner(
         args: source.args,
         codeExecutionApproved: source.codeExecutionApproved === true,
         localNetworkApprovedOrigin:
-          source.localNetworkApproved && source.endpoint
+          source.localNetworkApproved === true &&
+          source.kind === "searxng" &&
+          source.endpoint
             ? classifyPiOutboundUrl(source.endpoint).origin
             : undefined,
       }));
@@ -798,6 +859,9 @@ export async function createZoteroAgentSettingsOwner(
       const timeout = setTimeout(cancel, 30_000);
       const perform = async (permit?: object) => {
         for await (const _ of createPiProviderModelSource(selection, {
+          testToolSchema:
+            selection.api === "anthropic-messages" &&
+            selection.provider === "minimax-cn",
           disableChatGPTRetries: true,
           chatGPTResumePermit: permit,
           authorizeLocalNetwork:
@@ -842,7 +906,10 @@ export async function createZoteroAgentSettingsOwner(
     } else if (action === "pi-export-diagnostics") {
       const target = await openRuntimeFilePicker({
         mode: "save",
-        title: "Export diagnostics",
+        title: getStringOrFallback(
+          "zotero-agent-settings-catalog-export-diagnostics",
+          "Export diagnostics",
+        ),
         suggestion: "pi-diagnostics.zip",
       });
       if (!target || typeof target !== "string" || closed || signal.aborted)

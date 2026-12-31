@@ -457,8 +457,10 @@ export async function readAcpSkillRunWorkspaceRegions(args: {
             methodId: null,
           },
           permissionPolicy: {
-            autoApprove: false,
-            canSetAutoApprove: false,
+            autoApprove: record.autoApproveAcpPermissions === true,
+            canSetAutoApprove: !["succeeded", "failed", "canceled"].includes(
+              record.status,
+            ),
           },
           badges: null,
         });

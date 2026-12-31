@@ -7,6 +7,7 @@ import type { ProviderExecutionResult } from "../contracts";
 import {
   BUILTIN_PI_BACKEND_TYPE,
   BUILTIN_PI_REQUEST_KIND,
+  SKILLRUNNER_SEQUENCE_REQUEST_KIND,
 } from "../../config/defaults";
 
 /**
@@ -85,15 +86,66 @@ async function resolvePiSkillRunCoordinator(): Promise<PiSkillRunCoordinatorLike
 export class BuiltinPiProvider implements Provider {
   readonly id = BUILTIN_PI_BACKEND_TYPE;
 
+  getRuntimeOptionSchema() {
+    return {
+      piConnectionId: {
+        type: "string" as const,
+        retention: "backend" as const,
+        title: "Model provider",
+      },
+      piConfigurationId: {
+        type: "string" as const,
+        retention: "backend" as const,
+        title: "Model",
+      },
+      piReasoning: {
+        type: "string" as const,
+        retention: "backend" as const,
+        title: "Reasoning effort",
+      },
+      autoApprovePiPermissions: {
+        type: "boolean" as const,
+        retention: "workflow" as const,
+        title: "Auto-approve Pi permission requests",
+        description:
+          "Automatically approve Built-in Pi tool permission requests for this Pi Skill run.",
+        default: false,
+      },
+    };
+  }
+
+  normalizeRuntimeOptions(options: unknown = {}) {
+    const source =
+      options && typeof options === "object" && !Array.isArray(options)
+        ? (options as Record<string, unknown>)
+        : {};
+    const result: Record<string, unknown> = {};
+    for (const key of ["piConfigurationId", "piReasoning"]) {
+      const value = source[key];
+      if (value === undefined || value === "") continue;
+      if (typeof value !== "string" || !value.trim())
+        throw new Error("Invalid Pi model selection");
+      result[key] = value.trim();
+    }
+    if (typeof source.autoApprovePiPermissions === "boolean")
+      result.autoApprovePiPermissions = source.autoApprovePiPermissions;
+    return result;
+  }
+
   supports(args: ProviderSupportsArgs) {
     return (
       String(args.backend.type || "").trim() === BUILTIN_PI_BACKEND_TYPE &&
-      String(args.requestKind || "").trim() === BUILTIN_PI_REQUEST_KIND
+      [BUILTIN_PI_REQUEST_KIND, SKILLRUNNER_SEQUENCE_REQUEST_KIND].includes(
+        String(args.requestKind || "").trim(),
+      )
     );
   }
 
   async execute(args: ProviderExecuteArgs): Promise<ProviderExecutionResult> {
-    if (!this.supports(args)) {
+    if (
+      !this.supports(args) ||
+      String(args.requestKind || "").trim() !== BUILTIN_PI_REQUEST_KIND
+    ) {
       throw new Error(
         "Unsupported request kind/backend for BuiltinPiProvider: requestKind=" +
           args.requestKind +

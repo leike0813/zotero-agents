@@ -14,6 +14,8 @@ export type SkillRunnerBackendHealthState = {
   backendId: string;
   status: SkillRunnerBackendReachabilityStatus;
   reachable: boolean;
+  // Retain settled online availability while an in-flight probe completes.
+  probingFromReachable: boolean;
   lastReachableAt?: string;
   lastProbeAt?: string;
   nextProbeAt?: number;
@@ -71,10 +73,7 @@ function cloneState(state: SkillRunnerBackendHealthState) {
 }
 
 function emit(backendId: string) {
-  const state = states.get(backendId);
-  if (!state) {
-    return;
-  }
+  const state = states.get(backendId) ?? createState(backendId, "disabled");
   const snapshot = cloneState(state);
   for (const listener of listeners) {
     listener(backendId, snapshot);
@@ -90,6 +89,7 @@ function createState(
     backendId,
     status,
     reachable: status === "reachable",
+    probingFromReachable: false,
     firstUnreachableAt:
       status === "unknown" || status === "unreachable" ? now : undefined,
     failureStreak: 0,
@@ -119,6 +119,7 @@ function ensureState(
 function setDisabledState(state: SkillRunnerBackendHealthState) {
   state.status = "disabled";
   state.reachable = false;
+  state.probingFromReachable = false;
   state.nextProbeAt = undefined;
   state.lastError = undefined;
   state.updatedAt = nowIso();
@@ -128,6 +129,7 @@ function setUnknownState(state: SkillRunnerBackendHealthState) {
   const now = nowIso();
   state.status = "unknown";
   state.reachable = false;
+  state.probingFromReachable = false;
   state.nextProbeAt = 0;
   state.firstUnreachableAt = state.firstUnreachableAt || now;
   state.updatedAt = now;
@@ -220,6 +222,21 @@ export function isSkillRunnerBackendAvailable(backendId: string) {
   return visibility.enabled && visibility.reachable;
 }
 
+export function isSkillRunnerBackendOnlineForWaiting(backendId: string) {
+  const normalized = normalizeString(backendId);
+  if (!normalized) {
+    return false;
+  }
+  const state = states.get(normalized);
+  if (!state) {
+    return false;
+  }
+  if (state.status === "probing") {
+    return state.probingFromReachable === true;
+  }
+  return state.status === "reachable" && state.reachable === true;
+}
+
 export function syncSkillRunnerBackendHealthForConfiguredBackends(
   backends: Iterable<{
     id?: unknown;
@@ -296,8 +313,10 @@ export function markSkillRunnerBackendProbeStarted(backendId: string) {
   if (!state || state.status === "disabled") {
     return null;
   }
+  const wasReachable = isSkillRunnerBackendOnlineForWaiting(backendId);
   state.status = "probing";
   state.reachable = false;
+  state.probingFromReachable = wasReachable;
   state.lastProbeAt = nowIso();
   state.updatedAt = state.lastProbeAt;
   emit(state.backendId);
@@ -312,7 +331,10 @@ export function deferSkillRunnerBackendProbe(args: {
   if (!state || state.status === "disabled") {
     return null;
   }
-  state.status = state.reachable ? "reachable" : "unknown";
+  const wasOnline = state.reachable || state.probingFromReachable === true;
+  state.status = wasOnline ? "reachable" : "unknown";
+  state.reachable = wasOnline;
+  state.probingFromReachable = false;
   state.nextProbeAt = Date.now() + Math.max(0, Number(args.delayMs || 0));
   state.updatedAt = nowIso();
   emit(state.backendId);
@@ -335,6 +357,7 @@ export function markSkillRunnerBackendHealthSuccess(backendId: string) {
     state.lastError !== undefined;
   state.status = "reachable";
   state.reachable = true;
+  state.probingFromReachable = false;
   state.failureStreak = 0;
   state.backoffLevel = 0;
   state.nextProbeAt = undefined;
@@ -375,6 +398,7 @@ export function markSkillRunnerBackendHealthFailure(args: {
   }
   state.failureStreak = nextFailureStreak;
   state.backoffLevel = nextLevel;
+  state.probingFromReachable = false;
   state.lastProbeAt = now;
   if (confirmedUnreachable) {
     state.firstUnreachableAt = state.firstUnreachableAt || now;
@@ -412,7 +436,9 @@ export function untrackSkillRunnerBackendHealth(backendId: string) {
   if (!normalized) {
     return false;
   }
-  return states.delete(normalized);
+  if (!states.delete(normalized)) return false;
+  emit(normalized);
+  return true;
 }
 
 export function pruneSkillRunnerBackendHealth(
@@ -431,7 +457,7 @@ export function pruneSkillRunnerBackendHealth(
     if (active.has(backendId)) {
       continue;
     }
-    states.delete(backendId);
+    untrackSkillRunnerBackendHealth(backendId);
     removed.push(backendId);
   }
   return removed;

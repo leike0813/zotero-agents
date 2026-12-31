@@ -4,6 +4,7 @@ pref("piProviderConfigurationJson", "");
 pref("piCredentialEncryptedJson", "");
 pref("piMcpSourceRegistryJson", "");
 pref("piWebSourcesJson", "");
+pref("piFakeIpCompatibility", false);
 pref("workflowSettingsJson", "");
 pref("skillRunnerModelCacheJson", "");
 pref("skillRunnerDeferredTasksJson", "");
@@ -23,6 +24,7 @@ pref("skillRunnerLocalRuntimeStateJson", "");
 pref("tagVocabularyStagedJson", "");
 pref("literatureMigrationOnboardingMarkerJson", "");
 pref("seenReleaseAnnouncementsJson", "[]");
+pref("firstAnnouncementVersion", "");
 pref("collectSkillRunFeedbackEnabled", false);
 pref("markdownReaderEnabled", true);
 pref("assistantStreamingRenderEnabled", true);
@@ -31,30 +33,14 @@ pref("assistantTranscriptPaginationVirtualizationEnabled", true);
 pref("workflowDir", "");
 pref("skillDir", "");
 pref("contentFeedChannel", "stable");
-pref(
-  "contentStableFeedUrl",
-  "https://raw.githubusercontent.com/leike0813/zotero-agents-workflows/content-feed/stable/feed.json",
-);
-pref(
-  "contentStableFeedMirrorUrl",
-  "https://gitee.com/leike0813/zotero-agents-workflows/raw/content-feed/stable/feed.json",
-);
-pref(
-  "contentBetaFeedUrl",
-  "https://raw.githubusercontent.com/leike0813/zotero-agents-workflows/content-feed/beta/feed.json",
-);
-pref(
-  "contentBetaFeedMirrorUrl",
-  "https://gitee.com/leike0813/zotero-agents-workflows/raw/content-feed/beta/feed.json",
-);
-pref(
-  "contentDevFeedUrl",
-  "https://raw.githubusercontent.com/leike0813/zotero-agents-workflows/content-feed/dev/feed.json",
-);
-pref(
-  "contentDevFeedMirrorUrl",
-  "https://gitee.com/leike0813/zotero-agents-workflows/raw/content-feed/dev/feed.json",
-);
+pref("contentKnownPublicationsJson", "{}");
+// Empty overrides use the official source list in contentPackageSources.ts.
+pref("contentStableFeedUrl", "");
+pref("contentStableFeedMirrorUrl", "");
+pref("contentBetaFeedUrl", "");
+pref("contentBetaFeedMirrorUrl", "");
+pref("contentDevFeedUrl", "");
+pref("contentDevFeedMirrorUrl", "");
 pref("sampleOutputDir", "");
 pref("runtimeRoot", "");
 pref("hostBridgeLanEnabled", false);

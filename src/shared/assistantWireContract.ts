@@ -133,6 +133,7 @@ export const ASSISTANT_WORKSPACE_OPTIONAL_PUBLICATION_PAYLOAD_KEYS: Record<
     "interactionBatch",
   ],
   "owner-navigation": ["archivedEntries"],
+  "owner-details": ["failureId"],
 };
 export function assistantWorkspacePublicationPayloadKeys(
   kind: string,

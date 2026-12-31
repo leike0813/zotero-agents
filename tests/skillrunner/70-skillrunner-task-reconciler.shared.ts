@@ -13,6 +13,7 @@ import {
   getSkillRunnerBackendHealthState,
   markSkillRunnerBackendHealthFailure,
   markSkillRunnerBackendHealthSuccess,
+  markSkillRunnerBackendProbeStarted,
   resetSkillRunnerBackendHealthRegistryForTests,
 } from "../../src/modules/skillRunner/connection/skillRunnerBackendHealthRegistry";
 import {
@@ -354,46 +355,33 @@ export function registerSkillRunnerTaskReconcilerStateRestoreTests() {
       assert.equal(mapSkillRunnerBackendStatusToJobState("unknown"), "running");
     });
 
+    function runningTask(requestId: string) {
+      persistRun({ requestId, state: "running" });
+      const identity = { backendId: TEST_SKILLRUNNER_BACKEND_ID, requestId };
+      const read = () => getSkillRunnerRunRecordByRequest(identity)!;
+      return { identity, read, runKey: read().runKey };
+    }
+
     it("persists an idempotent workflow execution binding on a run", function () {
-      persistRun({ requestId: "req-execution-binding", state: "running" });
-      const record = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-execution-binding",
-      })!;
-      assert.equal(
-        bindSkillRunnerWorkflowExecution(record.runKey, "execution-1")
-          ?.workflowExecutionRef,
-        "execution-1",
-      );
-      assert.equal(
-        bindSkillRunnerWorkflowExecution(record.runKey, "execution-1")
-          ?.workflowExecutionRef,
-        "execution-1",
-      );
-      assert.isNull(
-        bindSkillRunnerWorkflowExecution(record.runKey, "execution-2"),
-      );
-      assert.equal(
-        getSkillRunnerRunRecordByRequest({
-          backendId: TEST_SKILLRUNNER_BACKEND_ID,
-          requestId: "req-execution-binding",
-        })?.workflowExecutionRef,
-        "execution-1",
-      );
+      const { runKey, read } = runningTask("req-execution-binding");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        assert.equal(
+          bindSkillRunnerWorkflowExecution(runKey, "execution-1")
+            ?.workflowExecutionRef,
+          "execution-1",
+        );
+      }
+      assert.isNull(bindSkillRunnerWorkflowExecution(runKey, "execution-2"));
+      assert.equal(read().workflowExecutionRef, "execution-1");
     });
 
     it("keeps a managed execution binding and apply receipt across a late backend terminal", function () {
-      persistRun({ requestId: "req-managed-terminal", state: "running" });
-      const runKey = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-terminal",
-      })!.runKey;
+      const { identity, runKey, read } = runningTask("req-managed-terminal");
       assert.isOk(bindSkillRunnerWorkflowExecution(runKey, "managed/ref"));
       applySkillRunnerRunEvent({
         type: "apply.succeeded",
         runKey,
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-terminal",
+        ...identity,
       });
       applySkillRunnerRunEvent({
         type: "backend.terminal",
@@ -401,126 +389,64 @@ export function registerSkillRunnerTaskReconcilerStateRestoreTests() {
         status: "failed",
         backendStatus: "failed",
       });
-
-      const record = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-terminal",
-      });
-      assert.equal(record?.workflowExecutionRef, "managed/ref");
-      assert.equal(record?.status, "failed");
-      assert.equal(record?.apply.state, "succeeded");
+      const record = read();
+      assert.equal(record.workflowExecutionRef, "managed/ref");
+      assert.equal(record.status, "failed");
+      assert.equal(record.apply.state, "succeeded");
     });
 
     it("keeps managed business state separate from backend snapshots", function () {
-      persistRun({ requestId: "req-managed-snapshot", state: "running" });
-      const runKey = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-      })!.runKey;
+      const { identity, runKey, read } = runningTask("req-managed-snapshot");
       assert.isOk(bindSkillRunnerWorkflowExecution(runKey, "managed/snapshot"));
-
-      applySkillRunnerRunEvent({
-        type: "backend.snapshot",
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-        state: "waiting_user",
-        backendStatus: "waiting_user",
-      });
-      let record = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-      });
-      assert.equal(record?.status, "waiting_user");
-
-      applySkillRunnerRunEvent({
-        type: "backend.snapshot",
-        runKey,
-        state: "failed",
-        backendStatus: "failed",
-        error: "remote terminal observation",
-      });
-      record = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-      });
-      assert.equal(record?.status, "running");
-      assert.equal(record?.backendStatus, "failed");
-      assert.isUndefined(record?.error);
-
-      applySkillRunnerRunEvent({
-        type: "backend.snapshot",
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-        state: "waiting_user",
-        backendStatus: "waiting_user",
-      });
-      applySkillRunnerRunEvent({
-        type: "backend.snapshot",
-        runKey,
-        state: "running",
-        backendStatus: "running",
-      });
-      record = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-      });
-      assert.equal(record?.status, "running");
-      assert.equal(record?.backendStatus, "running");
-
-      applySkillRunnerRunEvent({
-        type: "backend.snapshot",
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-        state: "waiting_auth",
-        backendStatus: "waiting_auth",
-      });
-      applySkillRunnerRunEvent({
-        type: "backend.snapshot",
-        runKey,
-        state: "canceled",
-        backendStatus: "canceled",
-      });
-      record = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-      });
-      assert.equal(record?.status, "running");
-      assert.equal(record?.backendStatus, "canceled");
-
+      for (const [waiting, observed] of [
+        ["waiting_user", "failed"],
+        ["waiting_user", "running"],
+        ["waiting_auth", "canceled"],
+      ] as const) {
+        applySkillRunnerRunEvent({
+          type: "backend.snapshot",
+          ...identity,
+          state: waiting,
+          backendStatus: waiting,
+        });
+        assert.equal(read().status, waiting);
+        applySkillRunnerRunEvent({
+          type: "backend.snapshot",
+          runKey,
+          state: observed,
+          backendStatus: observed,
+          error:
+            observed === "failed" ? "remote terminal observation" : undefined,
+        });
+        const record = read();
+        assert.equal(record.status, "running");
+        assert.equal(record.backendStatus, observed);
+        assert.isUndefined(record.error);
+      }
       applySkillRunnerRunEvent({
         type: "backend.terminal",
         runKey,
         status: "succeeded",
         backendStatus: "succeeded",
       });
-      applySkillRunnerRunEvent({
-        type: "backend.snapshot",
-        runKey,
-        state: "running",
-        backendStatus: "running",
-      });
-      applySkillRunnerRunEvent({
-        type: "backend.snapshot",
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-        state: "failed",
-        backendStatus: "failed",
-      });
-      record = getSkillRunnerRunRecordByRequest({
-        backendId: TEST_SKILLRUNNER_BACKEND_ID,
-        requestId: "req-managed-snapshot",
-      });
-      assert.equal(record?.status, "succeeded");
-      assert.equal(record?.backendStatus, "failed");
+      for (const state of ["running", "failed"] as const) {
+        applySkillRunnerRunEvent({
+          type: "backend.snapshot",
+          ...identity,
+          state,
+          backendStatus: state,
+        });
+        assert.include(read(), { status: "succeeded", backendStatus: state });
+      }
     });
 
-    it("restores waiting runs without polling backend jobs", async function () {
+    it("checks waiting runs on recovery but not on ordinary health probes", async function () {
       const counts: Record<string, number> = {};
       installFetchRouter(
         {
           "/v1/jobs/req-waiting": {
             request_id: "req-waiting",
-            status: "succeeded",
+            status: "waiting_user",
           },
         },
         counts,
@@ -541,9 +467,42 @@ export function registerSkillRunnerTaskReconcilerStateRestoreTests() {
       await reconciler.drain();
 
       const tasks = listWorkflowTasks();
-      assert.equal(counts["/v1/jobs/req-waiting"] || 0, 0);
+      markSkillRunnerBackendProbeStarted(TEST_SKILLRUNNER_BACKEND_ID);
+      markSkillRunnerBackendHealthSuccess(TEST_SKILLRUNNER_BACKEND_ID);
+      await reconciler.drain();
+      assert.equal(counts["/v1/jobs/req-waiting"], 1);
       assert.equal(tasks[0]?.state, "waiting_user");
       assert.equal(tasks[0]?.canReply, true);
+    });
+
+    it("checks newly reachable waiting runs independently and retains history", async function () {
+      for (const requestId of ["first", "missing", "offline", "changed"]) {
+        persistRun({
+          requestId,
+          state: "waiting_user",
+          executionMode: "interactive",
+        });
+      }
+      installFetchRouter({
+        "/v1/jobs/first": { request_id: "first", status: "waiting_user" },
+        "/v1/jobs/offline": () => {
+          throw new Error("connection lost");
+        },
+        "/v1/jobs/changed": { request_id: "changed", status: "waiting_auth" },
+      });
+      const reconciler = createTrackedReconciler();
+      reconciler.start();
+      markSkillRunnerBackendHealthSuccess(TEST_SKILLRUNNER_BACKEND_ID);
+      await reconciler.drain();
+      const status = (requestId: string) =>
+        getSkillRunnerRunRecordByRequest({
+          backendId: TEST_SKILLRUNNER_BACKEND_ID,
+          requestId,
+        })?.status;
+      assert.equal(status("first"), "waiting_user");
+      assert.equal(status("missing"), "failed");
+      assert.equal(status("offline"), "waiting_user");
+      assert.equal(status("changed"), "waiting_auth");
     });
 
     it("hands running recovery runs to foreground continuation once", async function () {

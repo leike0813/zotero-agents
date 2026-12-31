@@ -283,6 +283,7 @@ describe("Pi brokered web network in real Zotero", function () {
 
   it("refuses to test a saved source whose local network was never approved", async function () {
     const fixture = startFixture();
+    const previousCompatibility = getPref("piFakeIpCompatibility");
     const previous = String(getPref("piWebSourcesJson") || "");
     const source = {
       id: "fixture-web",
@@ -293,6 +294,7 @@ describe("Pi brokered web network in real Zotero", function () {
     };
     setPref("piWebSourcesJson", JSON.stringify([source]));
     try {
+      setPref("piFakeIpCompatibility", true);
       const service = createPiBrokeredWebTools();
       assert.deepEqual(service.describeSavedSource("fixture-web")?.missing, []);
       const denied = await service.testSource("fixture-web", "zotero-287-b");
@@ -305,6 +307,7 @@ describe("Pi brokered web network in real Zotero", function () {
           .localNetworkApprovedOrigin,
       );
     } finally {
+      setPref("piFakeIpCompatibility", previousCompatibility);
       setPref("piWebSourcesJson", previous);
       fixture.stop();
     }

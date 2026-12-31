@@ -8,7 +8,13 @@ Provide policy-mediated Web Search and anonymous Web Fetch for Built-in Pi turns
 
 ### Requirement: Search sources are explicit and frozen
 
-The system SHALL offer only curated Exa/Tavily/Brave MCP, direct Brave/SearXNG/Perplexity and OpenAI/Anthropic native sources. Only Exa SHALL default enabled. Saved order SHALL express fallback consent. A turn SHALL freeze enabled sources, configuration and credential identities/revisions. An enabled native source referencing the exact active model configuration SHALL move to the head for that turn only. Loading/saving SHALL remain offline; explicit testing SHALL operate on one complete saved source independently of enabled-chain admission.
+The system SHALL offer only curated Exa/Tavily/Brave MCP, direct Brave/SearXNG/Perplexity and OpenAI/Anthropic/DeepSeek native sources. Only Exa SHALL default enabled. Saved order SHALL express fallback consent. A turn SHALL freeze enabled sources, configuration and credential identities/revisions. An enabled native source referencing the exact active model configuration SHALL move to the head for that turn only. Loading/saving SHALL remain offline; explicit testing SHALL operate on one complete saved source independently of enabled-chain admission.
+
+#### Scenario: DeepSeek search uses an existing official connection
+
+- **WHEN** DeepSeek Web Search runs against a selected DeepSeek model configuration
+- **THEN** the broker SHALL use the official connection's API key only for the fixed DeepSeek search endpoint and return ranked web results
+- **AND** a custom endpoint or a different provider SHALL be rejected before credential dispatch
 
 #### Scenario: Same provider with a different account
 - **WHEN** a source references a different model configuration from the active model
@@ -21,6 +27,12 @@ The system SHALL offer only curated Exa/Tavily/Brave MCP, direct Brave/SearXNG/P
 #### Scenario: Disabled source is tested
 - **WHEN** an explicit test targets a complete saved disabled source
 - **THEN** only that source executes under existing permission/credential policy without enabling it or selecting a fallback source
+
+#### Scenario: Existing saved search order
+
+- **WHEN** an older saved list has room for another source and contains neither the DeepSeek source nor a conflicting identifier
+- **THEN** settings SHALL append DeepSeek Web Search disabled and preserve existing order and enablement
+- **AND** the user SHALL be able to select a saved DeepSeek model card without supplying another secret or a search model override
 
 ### Requirement: Search test evidence follows saved source identity
 
@@ -82,3 +94,22 @@ ChatGPT native search SHALL use the selected registration and public Responses e
 
 - **WHEN** a completed official search returns bounded answer and citation annotations
 - **THEN** existing external-untrusted grounding preserves supplied citations and source attempt identity
+
+### Requirement: Agent Fake-IP proxy compatibility
+
+The Agent SHALL provide one default-off setting for public HTTPS hostnames resolving into 198.18.0.0/15 across brokered search, fetch and HTTP MCP. The setting SHALL NOT authorize private networks, IP literals, metadata endpoints or unrelated peers.
+
+#### Scenario: Compatibility is off
+
+- **WHEN** a request needs Fake-IP compatibility
+- **THEN** the broker reports `pi_network_fake_ip_approval_required` and the settings UI directs the user to the shared control.
+
+#### Scenario: Compatibility is enabled
+
+- **WHEN** a public HTTPS hostname resolves to a synthetic address and connects to that address
+- **THEN** the broker allows it with normal TLS checks and rechecks every redirect.
+
+#### Scenario: Independent restrictions survive
+
+- **WHEN** DNS also returns a private or metadata address, or a stale Exa grant exists
+- **THEN** private access still requires its own approval, metadata remains denied and the Exa grant cannot enable compatibility.

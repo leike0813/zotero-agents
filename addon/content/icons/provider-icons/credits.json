@@ -1,0 +1,254 @@
+{
+  "ant-ling": {
+    "file": "addon/content/icons/provider-icons/ant-ling.svg",
+    "format": "svg",
+    "bytes": 2460,
+    "source": "LobeHub Icons (Ant Group / Ling)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/antgroup-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "anthropic": {
+    "file": "addon/content/icons/provider-icons/anthropic.svg",
+    "format": "svg",
+    "bytes": 368,
+    "source": "LobeHub Icons (Anthropic)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/anthropic.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "azure": {
+    "file": "addon/content/icons/provider-icons/azure.svg",
+    "format": "svg",
+    "bytes": 1621,
+    "source": "LobeHub Icons (Microsoft Azure)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/azure-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "baseten": {
+    "file": "addon/content/icons/provider-icons/baseten.svg",
+    "format": "svg",
+    "bytes": 559,
+    "source": "LobeHub Icons (Baseten)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/baseten.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "bedrock": {
+    "file": "addon/content/icons/provider-icons/bedrock.svg",
+    "format": "svg",
+    "bytes": 2270,
+    "source": "LobeHub Icons (AWS Bedrock)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/bedrock-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "cerebras": {
+    "file": "addon/content/icons/provider-icons/cerebras.svg",
+    "format": "svg",
+    "bytes": 1250,
+    "source": "LobeHub Icons (Cerebras)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/cerebras-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "cloudflare": {
+    "file": "addon/content/icons/provider-icons/cloudflare.svg",
+    "format": "svg",
+    "bytes": 1073,
+    "source": "LobeHub Icons (Cloudflare)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/cloudflare-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "deepseek": {
+    "file": "addon/content/icons/provider-icons/deepseek.svg",
+    "format": "svg",
+    "bytes": 2164,
+    "source": "LobeHub Icons (DeepSeek)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/deepseek-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "fireworks": {
+    "file": "addon/content/icons/provider-icons/fireworks.svg",
+    "format": "svg",
+    "bytes": 592,
+    "source": "LobeHub Icons (Fireworks AI)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/fireworks-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "github-copilot": {
+    "file": "addon/content/icons/provider-icons/github-copilot.svg",
+    "format": "svg",
+    "bytes": 2019,
+    "source": "LobeHub Icons (GitHub Copilot)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/githubcopilot.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "google": {
+    "file": "addon/content/icons/provider-icons/google.svg",
+    "format": "svg",
+    "bytes": 920,
+    "source": "LobeHub Icons (Google)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/google-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "groq": {
+    "file": "addon/content/icons/provider-icons/groq.svg",
+    "format": "svg",
+    "bytes": 568,
+    "source": "LobeHub Icons (Groq)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/groq.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "huggingface": {
+    "file": "addon/content/icons/provider-icons/huggingface.svg",
+    "format": "svg",
+    "bytes": 3768,
+    "source": "LobeHub Icons (Hugging Face)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/huggingface-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "kimi": {
+    "file": "addon/content/icons/provider-icons/kimi.svg",
+    "format": "svg",
+    "bytes": 781,
+    "source": "LobeHub Icons (Kimi)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/kimi-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "meta": {
+    "file": "addon/content/icons/provider-icons/meta.svg",
+    "format": "svg",
+    "bytes": 6022,
+    "source": "LobeHub Icons (Meta)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/meta-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "minimax": {
+    "file": "addon/content/icons/provider-icons/minimax.svg",
+    "format": "svg",
+    "bytes": 1570,
+    "source": "LobeHub Icons (MiniMax)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/minimax-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "mistral": {
+    "file": "addon/content/icons/provider-icons/mistral.svg",
+    "format": "svg",
+    "bytes": 655,
+    "source": "LobeHub Icons (Mistral AI)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/mistral-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "moonshot": {
+    "file": "addon/content/icons/provider-icons/moonshot.svg",
+    "format": "svg",
+    "bytes": 4028,
+    "source": "LobeHub Icons (Moonshot AI)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/moonshot.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "nvidia": {
+    "file": "addon/content/icons/provider-icons/nvidia.svg",
+    "format": "svg",
+    "bytes": 1025,
+    "source": "LobeHub Icons (NVIDIA)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/nvidia-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "openai": {
+    "file": "addon/content/icons/provider-icons/openai.svg",
+    "format": "svg",
+    "bytes": 1687,
+    "source": "LobeHub Icons (OpenAI)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/openai.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "opencode": {
+    "file": "addon/content/icons/provider-icons/opencode.svg",
+    "format": "svg",
+    "bytes": 235,
+    "source": "LobeHub Icons (OpenCode)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/opencode.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "openrouter": {
+    "file": "addon/content/icons/provider-icons/openrouter.svg",
+    "format": "svg",
+    "bytes": 382,
+    "source": "LobeHub Icons (OpenRouter)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/openrouter.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "qwen": {
+    "file": "addon/content/icons/provider-icons/qwen.svg",
+    "format": "svg",
+    "bytes": 1016,
+    "source": "LobeHub Icons (Alibaba Qwen)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/qwen-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "together": {
+    "file": "addon/content/icons/provider-icons/together.svg",
+    "format": "svg",
+    "bytes": 582,
+    "source": "LobeHub Icons (Together AI)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/together-color.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": false
+  },
+  "vercel": {
+    "file": "addon/content/icons/provider-icons/vercel.svg",
+    "format": "svg",
+    "bytes": 225,
+    "source": "LobeHub Icons (Vercel)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/vercel.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "xai": {
+    "file": "addon/content/icons/provider-icons/xai.svg",
+    "format": "svg",
+    "bytes": 372,
+    "source": "LobeHub Icons (xAI)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/xai.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  },
+  "xiaomi": {
+    "file": "addon/content/icons/provider-icons/xiaomi.svg",
+    "format": "svg",
+    "bytes": 2544,
+    "source": "LobeHub Icons (Xiaomi MiMo)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/xiaomimimo.svg",
+    "license": "CC0 / Official Brand",
+    "monoDark": true
+  },
+  "zai": {
+    "file": "addon/content/icons/provider-icons/zai.svg",
+    "format": "svg",
+    "bytes": 319,
+    "source": "LobeHub Icons (Z.ai / Zhipu)",
+    "url": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/zai.svg",
+    "license": "MIT / Official Brand",
+    "monoDark": true
+  }
+}

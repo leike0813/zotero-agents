@@ -5,6 +5,7 @@ import {
   projectAssistantWorkspaceModelOptionGroup,
   type AssistantWorkspaceDetailsAction,
   type AssistantWorkspaceDetailsFieldId,
+  type AssistantWorkspaceOwnerDetails,
   type AssistantWorkspaceOwner,
   type AssistantWorkspaceOwnerNavigation,
   type AssistantWorkspacePublicationKind,
@@ -18,12 +19,14 @@ import {
   skillRunSecondaryLabel,
 } from "./assistant/workspace/assistantWorkspaceSurfaceSkeleton";
 import { createAssistantMessageCounts } from "./assistant/publication/assistantMessageCounts";
-import { getAssistantExecutionDisplayMode } from "./assistant/publication/assistantExecutionDisplayPolicy";
+import { mapPiWorkspaceTranscript } from "./piWorkspaceTranscript";
 import { listPiModelConfigurationChoices } from "./piProviderConfiguration";
 import {
   summarizePiUsageForDisplay,
   formatPiUsageDetails,
 } from "../shared/piUsageContract";
+import type { PiFailureEvidence } from "../shared/piFailureContract";
+import { presentPiFailure } from "./piFailurePresentation";
 import { getStringOrFallback } from "../utils/locale";
 
 function usageLabel(
@@ -71,6 +74,88 @@ export const PI_SKILL_RUN_CHANGE_PUBLICATION_MAPPING = {
 
 const TERMINAL_STATUSES = ["succeeded", "failed", "canceled"];
 
+function displayText(value: unknown): string | null {
+  const text = String(value ?? "").trim();
+  return text || null;
+}
+
+function safePiReceiptCode(value: unknown): string | null {
+  const code = displayText(value);
+  return code && /^[a-z][a-z0-9_]{1,95}$/.test(code) ? code : null;
+}
+
+function projectPiSkillRunDisplay(source: {
+  status: string;
+  applyState?: string;
+  applyReceipt?: { status: string; code?: string };
+  failure?: string;
+  failureEvidence?: PiFailureEvidence;
+  failureId?: string;
+  httpFailure?: string;
+  outcome?: { status: string; error?: string };
+}) {
+  const { status: providerStatus, applyReceipt: receipt, outcome } = source;
+  const providerFailed = [
+    "failed",
+    "recovery_required",
+    "state_unknown",
+  ].includes(providerStatus);
+  const failureCode =
+    displayText(source.failure) || displayText(outcome?.error);
+  const failure =
+    providerFailed &&
+    (failureCode || source.httpFailure || source.failureEvidence)
+      ? presentPiFailure(
+          failureCode || "",
+          source.failureEvidence,
+          source.httpFailure,
+        )
+      : undefined;
+  const applyState =
+    providerStatus === "succeeded"
+      ? (source.applyState ?? receipt?.status ?? "pending")
+      : null;
+  const failureId = displayText(source.failureId)?.slice(0, 256) ?? null;
+  const writebackFailed = applyState === "failed";
+  const writebackPending = applyState === "pending" || applyState === "claimed";
+  const writebackFailure = writebackFailed
+    ? presentPiFailure("writeback_failed")
+    : undefined;
+  const receiptCode = writebackFailed ? safePiReceiptCode(receipt?.code) : null;
+  const writebackTechnicalDetails = writebackFailure
+    ? [
+        ...writebackFailure.technicalDetails,
+        ...(receiptCode
+          ? [
+              getStringOrFallback(
+                "assistant-panel-field-stop-reason" as never,
+                "Stop reason",
+              ) +
+                " · " +
+                receiptCode,
+            ]
+          : []),
+      ]
+    : [];
+  return {
+    providerStatus,
+    failure,
+    writebackFailure,
+    writebackTechnicalDetails,
+    receiptCode,
+    failureId,
+    status: writebackPending
+      ? "applying"
+      : writebackFailed
+        ? "failed"
+        : providerStatus,
+    applyState: writebackPending ? "running" : applyState,
+    writebackFailed,
+    writebackPending,
+    error: failure?.summary ?? writebackFailure?.summary ?? null,
+  };
+}
+
 // Local user-action errors (for example a diagnostic export that could not be
 // written) are surface state, not run outcome. They are held here so the
 // coordinator and the run's own terminal state are never touched; the run's
@@ -101,15 +186,16 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
   return defineAssistantWorkspaceSurfaceAdapter({
     source: "pi-skill-runs" as const,
     supportedKinds: ALL_KINDS,
-    selectedOwner: () =>
-      coordinator.selectedId
-        ? createPiSkillRunsWorkspaceOwner(coordinator.selectedId)
-        : null,
+    selectedOwner: () => {
+      const requestId = coordinator.ensureSelection();
+      return requestId ? createPiSkillRunsWorkspaceOwner(requestId) : null;
+    },
     async readOwnerNavigation(): Promise<AssistantWorkspaceOwnerNavigation> {
+      const selectedId = coordinator.ensureSelection();
       const owners = await coordinator.list();
       return {
-        selectedOwner: coordinator.selectedId
-          ? createPiSkillRunsWorkspaceOwner(coordinator.selectedId)
+        selectedOwner: selectedId
+          ? createPiSkillRunsWorkspaceOwner(selectedId)
           : null,
         selectedGroupId: "pi-skill-runs",
         groups: [
@@ -121,6 +207,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
           },
         ],
         entries: owners.map((owner) => {
+          const display = projectPiSkillRunDisplay(owner);
           // Q196 attention: a pending question/permission always lights up; a
           // recovery only does while it still has an actionable step. A
           // suspended run is user-initiated, so it never lights up.
@@ -141,11 +228,11 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
               requestId: owner.requestId,
               skillId: owner.skillId,
             }),
-            description: null,
+            description: display.error,
             groupLabel: "Zotero Agent",
-            status: owner.status,
+            status: display.status,
             backendStatus: null,
-            applyState: null,
+            applyState: display.applyState,
             attention: attention ? "attention" : null,
             updatedAt: owner.updatedAt || null,
             messageCount: owner.messageCount,
@@ -171,11 +258,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
           PI_SKILL_RUN_CHANGE_PUBLICATION_MAPPING,
           change.kinds,
         ),
-        transcript: {
-          events: change.transcriptEvents || [],
-          sourceEventSeq: change.sourceEventSeq || 0,
-          visibility: getAssistantExecutionDisplayMode(),
-        },
+        transcript: mapPiWorkspaceTranscript(change),
       };
     },
     async readOwnerRegions({
@@ -189,13 +272,16 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
       >[];
     }) {
       const model = await coordinator.readModel(owner.requestId);
+      const display = projectPiSkillRunDisplay(model);
       const usageDetails = formatPiUsageDetails(model.usage);
       const runtimeLabel = getStringOrFallback(
         "assistant-workspace-source-zotero-agent" as never,
         "Zotero Agent",
       );
-      const terminal = TERMINAL_STATUSES.includes(model.status);
-      const busy = model.status === "running";
+      const terminal =
+        TERMINAL_STATUSES.includes(display.providerStatus) ||
+        (model.status === "recovery_required" && !!model.outcome);
+      const busy = display.providerStatus === "running";
       const usageSummary = summarizePiUsageForDisplay(
         model.usage.purposeTotals,
       );
@@ -234,7 +320,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
       });
       const pending = model.pending[0];
       const restartConsentActions: AssistantWorkspaceDetailsAction[] =
-        model.model?.authVariant === "chatgpt" && model.prepared
+        !terminal && model.model?.authVariant === "chatgpt" && model.prepared
           ? [
               model.restartConsentEnabled
                 ? "disable-pi-skill-run-restart"
@@ -246,26 +332,35 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
         readers: {
           "owner-control": () =>
             createWorkspaceOwnerControl({
-              status: model.status,
+              status: display.status,
               busy,
               hint: {
-                kind: terminal
-                  ? model.status === "succeeded"
-                    ? "completed"
-                    : model.status === "canceled"
-                      ? "canceled"
-                      : "error"
-                  : model.status === "failed"
-                    ? "error"
-                    : model.status === "recovery_required"
-                      ? "error"
-                      : model.status === "waiting_user" ||
-                          model.status === "waiting_permission"
+                kind: display.writebackFailed
+                  ? "error"
+                  : display.writebackPending
+                    ? "notice"
+                    : terminal
+                      ? display.providerStatus === "succeeded"
+                        ? "completed"
+                        : display.providerStatus === "canceled"
+                          ? "canceled"
+                          : "error"
+                      : display.providerStatus === "waiting_user" ||
+                          display.providerStatus === "waiting_permission"
                         ? "waiting_user"
                         : busy
                           ? "running"
-                          : "hidden",
-                message: model.failure || null,
+                          : display.failure
+                            ? "error"
+                            : "hidden",
+                message:
+                  display.error ||
+                  (display.writebackPending
+                    ? getStringOrFallback(
+                        "assistant-panel-status-apply-running" as never,
+                        "Applying",
+                      )
+                    : null),
               },
               // The versioned batch is the only interaction presenter: the
               // singular legacy DTO is never derived, so the Reply region and
@@ -285,8 +380,8 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
                 methodId: null,
               },
               permissionPolicy: {
-                autoApprove: false,
-                canSetAutoApprove: false,
+                autoApprove: model.autoApprovePiPermissions === true,
+                canSetAutoApprove: !terminal,
               },
               badges: null,
             }),
@@ -369,8 +464,8 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
             description: null,
             // The run's own failure wins; a local action error is only shown
             // when the run has no failure of its own to report.
-            notice: model.failure
-              ? { tone: "danger", text: model.failure }
+            notice: display.error
+              ? { tone: "danger", text: display.error }
               : readPiSkillRunActionNotice(owner.requestId)
                 ? {
                     tone: "warning",
@@ -380,23 +475,7 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
             metadata: [
               { fieldId: "runtime" as const, value: runtimeLabel },
               { fieldId: "workspace" as const, value: model.workspaceLabel },
-              { fieldId: "workflow" as const, value: model.workflowLabel },
-              {
-                fieldId: "usage" as const,
-                value: usageLabel(usageSummary.owner) || "?",
-              },
-              { fieldId: "skill" as const, value: model.skillId },
-              { fieldId: "status" as const, value: model.status },
-              ...(model.model
-                ? [
-                    { fieldId: "model" as const, value: model.model.modelId },
-                    {
-                      fieldId: "reasoning" as const,
-                      value: model.model.reasoning,
-                    },
-                  ]
-                : []),
-            ],
+            ].filter((entry) => entry.value),
             usage:
               used === null
                 ? null
@@ -424,65 +503,109 @@ export function createPiSkillRunsWorkspaceSurfaceAdapter(
               value: String(value ?? "").trim(),
               format: "text" as const,
             });
-            return {
+            const sections: AssistantWorkspaceOwnerDetails["sections"] = [
+              {
+                sectionId: "run" as const,
+                collapsed: false,
+                items: [
+                  item("title", model.taskName || owner.requestId),
+                  item("updated", model.updatedAt),
+                  item("status", model.status),
+                  item("mode", model.mode),
+                  item("skill", model.skillId),
+                  item("runtime", runtimeLabel),
+                  item("model", model.model?.modelId),
+                  item(
+                    "run-error",
+                    display.failure?.summary ??
+                      display.writebackFailure?.summary ??
+                      (model.submissionContext ? display.error : undefined),
+                  ),
+                  item(
+                    "last-error",
+                    model.submissionContext?.readonlyConflicts
+                      ? getStringOrFallback(
+                          "assistant-panel-subagent-readonly-conflict" as never,
+                          "Read-only subtasks requested write access",
+                        ) +
+                          " × " +
+                          model.submissionContext.readonlyConflicts
+                      : model.submissionContext?.lastFailedTool,
+                  ),
+                  item("agent", model.submissionContext?.explanation),
+                ].filter((entry) => entry.value),
+              },
+              {
+                sectionId: "usage" as const,
+                collapsed: false,
+                items: [
+                  item("input-tokens", usageDetails.inputTokens),
+                  item("output-tokens", usageDetails.outputTokens),
+                  item("cost", usageDetails.cost),
+                  ...(mainUsage === null
+                    ? []
+                    : [item("usage-main", mainUsage)]),
+                  ...(compactionUsage === null
+                    ? []
+                    : [item("usage-compaction", compactionUsage)]),
+                ],
+              },
+              {
+                sectionId: "validation" as const,
+                collapsed: true,
+                items: [
+                  item("apply-result", model.applyReceipt?.status),
+                  item("applied-at", model.applyReceipt?.applyKey),
+                  item(
+                    "stop-reason",
+                    safePiReceiptCode(model.applyReceipt?.code),
+                  ),
+                  item("terminal", model.terminalAck),
+                  item("validation-status", model.outcome?.status),
+                ].filter((entry) => entry.value),
+              },
+              ...(display.failure?.technicalDetails.length ||
+              display.writebackTechnicalDetails.length
+                ? [
+                    {
+                      sectionId: "diagnostics" as const,
+                      collapsed: true,
+                      items: [
+                        {
+                          fieldId: "diagnostics" as const,
+                          value: [
+                            ...(display.failure?.technicalDetails ?? []),
+                            ...display.writebackTechnicalDetails,
+                          ].join("\n"),
+                          format: "code" as const,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+            ].filter((section) => section.items.length > 0);
+            const actions: AssistantWorkspaceOwnerDetails["actions"] = [
+              "copy-id",
+              ...(display.error ? ["open-diagnostics" as const] : []),
+              "export-diagnostics",
+              ...restartConsentActions,
+              ...(model.status === "recovery_required" && !terminal
+                ? ["check-owner-recovery" as const]
+                : []),
+              ...(model.canContinueRecovery
+                ? ["continue-owner-recovery" as const]
+                : []),
+            ];
+            const details = {
               status: "ready" as const,
               title: model.taskName || owner.requestId,
               subtitle: owner.requestId,
-              sections: [
-                {
-                  sectionId: "run" as const,
-                  collapsed: false,
-                  items: [
-                    item("title", model.taskName || owner.requestId),
-                    item("updated", model.updatedAt),
-                    item("status", model.status),
-                    item("mode", model.mode),
-                    item("skill", model.skillId),
-                    item("runtime", runtimeLabel),
-                    item("model", model.model?.modelId),
-                    item("run-error", model.failure),
-                  ].filter((entry) => entry.value),
-                },
-                {
-                  sectionId: "usage" as const,
-                  collapsed: false,
-                  items: [
-                    item("input-tokens", usageDetails.inputTokens),
-                    item("output-tokens", usageDetails.outputTokens),
-                    item("cost", usageDetails.cost),
-                    ...(mainUsage === null
-                      ? []
-                      : [item("usage-main", mainUsage)]),
-                    ...(compactionUsage === null
-                      ? []
-                      : [item("usage-compaction", compactionUsage)]),
-                  ],
-                },
-                {
-                  sectionId: "validation" as const,
-                  collapsed: true,
-                  items: [
-                    item("apply-result", model.applyReceipt?.status),
-                    item("applied-at", model.applyReceipt?.applyKey),
-                    item("stop-reason", model.applyReceipt?.code),
-                    item("terminal", model.terminalAck),
-                    item("validation-status", model.outcome?.status),
-                  ].filter((entry) => entry.value),
-                },
-              ].filter((section) => section.items.length > 0),
-              actions: [
-                "copy-id",
-                "export-diagnostics",
-                ...restartConsentActions,
-                ...(model.status === "recovery_required"
-                  ? ["check-owner-recovery" as const]
-                  : []),
-                ...(model.canContinueRecovery
-                  ? ["continue-owner-recovery" as const]
-                  : []),
-              ],
+              sections,
+              actions,
               error: null,
+              ...(display.failureId ? { failureId: display.failureId } : {}),
             };
+            return details;
           },
         },
       });

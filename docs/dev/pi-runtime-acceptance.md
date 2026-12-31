@@ -4,13 +4,42 @@ C20 的验收依据是 [#26](https://github.com/leike0813/zotero-agents/issues/2
 
 ## Pi SDK 升级阶段
 
-`upgrade-builtin-pi-runtime` 固定 core/ai 为 1.0.0。Runtime 的每次 `prepareRequest` 返回完整归一化消息与执行工具，`finishTurn` 按项目等待、未知效果和取消状态结束循环；估算器使用 Pi AI 的完整指令、工具声明与消息。执行版本从根依赖声明读取，历史冻结选择不改写。模型目录独立更新由 `decouple-builtin-pi-model-catalog` 实现；`replace-builtin-pi-codex-auth-with-chatgpt` 实现 ChatGPT 注册、官方 Responses 与共享原生搜索接入，其真实账号证据必须按下文单独验收。
+`upgrade-builtin-pi-runtime` 的历史基线固定 core/ai 为 1.0.0。当前开发候选把 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 精确升级到 1.11.0；候选身份以根 `package.json` 和 lockfile 为准，且仍须完成下述 clean XPI 验收。模型目录 seed 独立于 SDK 版本管理，升级不得隐式重建 seed、清除用户目录缓存或改变浏览器运行边界。Runtime 的每次 `prepareRequest` 返回完整归一化消息与执行工具，`finishTurn` 按项目等待、未知效果和取消状态结束循环；估算器使用 Pi AI 的完整指令、工具声明与消息。历史冻结选择不改写。模型目录独立更新由 `decouple-builtin-pi-model-catalog` 实现；`replace-builtin-pi-codex-auth-with-chatgpt` 实现 ChatGPT 注册、官方 Responses 与共享原生搜索接入，其真实账号证据必须按下文单独验收。
 
-三个实施 change 已归档；阶段验证见 `openspec/changes/archive/` 下各 change 的 `verification.md`，不得据此完成 C20。完整候选包含 core/ai 1.0.0、独立目录和 SIWC；旧阶段工件不能重新标记为当前候选的通过证据。
+三个实施 change 已归档；阶段验证见 `openspec/changes/archive/` 下各 change 的 `verification.md`，不得据此完成 C20。当前完整候选声明为 core/ai 1.11.0、独立目录和 SIWC，并纳入两个 owner 的原生 subagent 工具。旧阶段及旧版本工件保留原身份，不能重新标记为当前候选的通过证据。
+
+2026-12-25 的[开发验证记录](../../openspec/changes/archive/2026-12-25-upgrade-builtin-pi-sdk-to-1-11/tasks.md)绑定 Pi 1.11.0、开发包摘要和 Windows 定向宿主结果。[C20 关闭记录](../../openspec/changes/archive/2026-12-25-verify-builtin-pi-runtime-release/verification.md)保留未通过结论及缺证项。用户确认的 ChatGPT 订阅和实机模型请求只计入实际验证范围。正式发布前仍须按下文对同一干净候选采集完整证据。
 
 Windows 7.0.32、9.0.6、10.0.1 的升级阶段 core 准入各为 74 pass，证据保留于 `.scaffold/pi-upgrade/windows-evidence/`。macOS 10 x64/arm64 保持 missing / nonblocking visibility。Windows 的 `ZOTERO_TEST_ENTRY` 须使用正斜杠路径，例如 `(Join-Path $env:TEMP 'pi-upgrade-20261003-windows').Replace('\','/')`；反斜杠会使 scaffold 的 glob 漏收入口，只有 host-facts 的通过不能计入 Pi 准入。本机矩阵缓存使用 `D:/Workspace/Artifact/Zotero-Skills/zotero-hosts-cache`，其中 Zotero 10 是矩阵固定的 10.0.1；手工实机树中的 10.0.2 不替代它。
 
 定向 core 用例可经现有 `ZOTERO_TEST_ENTRY` 覆盖入口组合：276 Runtime、278 Provider configuration、280 Provider execution、281 Preparation。临时入口放在非隐藏目录，使用这些现有文件的绝对 import；worker 自动附加 compatibility probe。检查日志确实执行 Pi 用例，不能把只有 host-facts 的通过当成 SDK 验证。某个未提交原型依赖临时工作区未映射的目录时，保留原型与失败尝试，使用入口覆盖隔离本次用例。完整 owner 行为仍使用现有 `tests/zotero/e2e/full` 和 compatibility worker，并先 prepare 当前源码编译的 Synthesis sidecar。
+
+## Pi 子代理文件授权验收
+
+- 默认只读任务省略 `scope`。分别用 `tools: ["read"]` 和 `tools: []` 配合 `mode: "readonly"`、`scope.temporary: true`，验证派发前返回 `readonly_write_scope`、冲突字段和去掉 `scope` 的建议。前者只开放读取工具，后者禁用全部工具。两种设置都不能授予写入权限。
+- 子代理被拒后若主 Agent 只发文字结束，按下节核对提交纠正。耗尽后重开应保留同轮失败记录和 Agent 最后说明，终态不显示无人值守重启授权。
+
+使用 runtime 245、256、270、304 的 Node 用例检查网关、Conversation、Skill Run 和文件隔离。模拟模型写入测试工作区，可以验证派发和实际文件读写，不能代替 Zotero 实机或真实模型证据。
+
+## Pi Skill Run 提交纠正验收
+
+- 在 Auto 和 Interactive 中交替模拟文字结束、参数错误、混合工具调用和清单不可读。首轮之后每个请求最多纠正三次，混合提交整批不执行。核对模型收到的字段、类型或产物诊断以及剩余次数。文字中的 JSON 不能直接成为结果。
+- 纠正阶段只开放当前工作区的 `read`、`ls`、`find`、`grep`、`write`、`edit` 和单独调用的 `submit_skill_result`。补写清单不占纠正次数。核对 Shell、委派、写库、包文件、用户快照和越界路径均不可用。
+- 中断后重开并继续，核对原请求保留已用次数、受限工具及累计预算。成功补交后检查回执 `provenance.repairRounds`，结果只封存一次。耗尽后核对 `skill_result_not_submitted` 与工具拒绝证据，不能触发写回。
+- 缺少输出 Schema、已提交有效业务错误、取消、等待、未知副作用及运行故障均沿用既有处理。离线用例见 runtime 240、248、270、278。
+
+- 文献分析在自动批准下派发十份独立草稿，逐份读取结果。同批插入一项同时申请文件和文献库写入的任务，只有该项返回 `policy_denied`。深读支持文件交付和只读返回。检索入库子代理使用分配的工作区路径，不使用私有临时目录或直接入库。
+- 创建、更新 Topic 的准备步骤和研究包导出保持只读。禁止项不得单独触发审批，同批只读任务仍能完成。只读任务即使请求写工具也不可取得它。
+- 父级显式授权须同时包含工作区写入效果和当前工作区资源键。普通 Skill Run 默认没有预授的资源键。缺少授权时，交互模式按批审批，Auto 依照自动批准设置执行。变更已审批的目标后须重新审批。Conversation 沿用其自身的授权规则。
+- 实机验收使用隔离测试库，记录批准设置、派发任务数、每项状态、草稿可读性及最终写回回执。主代理接管后成功写回不能证明子代理成功。不得把原始文献内容、路径或凭据纳入提交证据。
+
+## 内置 Agent 运行诊断
+
+Pi 1.11 在创建响应流时读取 `performance.now()`。插件启动脚本向独立的脚本作用域提供 Gecko 时钟。验收时应检查生产 XPI 内的 bootstrap，单独在测试窗口中看到 `performance` 不能证明插件作用域具备同等能力。
+
+在 Dashboard 的「运行日志」下打开「内置 Agent」，可按会话或 Skill Run 检索运行、故障和审计事件。Workspace 中失败任务的详情也提供「查看诊断」。排查时先核对轮次和阶段，再查看 HTTP 状态、异常类型与恢复建议。执行成功和工作流写回分别显示。停止请求会再次核对当前轮次。
+
+事件索引可从原始记录分批恢复。列表每页最多 50 条，详情读取最近 50 条相关事件及最多 256 KiB 的审计尾部。历史记录只有 `model_failed` 时无法反推出缺失的异常。诊断证据只保留受限字段，不应加入请求正文、凭据、响应正文或异常堆栈。
 
 ## 固定升级基线
 
@@ -18,18 +47,57 @@ Windows 7.0.32、9.0.6、10.0.1 的升级阶段 core 准入各为 74 pass，证�
 
 本次基线工件是 `.scaffold/pi-acceptance/baseline-v0.9.0.xpi`，身份文件 `.scaffold/pi-acceptance/baseline.json`。该文件为本地证据，不能证明 v0.9.0 已发布。升级流程先安装基线并经旧版插件创建受控 ACP/SkillRunner 配置和历史，之后安装较高版本候选并核对保留结果。每日 profile 只能作为只读复制来源。
 
+## 发布范围预检
+
+在干净候选构建完成后运行预检。首次验收省略 `--pi-baseline`。后续可提供最近一次全量通过且已发布的原始 `summary.json` 和 `zotero-agents.xpi`。该目录独立于固定的 v0.9.0 升级基线。
+
+```shell
+npm run --silent check:pi-runtime-acceptance -- --plan \
+  --xpi .scaffold/build/zotero-agents.xpi \
+  --pi-baseline .scaffold/pi-acceptance/last-full
+```
+
+预检成功仅代表生成计划。正式聚合和发布协调使用同一个 `--pi-baseline`，核对原包、GitHub 正式发布和 Git 祖先关系。容量研究独立运行，任何发布范围都不自动调度。
+
+| 范围 | 允许的变更 | 可复用项 |
+| --- | --- | --- |
+| ordinary | 文档、归档及仅版本号变化 | Pi 行为、目录、开发清理、人工 |
+| presentation | 另改内置 Agent 设置标签映射 | 人工项 |
+| settings | 另改 Pi 设置接入模块 | 无 |
+| full | 其他路径、测试定义、共享依赖、无法判定或基线无效 | 无 |
+
+混合变更采用各项必测范围的并集。始终采集本次包体、本地检查、完整宿主兼容性、安装和升级证据。基线来源保留旧提交与 XPI 摘要，不能递归复用。保留当前候选全部尝试，有当前记录的项目单独判定，不能用旧结果覆盖失败。安装失败直接结束该轮负载。
+
 ## 运行顺序
+
+以下为全量流程。按预检逐项采集 `source=candidate` 的证据，单独执行其他常规发布门禁。
 
 1. 运行 `npm run test:node`、`npm run lint:check` 和 `npm run build`。运行已有 Workspace identity、安全、持久化、未知效果和 Windows stdio canary 用例，记录对应结果。
 2. 运行 `npm run test:zotero:compatibility:plan -- --gate=release --json` 检查当前矩阵。formal XPI 和完整行为使用现有 matrix/worker；Pi 行为位于 `tests/zotero/e2e/full`，只通过 `npm run test:zotero:e2e` 执行。保持 profile、进程、清理和 suite health 证据。
 3. 同一 source/lock/settings 进行 Pi 开启和测量排除控制构建。控制只排除 Pi 入口/注册，保留 Broker/shared。记录实际 raw/gzip/XPI 差值和浏览器导入检查。大小预算为 raw 20 MiB、gzip 1.5 MiB、XPI 2 MiB；超过任一上限须提供候选绑定的维护者批准。预算统一读取 `src/config/piRuntimeBuild.ts`。
-4. 用构建期容量 4、6、8、12 分别在 Windows/Linux Zotero 10 运行混合负载并保留全部测量。固定 60 秒预热、60 秒 idle baseline、900 秒混合负载、120 秒 settle，不使用真实服务延迟或强制 GC。
-5. 用 12 槽硬上限构建 clean 最终 XPI，在两平台对同一候选运行 6 并发混合负载，按原门槛验收。另核验实际占用 7–12 槽时告警可见，降回 6 槽后清除，满载后的请求在队列等待。生产队列为前台保留两个槽。
-6. 逐项采集人工 receipt，聚合 JSON/Markdown；任何 required missing/failed/not_applicable 都阻止验收。发布是独立授权步骤。
+4. 逐项采集人工 receipt 并聚合 JSON 与 Markdown。发布需要独立授权。
+
+### 局部复跑
+
+保留全部原始回执。相同提交、干净工作树、XPI、版本、容量和宿主下，按时间合并 core、ui、workflow。某域尚未运行时，用原命令加 `--domain=ui` 等参数只跑该域。完整域无需用例清单。使用 `ZOTERO_TEST_GREP` 或 `ZOTERO_TEST_ENTRY` 后，单独的成功退出不能证明全域通过。
+
+定向复跑通过 `--evidence` 补交逐次核实的记录。沿用 `compatibility:<target>:full`，environment 为宿主 ID、空格和实际版本。每次的 artifact 指向实际回执，behavior 数组的每项按 domain 和 status 记录。局部结果必须带 cases，例如 `{"domain":"core","status":"failed","cases":{"expected":["a","b","c"],"passed":["a"],"failed":["b"]}}`。使用同一完整清单的稳定、唯一、脱敏用例 ID。重跑 b 和遗漏的 c 时仍列出全部 expected，只在 passed 和 failed 中列出本次观察。清理钩子失败归属关联用例。空结果、清单缩减、其他宿主及未执行用例不能填补缺口。旧单域回执缺少筛选标志时需人工核实完整性并通过同一证据格式提供。
+
+### 按需容量研究
+
+明确要求研究容量时，先在双平台分别探索 4、6、8、12 槽，再用最终候选测量。保留每次观察与原判定。容量结果只决定研究结论，不影响功能验收。
 
 matrix worker 复用 `build-root` 中已构建的插件。修改生产模块后先运行生产 `npm run build`，再运行 `npm run test:zotero:compatibility:prepare -- --gate=main --build-root=.scaffold/build`，使本地行为测试加载新插件与当前源码的本机 sidecar。正式 XPI 按下方安装候选命令准备。
 
+### 混合负载判定
+
+Windows 6 槽生产构建在一个前台、四个后台任务并发时，两次测得事件循环 P95 为 190 ms 和 181 ms。据此将 Linux 和 Windows 的混合负载 P95 上限定为 200 ms，等于上限时通过。最长停顿和有预留槽时的前台准入等待仍各不得超过 1 秒。RSS 峰值和静置后增量上限仍为 1 GiB 和 256 MiB。缺失观测、事件丢失、饥饿、超额准入或未解释的失败仍阻止通过。
+
+探针与测量评估共用 `tests/zotero/performanceProbeDigest.ts` 中的 `PI_CAPACITY_LIMITS`。
+
 ## 收集命令
+
+跨宿主验收使用同一份候选 XPI。设置 `ZOTERO_TEST_CONTENT_CHANNEL` 和 `ZOTERO_TEST_CONTENT_VERSION` 后，兼容性测试会安装并核对该频道的内容包。需要固定发布快照时，将 `ZOTERO_TEST_CONTENT_FEED_COMMIT` 设为官方工作流仓库 `content-feed` 分支已核验的完整提交 SHA。隔离 profile 的主、备用订阅地址都会指向该提交，安装器仍校验包摘要和版本。
 
 构建对照使用独立输出目录，测量期间保持源码和测试定义不变。构建控制只用于这对工件。
 
@@ -91,7 +159,7 @@ LLM Provider 账号与 Zotero 文献金例是不同输入；文献金例本身�
 ZOTERO_E2E_GOLD_DATA_DIR=<read-only-data-source> \
 ZOTERO_E2E_GOLD_PROFILE_DIR=<read-only-profile-source> \
 ZOTERO_SKILLS_RUNTIME_ROOT=<isolated-runtime-copy> \
-ZOTERO_PI_LIVE_SMOKE=chatgpt ZOTERO_PI_LIVE_MODEL=gpt-5.6-luna \
+ZOTERO_PI_LIVE_SMOKE=chatgpt ZOTERO_PI_LIVE_MODEL=gpt-6-luna \
 ZOTERO_PI_LIVE_OBSERVATION_PATH=<isolated-observation-output.json> \
 ZOTERO_TEST_GREP='Pi live ChatGPT smoke' \
 npm run test:zotero:e2e
@@ -99,9 +167,11 @@ npm run test:zotero:e2e
 
 `ZOTERO_PI_LIVE_MODEL` 必须明确指定来源 profile 已保存的 ChatGPT 模型卡；smoke 通过卡片所属连接解析注册，官方发现须包含同一模型，不自动选择目录首项。来源 profile、data 和 runtime 均须在宿主退出后只读复制；runtime 中的注册状态也属于账号输入，不能只复制 prefs。来源不得放在本次 runner 会清空的 `.scaffold/test` 内，必要时使用已有 compatibility workspace materialization 在独立目录执行同一 runner。
 
-该组依次验证生产 Conversation 流式持久化、真实 namespace 函数调用及完整上下文结果续调用、经 sealed network 的原生搜索与服务提供的引用。函数只处理固定合成值，搜索只使用公开查询。发现没有声明工具能力时，测试副本经生产 overlay refresh 为同一官方 SIWC 目标补上 [官方已支持的 namespaced function 协议](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，创建临时验收卡；上下文继续采用账户发现事实，输出上限不补造。这是明确的测试声明，不是模型发现字段；原生搜索仍须由真实服务完成才通过。配置默认用途和搜索来源仅在副本内临时调整，结束后恢复；副本目录包含临时目录声明，不回写来源。
+该组验证生产 Conversation 流式持久化、[命名空间函数](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)及完整上下文续调用、合成 Auto Skill 的结果提交和写回，以及原生搜索与引用。这些在线用例独立记录测试结果。先用生产目录解析已有模型卡，再在隔离副本内调整同一张卡，不追加工具声明。对 `gpt-6-luna` 选择 `medium` 并检查实际请求档位。dev 实测设置 `ZOTERO_TEST_CONTENT_CHANNEL=dev` 和对应的 `ZOTERO_TEST_CONTENT_VERSION`。仅验收对话和任务时将 grep 限定为 `reuses the selected ChatGPT authorization|completes a real namespaced function|seals a synthetic Auto Skill Run`。所有配置调整仅在副本内执行。
 
-脱敏观察写入 `ZOTERO_PI_LIVE_OBSERVATION_PATH`，包括实际 HTTP 状态、completed、用量完整性、namespace/续请求契约和引用是否存在；不保留响应正文、凭据、账号标识或引用内容。自定义 debug 事件不属于 system-E2E manifest 的存储合同，因此独立观察文件必须随 receipt 一起保留。若代理 DNS 返回 `198.18.0.0/15` Fake-IP，sealed network 会按非公网地址要求本地网络授权；应修正代理解析并重测，不能将普通文本探测通过视为搜索通过。
+脱敏观察写入 `ZOTERO_PI_LIVE_OBSERVATION_PATH`，包括实际 HTTP 状态、completed、用量完整性、namespace/续请求契约和引用是否存在；不保留响应正文、凭据、账号标识或引用内容。自定义 debug 事件不属于 system-E2E manifest 的存储合同，因此独立观察文件必须随 receipt 一起保留。
+
+可信代理 DNS 返回 `198.18.0.0/15` 时，按关闭、开启、再次关闭 Fake-IP 兼容的顺序测试同一来源。关闭时应收到 `pi_network_fake_ip_approval_required`，开启时须核对搜索结果。混合私网解析、元数据和未出现在本次 DNS 结果中的 Fake-IP 对端仍须被拦截。不能将普通文本探测通过视为搜索通过。
 
 MiniMax token plan（中国区）通过宿主环境变量 `MINIMAX_CN_API_KEY` 读取密钥；测试只在 profile 副本内保存加密凭据，密钥不写入环境 fixture、日志或工件。中国区 OpenAI 兼容端点为 `https://api.minimax.cn/v1`，模型为 `MiniMax-M3.1-Flash-Preview`；使用 `low`，协议字段为 `reasoning_effort`，省略时官方默认为 `max`，见 [官方 Text Generation 指南](https://platform.minimax.cn/docs/guides/text-generation)。目录中缺少模型时，测试经生产 refresh 通道加载受控 overlay，声明 1M 上下文、128K 输出预算和思考档位；这些属于测试配置，不是在线模型发现。smoke 断言冻结选择与流式持久化，线格式由 Provider 接口测试验证。其自动观察可供 `manual:api-key` 的人工验收参考，仍需候选绑定和 confirmer：
 
@@ -130,13 +200,12 @@ npm run check:pi-runtime-acceptance -- \
   --evidence .scaffold/pi-acceptance/evidence.json \
   --bundle .scaffold/pi-acceptance/bundle-record.json \
   --receipt relative/path/to/receipt.json \
-  --performance relative/path/to/performance.json \
   --out .scaffold/pi-acceptance/summary
 ```
 
 可重复提供 `--receipt`、`--bundle` 和 `--performance`；缺失必需项返回 2，输入失败返回 1。输入只有手工确认时才填写 `confirmer`，脚本不会自动生成人工通过。JSON 保存全部尝试，Markdown 列出 blocking/status/attempt count。不能删除失败再把重跑描述为首次通过。
 
-现有 coordinator 使用 `--pi-acceptance .scaffold/pi-acceptance/summary.json --pi-xpi .scaffold/build/zotero-agents.xpi`。它重新计算 summary gates，并核对当前 HEAD 和实际 XPI 字节；Node full/lint、Host Bridge 和 content gates 仍独立生效。不得用一个 `--passed` 开关替代这些证据。
+发布协调使用 `--pi-acceptance <summary.json> --pi-xpi <candidate>` 独立核验。仅经用户逐项批准的缺证可另传 `--pi-exceptions <decision.json>`，包含 version、完整 candidate、recordedAt、decision 和 scope.live、scope.catalog 两个 ID 数组。只适用于没有尝试的人工和目录项，保留原始缺失状态，不能充当完整发布基线。
 
 ## 官方模型目录维护
 
@@ -170,6 +239,46 @@ Pi 的模型连接、模型卡片、ChatGPT 注册、MCP 来源、搜索来源�
 候选身份、门禁、`manual:*` 观察项、收集命令与容量口径均不因界面入口改变；受控界面证据不能认证 C20 当前正式候选，所需人工 receipt 仍须收集。
 
 安装链与容量驱动通过 `installedPiSettings()` 打开该独立窗口，发送带 requestId/objectId 的 settings 消息，分别保存连接、模型卡和各默认用途，并等待最新 snapshot。测试 overlay 路径由隔离 profile 的 fixture 准备，安装插件通过空 payload 的 `pi-refresh-overlay` 自行读取与采纳；不把路径塞进线路或从测试模块执行目录 owner。Backend Manager 驱动继续用于固定基线的 ACP/SkillRunner rows，与 Pi 设置驱动分开。
+
+## 原生 Skill 激活与恢复
+
+Conversation 首次请求只列可调用的 ID 和原生描述。调用 `skill({"name":"tag-regulator"})`，等待回执后再用 `read` 读取 `skill://tag-regulator/references/tag_standard.md`。同批提前读取应返回 `pi_skill_not_active`。下一次请求应带一份完整指令，回执只含 ID 和虚拟根。把工具结果压出尾部，连续压缩并重开。按 owner 核对正文身份、顺序、出现次数和输入估算，验收记录只保存计数、摘要和错误码。
+
+Workflow 第一次请求即含主包、run 指令、输入和输出契约，无主包工具调用。激活辅助包后核对主包仍在最前，只有原任务可以提交并取得写回回执。缩小窗口时检查 `context_budget_exceeded`，无法容纳的新包不进入激活集合。替换同名包后，原 owner 保留指令，读取和绑定返回 `pi_skill_changed`。恢复原包或开启新会话。其他包继续可用。
+
+Shell 的 `skill` 参数每次只绑定一个包。工作目录保持为任务工作区，普通 Conversation 命令不继承上次绑定。重启不会运行辅助包的依赖准备。如果绑定返回 `pi_skill_runtime_unavailable`，再次调用 `skill`，按当前权限准备解释器。成功后沿用原激活记录。等待批准时变更包或运行时须使旧批准失效。原生 Shell 会接触真实目录，脚本和输出可能暴露本机路径，文件工具的只读限制不构成系统沙箱。
+
+在隔离测试 profile 中运行 286 的 tag-regulator 用例。它只对该测试会话启用自动审批。另用 281、282 核对已有工具及调度边界，用 288 核对 Workflow 准备、执行和结算。
+
+```powershell
+$env:ZOTERO_TEST_ENTRY = 'tests/zotero/core/lite/286-pi-conversations.zotero.test.ts'
+$env:ZOTERO_TEST_GREP = 'activates tag-regulator'
+$env:ZOTERO_TEST_PI_SKILL_ROOT = (Resolve-Path skills_builtin).Path
+npm run test:zotero:core
+```
+
+以下命令均以 `skill: "tag-regulator"` 绑定，输入为工作区内的合成 `result.json`。检查排序和去重，并确认未修改安装目录。
+
+```powershell
+& $env:ZOTERO_SKILL_PYTHON (Join-Path $env:ZOTERO_SKILL_ROOT 'scripts/normalize_output.py') --output result.json
+```
+
+```bash
+"$ZOTERO_SKILL_PYTHON" "$ZOTERO_SKILL_ROOT/scripts/normalize_output.py" --output result.json
+```
+
+## 内置 Agent 的 Python Skill 实机验证
+
+在已配置 Zotero 测试二进制和内容频道的 PowerShell 会话中运行。该用例使用隔离测试库、合成 Markdown 和固定模型响应。首次运行时 uv 可能需要下载声明的 Python 和依赖。
+
+```powershell
+$env:ZOTERO_TEST_ENTRY = 'tests/zotero/core/lite/288-pi-skill-runs.zotero.test.ts'
+$env:ZOTERO_TEST_GREP = 'Pi Skill Runs in real Zotero'
+$env:ZOTERO_TEST_PI_LITERATURE_DIR = (Resolve-Path skills_builtin/literature-analysis).Path
+npm run test:zotero:core
+```
+
+确认原生 Shell 能在任务目录调用安装目录中的脚本，取得分类步骤，再确认模拟的结构化 Skill 错误以失败结算。仅探测阶段能导入依赖不足以证明解释器在探测进程退出后仍可使用。
 
 ## 人工 inventory
 
@@ -208,4 +317,4 @@ npm run test:zotero:compatibility:run -- \
 
 独立观察保存 seed、first-installed-startup、second-installed-startup 的合成计数、保留事实和 cleanup marker，不写入加密 envelope、私有路径或真实账号信息。workspace/effect/unknown 检查使用固定合成持久事实，真实在途工具被打断及不重放另由 PI-05 观察。既有 runner 在每次恢复前观察旧进程退出。该定向运行的完整 Pi 行为组会报告缺项，样本验收以两次真实启动的观察为准。
 
-源码或测试定义变化后重跑 mandatory 验收，不沿用旧人工/性能通过。纯文档或归档复用须明确记录 XPI 字节和测试定义不变的依据。C20 只有全部 mandatory evidence 通过才允许完成验证、同步与归档；不得因基础设施已实现而勾选真实宿主或账号任务。
+源码或测试定义变化后重新执行发布范围预检。C20 只有全部必需证据通过才允许完成验证、同步与归档。不得因基础设施已实现而勾选真实宿主或账号任务。

@@ -4,6 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import {
+  contentRepository,
+  enabledContentMirrors,
+} from "../../src/shared/contentPackageSources";
+import type { ContentFeedDocument } from "./check-content-package-release";
+import { prepareDistribution } from "./distribute-content";
 
 import {
   canonicalizeContentPackageChannels,
@@ -28,12 +34,14 @@ export type PublishContentPackageFeedsArgs = {
   revision?: string;
   tempRoot?: string;
   runCommand?: CommandRunner;
+  publicationRun?: number;
 };
 
 function usage() {
   return [
     "Usage:",
-    "  node --import tsx scripts/content-package/publish-content-package-feeds.ts --repo <owner/repo> --source <content-packages-dir> --channels <stable,beta,dev> [--revision <sha>]",
+    "  node --import tsx scripts/content-package/publish-content-package-feeds.ts --repo <owner/repo> --source <content-packages-dir> --channels <stable,beta,dev> --revision <sha>",
+    "  Requires RELEASE_PAT and GITHUB_RUN_NUMBER.",
   ].join("\n");
 }
 
@@ -122,11 +130,68 @@ export async function publishContentPackageFeeds(
       ]);
     }
 
+    let distribution:
+      | Awaited<ReturnType<typeof prepareDistribution>>
+      | undefined;
+    if (args.publicationRun !== undefined) {
+      const inputs = await Promise.all(
+        channels.map(async (channel) => {
+          const source = path.join(args.sourceRoot, channel);
+          const feed: ContentFeedDocument = JSON.parse(
+            await fs.readFile(path.join(source, "feed.json"), "utf8"),
+          );
+          const entry = feed.packages[0];
+          const file = `zotero-agents-official-workflows-${entry.version}-${channel}.zip`;
+          if (
+            feed.channel !== channel ||
+            feed.revision !== args.revision ||
+            entry.artifact.path !== "packages/" + file ||
+            path.basename(file) !== file
+          )
+            throw new Error("Unexpected content package identity");
+          const prior = path.join(worktree, channel, "feed.json");
+          const previous = await fs
+            .readFile(prior, "utf8")
+            .then((s) => JSON.parse(s) as ContentFeedDocument)
+            .catch((error: NodeJS.ErrnoException) => {
+              if (error.code !== "ENOENT") throw error;
+              return undefined;
+            });
+          const zip = path.join(source, "packages", file);
+          return {
+            feed,
+            previous,
+            bytes: await fs.readFile(zip),
+            checksum: await fs.readFile(zip + ".sha256"),
+          };
+        }),
+      );
+      const { createContentMirrorApi } = await import("./content-mirror-api");
+      const targets = enabledContentMirrors.map((id) => ({
+        id,
+        api: createContentMirrorApi(
+          id,
+          args.repo,
+          process.env[id.toUpperCase() + "_TOKEN"]?.trim() || "",
+        ),
+      }));
+      distribution = await prepareDistribution({
+        inputs,
+        targets,
+        run: args.publicationRun,
+      });
+    }
     for (const channel of channels) {
       const source = path.join(args.sourceRoot, channel, "feed.json");
       const target = path.join(worktree, channel, "feed.json");
       await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.copyFile(source, target);
+      if (distribution) {
+        const feed = distribution.feeds.find(
+          (item) => item.channel === channel,
+        );
+        if (!feed) throw new Error("Missing prepared feed");
+        await fs.writeFile(target, JSON.stringify(feed, null, 2) + "\n");
+      } else await fs.copyFile(source, target);
     }
     const readmePath = path.join(worktree, "README.md");
     if (!(await pathExists(readmePath))) {
@@ -134,6 +199,7 @@ export async function publishContentPackageFeeds(
     }
 
     await commandRunner("git", ["-C", worktree, "add", "-A"]);
+    let changed = false;
     try {
       await commandRunner("git", [
         "-C",
@@ -142,9 +208,13 @@ export async function publishContentPackageFeeds(
         "--cached",
         "--quiet",
       ]);
+    } catch (error) {
+      if ((error as { code?: number }).code !== 1) throw error;
+      changed = true;
+    }
+    if (!changed) {
+      await distribution?.publishMirrors();
       return { published: false, channels };
-    } catch {
-      // A non-zero exit means there is a staged feed update to publish.
     }
     await commandRunner("git", [
       "-C",
@@ -168,6 +238,7 @@ export async function publishContentPackageFeeds(
       `publish content feed ${args.revision || "unknown"}`,
     ]);
     await commandRunner("git", ["-C", worktree, "push", "origin", branch]);
+    await distribution?.publishMirrors();
     return { published: true, channels };
   } finally {
     await fs.rm(worktree, { recursive: true, force: true });
@@ -181,14 +252,34 @@ async function main() {
   const channels = readOptionValue(argv, "--channels");
   const revision = readOptionValue(argv, "--revision");
   const token = String(process.env.RELEASE_PAT || "").trim();
-  if (!repo || !sourceRoot || !channels || !token) {
+  if (
+    repo !== contentRepository ||
+    !sourceRoot ||
+    !channels ||
+    !token ||
+    !revision
+  ) {
     throw new Error(`${usage()}\nRELEASE_PAT is required.`);
   }
   const result = await publishContentPackageFeeds({
     channels: parseContentPackageChannels(channels),
     sourceRoot,
     repo,
-    remoteUrl: `https://x-access-token:${encodeURIComponent(token)}@github.com/${repo}.git`,
+    remoteUrl: `https://github.com/${repo}.git`,
+    publicationRun: Number(process.env.GITHUB_RUN_NUMBER),
+    runCommand: async (command, args) => {
+      const auth = Buffer.from("x-access-token:" + token).toString("base64");
+      const { GITEE_TOKEN, GITCODE_TOKEN, RELEASE_PAT, ...env } = process.env;
+      return execFileAsync(command, args, {
+        windowsHide: true,
+        env: {
+          ...env,
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+          GIT_CONFIG_VALUE_0: "AUTHORIZATION: basic " + auth,
+        },
+      });
+    },
     revision,
   });
   console.log(

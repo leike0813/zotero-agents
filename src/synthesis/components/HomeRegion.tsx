@@ -138,7 +138,7 @@ export type SynthesisWorkbenchHomeProjectionInput = {
       lastCompleted?: unknown;
       lastFailed?: unknown;
     } | null;
-    artifacts?: { rows?: unknown } | null;
+    artifacts?: { rows?: unknown; total?: number } | null;
     registry?: {
       rows?: unknown;
       cleanupProposals?: unknown;
@@ -497,7 +497,7 @@ export function projectSynthesisWorkbenchHomeSelection(
       registeredPapers: Array.isArray(snapshot.registry?.rows)
         ? snapshot.registry.rows.length
         : 0,
-      topicCount: artifactRows.length,
+      topicCount: snapshot.artifacts?.total ?? artifactRows.length,
       graphNodes: Array.isArray(snapshot.graph?.visibleNodes)
         ? snapshot.graph.visibleNodes.length
         : 0,

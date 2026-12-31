@@ -13,6 +13,7 @@ declare namespace _ZoteroTypes {
       "piCredentialEncryptedJson": string;
       "piMcpSourceRegistryJson": string;
       "piWebSourcesJson": string;
+      "piFakeIpCompatibility": boolean;
       "workflowSettingsJson": string;
       "skillRunnerModelCacheJson": string;
       "skillRunnerDeferredTasksJson": string;
@@ -26,6 +27,7 @@ declare namespace _ZoteroTypes {
       "tagVocabularyStagedJson": string;
       "literatureMigrationOnboardingMarkerJson": string;
       "seenReleaseAnnouncementsJson": string;
+      "firstAnnouncementVersion": string;
       "collectSkillRunFeedbackEnabled": boolean;
       "markdownReaderEnabled": boolean;
       "assistantStreamingRenderEnabled": boolean;
@@ -34,6 +36,7 @@ declare namespace _ZoteroTypes {
       "workflowDir": string;
       "skillDir": string;
       "contentFeedChannel": string;
+      "contentKnownPublicationsJson": string;
       "contentStableFeedUrl": string;
       "contentStableFeedMirrorUrl": string;
       "contentBetaFeedUrl": string;

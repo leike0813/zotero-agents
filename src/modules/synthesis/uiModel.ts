@@ -1,4 +1,7 @@
-import { rebuildSynthesisHostItemRefs } from "../../../packages/synthesis-contracts/src/index";
+import {
+  rebuildSynthesisHostItemRefs,
+  type SynthesisWorkbenchTopicsSurfaceProjection,
+} from "../../../packages/synthesis-contracts/src/index";
 import { projectCitationGraphVisibility } from "../../shared/citationGraphVisualRules";
 import { filterSynthesisTopicRows } from "../../shared/synthesisTopicRows";
 import { SYNTHESIS_WORKBENCH_INDEX_PAGE_SIZE } from "../../shared/synthesisWorkbenchWireContract";
@@ -497,6 +500,9 @@ export type SynthesisUiSnapshotInput = {
     rows?: SynthesisUiDeletedArtifactRow[];
   };
   artifacts?: SynthesisUiArtifactRow[];
+  topicPage?: SynthesisWorkbenchTopicsSurfaceProjection["topicPage"];
+  topicGraphPage?: SynthesisWorkbenchTopicsSurfaceProjection["topicGraphPage"];
+  topicLoadFailed?: boolean;
   registry?: {
     window?: SynthesisWorkbenchIndexWindow;
     rows?: SynthesisUiRegistryRow[];
@@ -2142,6 +2148,44 @@ function normalizeTopicGraphMode(value: unknown): SynthesisUiTopicGraphMode {
   return "hierarchy";
 }
 
+function workbenchTopicNodes(
+  input: SynthesisUiSnapshotInput,
+  artifacts: SynthesisUiArtifactRow[],
+) {
+  const nodes = input.topicGraph?.nodes;
+  // Only a completed Topics read can distinguish an unavailable artifact from a later page.
+  if (
+    !input.topicGraphPage ||
+    input.topicGraphPage.has_more ||
+    !input.topicPage ||
+    input.topicPage.has_more
+  )
+    return nodes;
+  const byId = new Map(nodes?.map((node) => [node.topic_id, node]));
+  const materialized = new Set(artifacts.map((row) => row.id));
+  const active = (nodes || []).filter(
+    (node) =>
+      node.node_type === "placeholder" &&
+      node.definition_status !== "deleted" &&
+      node.topic_id &&
+      !materialized.has(node.topic_id),
+  );
+  for (const row of artifacts) {
+    const node = byId.get(row.id);
+    active.push({
+      ...node,
+      topic_id: row.id,
+      title: row.title,
+      definition: row.definition,
+      paper_count: row.paper_count,
+      updated_at: row.updated_at,
+      node_type: "materialized",
+      definition_status: "has_synthesis",
+    });
+  }
+  return active;
+}
+
 function normalizeTopicGraphNodes(
   nodes:
     | Array<Partial<SynthesisUiTopicGraphNode> & { topic_id?: string }>
@@ -3482,7 +3526,11 @@ export function buildSynthesisUiSnapshot(
     input.topicGraph?.edges,
   ).filter((edge) => edge.status !== "deleted");
   const topicGraphNodes = attachTopicGraphStatuses(
-    normalizeTopicGraphNodes(input.topicGraph?.nodes),
+    normalizeTopicGraphNodes(
+      state.selectedTab === "artifacts"
+        ? workbenchTopicNodes(input, artifactRows)
+        : input.topicGraph?.nodes,
+    ),
     topicGraphEdges,
   );
   const topicGraphReviewItems = normalizeTopicGraphReviewItems(
@@ -3618,6 +3666,13 @@ export function buildSynthesisUiSnapshot(
     },
     artifacts: {
       filters: { ...state.artifacts },
+      total: input.topicPage?.has_more
+        ? input.topicPage.total
+        : artifactRows.length,
+      loading:
+        !input.topicLoadFailed &&
+        Boolean(input.topicPage?.has_more || input.topicGraphPage?.has_more),
+      incomplete: input.topicLoadFailed,
       rows: artifactRows,
       visibleRows: filterArtifacts(artifactRows, state.artifacts),
     },

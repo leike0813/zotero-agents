@@ -1,4 +1,9 @@
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
+import {
+  piInputIssues,
+  piSafeFailureCode,
+  piThrownFailureCode,
+} from "./piToolInputDiagnostics";
 import type { JsonValue } from "../workflows/types";
 import { assertWorkflowHostStrictJsonValue } from "../workflows/workflowHostErrorContract";
 import { sha256PrefixedHex } from "../utils/sha256";
@@ -113,6 +118,8 @@ export type PiGatewayPreflight =
     };
 
 export type PiGatewayToolDefinition = {
+  /** Only first-party catalogs may opt in. Dynamic effects are rechecked per call. */
+  delegation?: "read" | "zotero";
   capabilityId: string;
   name: string;
   description: string;
@@ -120,7 +127,12 @@ export type PiGatewayToolDefinition = {
   minimumEffects: PiGatewayEffect[];
   maxResultBytes: number;
   identityDigest?: string;
-  batchMode?: "ordinary" | "exclusive" | "deferred" | "single-per-batch";
+  batchMode?:
+    | "ordinary"
+    | "exclusive"
+    | "serial"
+    | "deferred"
+    | "single-per-batch";
   /** Trusted deadline category; defaults to the ordinary bound. */
   deadlineCategory?: PiGatewayDeadlineCategory;
   /**
@@ -211,13 +223,13 @@ export type PiGatewayStartedFact = Omit<
 >;
 
 export type PiGatewayPolicy = {
+  autoApprove?: () => boolean;
   mode: "interactive" | "automatic";
   systemAllowedEffects: PiGatewayEffect[];
+  hostControlCapabilities?: readonly string[];
   authorizedEffects: PiGatewayEffect[];
   authorizedKeys: string[];
-  maxCalls: number;
   maxConcurrent: number;
-  maxCost: number;
 };
 
 export type PiGatewayPendingCall = {
@@ -233,6 +245,7 @@ export type PiGatewayPendingCall = {
     descriptorDigest: string;
     envelopeDigest: string;
     runtimeCapabilityDigest: string;
+    authorizationDigest?: string;
     domainPlanDigest?: string;
   };
 };
@@ -263,12 +276,6 @@ export type PiGatewayTurnInput = {
         effectCertainty: PiGatewayCertainty;
       },
     ) => Promise<string | undefined>;
-    /**
-     * Reports how many calls this batch will actually dispatch, once, after the
-     * whole-batch preflight and before the first effect. Pending approvals and
-     * rejected calls are excluded; a failure aborts the batch before any effect.
-     */
-    beforeExecuteBatch?: (attempts: number) => Promise<void>;
   };
   signal?: AbortSignal;
   /** Absolute turn deadline; clips every tool's logical watchdog. */
@@ -542,6 +549,36 @@ function recordPiGatewayEvidence(
     });
 }
 
+// A later schema can reference an earlier $id. Keep the ordered compilation
+// unit intact, without retaining any turn's executors, hooks or permissions.
+const validatorGroups = new Map<string, ValidateFunction[]>();
+const MAX_VALIDATOR_GROUPS = 4;
+
+function compileToolSchemas(schemas: Record<string, unknown>[]) {
+  if (!schemas.length) return [];
+  // copyJson has already sorted object keys. Oversized catalogs still work.
+  const key = schemas.length <= 128 ? JSON.stringify(schemas) : "";
+  const cached = validatorGroups.get(key);
+  if (cached) {
+    validatorGroups.delete(key);
+    validatorGroups.set(key, cached);
+    return cached;
+  }
+  const ajv = new Ajv2020({ allErrors: true, strict: false, logger: false });
+  let validators: ValidateFunction[];
+  try {
+    validators = schemas.map((schema) => ajv.compile(schema));
+  } catch {
+    throw new Error("pi_gateway_schema_invalid");
+  }
+  if (key && utf8.encode(key).byteLength <= 256 * 1024) {
+    if (validatorGroups.size >= MAX_VALIDATOR_GROUPS)
+      validatorGroups.delete(validatorGroups.keys().next().value!);
+    validatorGroups.set(key, validators);
+  }
+  return validators;
+}
+
 export async function freezePiToolGatewayTurn(
   input: PiGatewayTurnInput,
 ): Promise<PiGatewayTurn> {
@@ -556,18 +593,14 @@ export async function freezePiToolGatewayTurn(
     input.turnId.length > 128
   )
     throw new Error("pi_gateway_identity_invalid");
-  for (const limit of [
-    input.policy.maxCalls,
-    input.policy.maxConcurrent,
-    input.policy.maxCost,
-  ]) {
-    if (!Number.isSafeInteger(limit) || limit < 1)
-      throw new Error("pi_gateway_limit_invalid");
-  }
-  const ajv = new Ajv2020({ allErrors: true, strict: false, logger: false });
+  if (
+    !Number.isSafeInteger(input.policy.maxConcurrent) ||
+    input.policy.maxConcurrent < 1
+  )
+    throw new Error("pi_gateway_limit_invalid");
   const names = new Set<string>();
   const capabilities = new Set<string>();
-  const frozen: FrozenDefinition[] = [];
+  const definitions: PiGatewayToolDefinition[] = [];
   for (const definition of input.definitions) {
     if (
       typeof definition.name !== "string" ||
@@ -588,9 +621,13 @@ export async function freezePiToolGatewayTurn(
       !definition.minimumEffects.length ||
       definition.minimumEffects.some((effect) => !EFFECTS.has(effect)) ||
       (definition.batchMode !== undefined &&
-        !["ordinary", "exclusive", "deferred", "single-per-batch"].includes(
-          definition.batchMode,
-        )) ||
+        ![
+          "ordinary",
+          "exclusive",
+          "serial",
+          "deferred",
+          "single-per-batch",
+        ].includes(definition.batchMode)) ||
       (definition.requiresForegroundConversation !== undefined &&
         typeof definition.requiresForegroundConversation !== "boolean") ||
       (definition.deadlineCategory !== undefined &&
@@ -613,18 +650,22 @@ export async function freezePiToolGatewayTurn(
       string,
       unknown
     >;
-    let validate: ValidateFunction;
-    try {
-      validate = ajv.compile(schema);
-    } catch {
-      throw new Error("pi_gateway_schema_invalid");
-    }
+    definitions.push({
+      ...definition,
+      schema,
+      minimumEffects: [...definition.minimumEffects],
+    });
+  }
+  const validators = compileToolSchemas(definitions.map((item) => item.schema));
+  const frozen: FrozenDefinition[] = [];
+  for (const [index, definition] of definitions.entries()) {
     const descriptorDigest = await digest({
       capabilityId: definition.capabilityId,
       name: definition.name,
       description: definition.description,
-      schema: schema as JsonValue,
+      schema: definition.schema as JsonValue,
       minimumEffects: [...definition.minimumEffects].sort(),
+      ...(definition.delegation ? { delegation: definition.delegation } : {}),
       maxResultBytes: definition.maxResultBytes,
       batchMode: definition.batchMode || "ordinary",
       timeLimitMs:
@@ -638,10 +679,8 @@ export async function freezePiToolGatewayTurn(
     });
     frozen.push({
       ...definition,
-      schema,
-      minimumEffects: [...definition.minimumEffects],
       descriptorDigest,
-      validate,
+      validate: validators[index],
     });
   }
   if (
@@ -657,14 +696,17 @@ export async function freezePiToolGatewayTurn(
     throw new Error("pi_gateway_capability_invalid");
   }
   const available = new Set(input.runtimeCapability.availableCapabilityIds);
+  const { autoApprove, ...fixedPolicy } = input.policy;
   const policy = copyJson(
-    input.policy as unknown as JsonValue,
+    fixedPolicy as unknown as JsonValue,
   ) as unknown as PiGatewayPolicy;
   if (policy.mode !== "interactive" && policy.mode !== "automatic") {
     throw new Error("pi_gateway_policy_invalid");
   }
   if (
     !Array.isArray(policy.systemAllowedEffects) ||
+    (policy.hostControlCapabilities !== undefined &&
+      !Array.isArray(policy.hostControlCapabilities)) ||
     !Array.isArray(policy.authorizedEffects) ||
     !Array.isArray(policy.authorizedKeys) ||
     [...policy.systemAllowedEffects, ...policy.authorizedEffects].some(
@@ -716,6 +758,27 @@ export async function freezePiToolGatewayTurn(
     throw new Error("pi_gateway_signal_unavailable");
   const signal = input.signal || new AbortControllerCtor!().signal;
 
+  function denied(call: PiGatewayCall, reason: string): PiGatewayCallResult {
+    const result = fail(call, "policy_denied");
+    const details: JsonValue =
+      reason === "pi_skill_not_active" ||
+      reason === "pi_skill_runtime_unavailable"
+        ? {
+            reason,
+            action: "Call skill with the registered name and wait for success.",
+          }
+        : reason === "pi_skill_changed"
+          ? {
+              reason,
+              action:
+                "Restore the original Skill package or start a new session.",
+            }
+          : reason.startsWith("pi_path_")
+            ? { reason, allowedScope: "public_workspace" }
+            : { reason };
+    return { ...result, failure: { ...result.failure, details } };
+  }
+
   async function classify(definition: FrozenDefinition, args: JsonValue) {
     try {
       const claims = await definition.classify(args);
@@ -744,17 +807,34 @@ export async function freezePiToolGatewayTurn(
         utf8.encode(canonical(claims as unknown as JsonValue)).byteLength >
           MAX_CLAIM_BYTES
       )
-        return null;
+        return "classification_failed";
       return deepFreeze(
         copyJson(claims as unknown as JsonValue),
       ) as PiGatewayClassification;
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof Error) {
+        switch (error.message) {
+          case "pi_path_outside_workspace":
+          case "pi_path_private_owner":
+          case "pi_path_link_unverified":
+          case "pi_skill_not_active":
+          case "pi_skill_runtime_unavailable":
+          case "pi_skill_changed":
+          case "pi_skill_unavailable":
+          case "pi_skill_path_invalid":
+          case "mcp_tool_not_admitted":
+          case "pi_network_invalid_url":
+          case "pi_pattern_unsupported":
+            return error.message;
+        }
+      }
+      return "classification_failed";
     }
   }
 
   async function prepare(
     call: PiGatewayCall,
+    continuing = false,
   ): Promise<PreparedCall | PiGatewayCallResult> {
     if (
       !call ||
@@ -771,36 +851,74 @@ export async function freezePiToolGatewayTurn(
       );
     }
     const definition = visible.find((item) => item.name === call.name);
-    if (!definition) return fail(call, "capability_unavailable");
+    if (!definition)
+      return fail(call, "capability_unavailable", {
+        reason: "undeclared_tool",
+        suggestion: "Choose a tool from the current catalog.",
+      });
     if (definition.requiresForegroundConversation && !foregroundAvailable())
-      return fail(call, "policy_denied");
+      return denied(call, "foreground_required");
     try {
       assertWorkflowHostStrictJsonValue(call.arguments);
     } catch {
-      return fail(call, "invalid_request");
+      return fail(call, "invalid_request", {
+        reason: "invalid_json",
+        suggestion:
+          "Use only JSON values and finite numbers in tool arguments.",
+      });
     }
-    if (!definition.validate(call.arguments))
+    if (!definition.validate(call.arguments)) {
+      const errors = definition.validate.errors;
+      definition.validate.errors = null;
       return fail(
         call,
-        definition.validate.errors?.some(
-          (error) => error.keyword === "maxItems",
+        errors?.some(
+          (error) => error.keyword === "maxItems" && error.params.limit > 0,
         )
           ? "resource_limited"
           : "invalid_request",
+        piInputIssues(errors, call.name, call.arguments),
       );
+    }
     const args = deepFreeze(copyJson(call.arguments));
     if (utf8.encode(canonical(args)).byteLength > MAX_ARGUMENT_BYTES) {
-      return fail(call, "resource_limited");
+      return fail(call, "resource_limited", {
+        reason: "arguments_too_large",
+        limitBytes: MAX_ARGUMENT_BYTES,
+        suggestion: "Reduce the argument size before calling again.",
+      });
     }
     const claims = await classify(definition, args);
+    if (claims === "mcp_tool_not_admitted")
+      return fail(call, "capability_unavailable", {
+        reason: claims,
+        suggestion:
+          "Search the current MCP catalog and use the exact sourceId and name.",
+      });
     if (
-      !claims ||
+      claims === "pi_network_invalid_url" ||
+      claims === "pi_pattern_unsupported"
+    )
+      return fail(call, "invalid_request", {
+        reason: claims,
+        suggestion:
+          claims === "pi_network_invalid_url"
+            ? "Supply an absolute HTTP or HTTPS URL."
+            : "Shorten the pattern or use literal=true for fixed text in grep.",
+      });
+    if (typeof claims === "string") return denied(call, claims);
+    if (
       claims.effects.includes("forbidden") ||
       claims.effects.some(
-        (effect) => !policy.systemAllowedEffects.includes(effect),
+        (effect) =>
+          !policy.systemAllowedEffects.includes(effect) &&
+          !(
+            effect === "host-control" &&
+            policy.hostControlCapabilities?.includes(definition.capabilityId)
+          ),
       )
     ) {
-      return fail(call, "policy_denied");
+      return denied(call, "effect_not_allowed");
     }
     const authorized =
       claims.effects.every(
@@ -812,14 +930,32 @@ export async function freezePiToolGatewayTurn(
       claims.authorizationKeys.every((key) =>
         policy.authorizedKeys.includes(key),
       );
-    if (!authorized && policy.mode === "automatic")
-      return fail(call, "policy_denied");
+    const approved =
+      !authorized &&
+      !continuing &&
+      !claims.effects.includes("task-acquisition") &&
+      autoApprove?.() === true;
+    if (approved) {
+      record({
+        ...input.audit,
+        owner,
+        operation: "policy.allowed",
+        origin: "tool_gateway",
+        correlation: { turnId: input.turnId, callId: call.callId },
+        attributes: {
+          capabilityId: definition.capabilityId,
+          reason: "auto_approved",
+        },
+      });
+    }
+    if (!authorized && !approved && policy.mode === "automatic")
+      return denied(call, "approval_required");
     return {
       call: { callId: call.callId, name: call.name, arguments: args },
       definition,
       claims,
       argumentDigest: await digest(args),
-      authorization: authorized ? "ready" : "permission",
+      authorization: authorized || approved ? "ready" : "permission",
     };
   }
 
@@ -904,39 +1040,6 @@ export async function freezePiToolGatewayTurn(
     }
   }
 
-  /**
-   * Disposes staging produced by the whole-batch preflight when the batch is
-   * refused before any call runs. A cleanup failure is still canonical evidence,
-   * so the affected call ids travel on the original refusal error.
-   */
-  async function disposeUnstarted(
-    items: readonly PreparedCall[],
-  ): Promise<string[]> {
-    const cleanupPending: string[] = [];
-    for (const item of items) {
-      const plan = item.plan;
-      if (!plan) continue;
-      item.plan = undefined;
-      try {
-        await disposeWithinTeardownBound(plan);
-      } catch {
-        cleanupPending.push(item.call.callId);
-      }
-    }
-    return cleanupPending;
-  }
-
-  /** Preserves the owner's refusal (e.g. the LoopGuard limit) while carrying
-   * cleanup-pending evidence, so nothing dispatches and nothing is lost. */
-  function rethrowRefusal(error: unknown, cleanupPending: string[]): never {
-    if (cleanupPending.length && error && typeof error === "object") {
-      (error as { cleanupPendingCallIds?: string[] }).cleanupPendingCallIds = [
-        ...cleanupPending,
-      ];
-    }
-    throw error;
-  }
-
   async function preflightCall(
     prepared: PreparedCall,
     sourceTurnId: string,
@@ -952,8 +1055,8 @@ export async function freezePiToolGatewayTurn(
         callId: call.callId,
         signal,
       });
-    } catch {
-      return fail(call, "execution_failed");
+    } catch (error) {
+      return fail(call, piThrownFailureCode(error));
     }
     if (!outcome || typeof outcome !== "object")
       return fail(call, "execution_failed");
@@ -1180,6 +1283,7 @@ export async function freezePiToolGatewayTurn(
         status: "failed",
         effectCertainty: "confirmed_none",
         code: "policy_denied",
+        details: { reason: "foreground_required" },
         retryable: false,
       };
     } else {
@@ -1265,7 +1369,7 @@ export async function freezePiToolGatewayTurn(
           execution = {
             status: "failed",
             effectCertainty: "unknown",
-            code: "execution_failed",
+            code: piThrownFailureCode(waited.error),
           };
         } else if (waited.status === "canceled") {
           // Cancellation is not proof that the effect did not happen, so the
@@ -1288,11 +1392,11 @@ export async function freezePiToolGatewayTurn(
         }
         executorAnswered =
           waited.status === "fulfilled" || waited.status === "rejected";
-      } catch {
+      } catch (error) {
         execution = {
           status: "failed",
           effectCertainty: "unknown",
-          code: "execution_failed",
+          code: piThrownFailureCode(error),
         };
       }
     }
@@ -1337,7 +1441,10 @@ export async function freezePiToolGatewayTurn(
           execution = {
             status: "failed",
             effectCertainty: execution.effectCertainty,
-            code: "execution_failed",
+            code: piSafeFailureCode(execution.code),
+            ...(execution.domainReceiptRef !== undefined
+              ? { domainReceiptRef: execution.domainReceiptRef }
+              : {}),
           };
       }
     }
@@ -1349,9 +1456,12 @@ export async function freezePiToolGatewayTurn(
       execution = {
         status: "failed",
         effectCertainty: execution.effectCertainty,
-        code: "execution_failed",
+        code: piSafeFailureCode(execution.code),
+        ...(execution.domainReceiptRef !== undefined
+          ? { domainReceiptRef: execution.domainReceiptRef }
+          : {}),
+        ...(recoveryDetails !== undefined ? { details: recoveryDetails } : {}),
       };
-      recoveryDetails = undefined;
     }
     const effectful = claims.effects.some(
       (effect) => effect !== "bounded-read",
@@ -1374,10 +1484,8 @@ export async function freezePiToolGatewayTurn(
         effectCertainty: "unknown",
         failure: {
           ...failure(
-            typeof execution.code === "string" &&
-              execution.code &&
-              execution.code.length <= 128
-              ? execution.code
+            execution.code
+              ? piSafeFailureCode(execution.code, "state_unknown")
               : "state_unknown",
           ),
           retryable: execution.retryable ?? false,
@@ -1421,7 +1529,7 @@ export async function freezePiToolGatewayTurn(
         effectCertainty: execution.effectCertainty,
       };
     } else {
-      const baseFailure = failure(execution.code || "execution_failed");
+      const baseFailure = failure(piSafeFailureCode(execution.code));
       result = {
         callId: call.callId,
         name: call.name,
@@ -1591,6 +1699,7 @@ export async function freezePiToolGatewayTurn(
         descriptorDigest: definition.descriptorDigest,
         envelopeDigest,
         runtimeCapabilityDigest,
+        authorizationDigest: await digest(prepared.claims.authorizationKeys),
         ...(plan ? { domainPlanDigest: plan.domainPlanDigest } : {}),
       },
     };
@@ -1610,97 +1719,123 @@ export async function freezePiToolGatewayTurn(
     }
   }
 
+  async function mapAdmission<T, R>(
+    items: T[],
+    inspect: (item: T) => R | Promise<R>,
+  ): Promise<R[]> {
+    const results: R[] = [];
+    for (let i = 0; i < items.length; i += policy.maxConcurrent) {
+      const group = items.slice(i, i + policy.maxConcurrent);
+      results.push(...(await Promise.all(group.map(inspect))));
+    }
+    return results;
+  }
+
   const turn: PiGatewayTurn = {
     catalog,
     async executeBatch(calls) {
       if (!Array.isArray(calls)) throw new Error("pi_gateway_batch_invalid");
       const ids = calls.map((call) => call?.callId);
+      const mixedExclusive =
+        calls.length > 1 &&
+        calls.some(
+          (call) =>
+            visible.find((item) => item.name === call?.name)?.batchMode ===
+            "exclusive",
+        );
       const structural =
-        calls.length > policy.maxCalls
-          ? "resource_limited"
-          : ids.some(
-                (id) => typeof id !== "string" || !id || usedCallIds.has(id),
-              ) ||
-              new Set(ids).size !== ids.length ||
-              (calls.some(
-                (call) =>
-                  visible.find((item) => item.name === call?.name)
-                    ?.batchMode === "exclusive",
-              ) &&
-                calls.length !== 1)
-            ? "invalid_request"
-            : "";
+        ids.some(
+          (id) => typeof id !== "string" || !id || usedCallIds.has(id),
+        ) ||
+        new Set(ids).size !== ids.length ||
+        mixedExclusive
+          ? "invalid_request"
+          : "";
       if (structural)
         return {
-          results: calls.map((call) => fail(call, structural)),
+          results: calls.map((call) =>
+            fail(
+              call,
+              structural,
+              mixedExclusive
+                ? {
+                    reason: "exclusive_call_required",
+                    suggestion:
+                      "No calls ran. Send the exclusive call in a separate turn.",
+                  }
+                : {
+                    reason: "invalid_call_id",
+                    suggestion:
+                      "Use a unique nonempty ID for each call in this turn.",
+                  },
+            ),
+          ),
           pending: [],
         };
       for (const id of ids) usedCallIds.add(id);
-      const singleCalls = calls.filter(
-        (call) =>
-          visible.find((item) => item.name === call?.name)?.batchMode ===
-          "single-per-batch",
-      );
-      const prepared = await Promise.all(
-        calls.map((call) =>
-          singleCalls.length > 1 && singleCalls.includes(call)
-            ? fail(call, "invalid_request")
-            : prepare(call),
+      const singleCalls = new Set(
+        calls.filter(
+          (call) =>
+            visible.find((item) => item.name === call?.name)?.batchMode ===
+            "single-per-batch",
         ),
+      );
+      const prepared = await mapAdmission(calls, (call) =>
+        singleCalls.size > 1 && singleCalls.has(call)
+          ? fail(call, "invalid_request", {
+              reason: "single_call_required",
+              suggestion:
+                "Send only one of these restricted operations per batch. Do not repeat independent calls that succeeded.",
+            })
+          : prepare(call),
       );
       const eligible = prepared.filter(
         (item): item is PreparedCall => "definition" in item,
       );
-      if (
-        eligible
-          .filter((item) => item.authorization === "ready")
-          .reduce((sum, item) => sum + item.claims.cost, 0) > policy.maxCost
-      ) {
-        return {
-          results: calls.map((call) => fail(call, "resource_limited")),
-          pending: [],
-        };
-      }
       const results = new Map<string, PiGatewayCallResult>();
       for (const item of prepared)
         if (!("definition" in item)) results.set(item.callId, item);
-      const preflights = await Promise.all(
-        eligible.map((item) => preflightCall(item, input.turnId)),
+      const preflights = await mapAdmission(eligible, (item) =>
+        preflightCall(item, input.turnId),
       );
       eligible.forEach((item, index) => {
         const rejected = preflights[index];
         if (rejected) results.set(item.call.callId, rejected);
       });
       const planned = eligible.filter((item) => !results.has(item.call.callId));
-      const dispatched = planned.filter(
-        (item) => item.authorization === "ready",
-      );
-      // A booking failure means the batch cannot run, so it is surfaced to the
-      // owner (which owns the accounting semantics) rather than dispatching any
-      // call; nothing has started at this point.
-      if (hooks.beforeExecuteBatch) {
-        try {
-          await hooks.beforeExecuteBatch(dispatched.length);
-        } catch (error) {
-          rethrowRefusal(error, await disposeUnstarted(planned));
-        }
+      const groups: PreparedCall[][] = [];
+      const deferredCalls: PreparedCall[] = [];
+      let ordinary: PreparedCall[] = [];
+      for (const item of planned) {
+        if (item.authorization !== "ready") continue;
+        if (item.definition.batchMode === "deferred") deferredCalls.push(item);
+        else if (item.definition.batchMode === "serial") {
+          if (ordinary.length) groups.push(ordinary);
+          groups.push([item]);
+          ordinary = [];
+        } else ordinary.push(item);
       }
-      await runGroup(
-        planned.filter(
-          (item) =>
-            item.authorization === "ready" &&
-            item.definition.batchMode !== "deferred",
-        ),
-        results,
-      );
-      await runGroup(
-        planned.filter(
-          (item) =>
-            item.authorization === "ready" &&
-            item.definition.batchMode === "deferred",
-        ),
-        results,
-      );
+      const hasSerial = groups.length > 0;
+      if (ordinary.length) groups.push(ordinary);
+      if (deferredCalls.length) groups.push(deferredCalls);
+      let unsettled = false;
+      for (const group of groups) {
+        if (unsettled && !signal.aborted) {
+          for (const item of group)
+            results.set(
+              item.call.callId,
+              await disposePrepared(item, fail(item.call, "resource_limited")),
+            );
+          continue;
+        }
+        await runGroup(group, results);
+        // A timed-out process may still be running. Never overlap it with the next group.
+        unsettled =
+          hasSerial &&
+          group.some(
+            (item) => item.physicalSettlement && !item.physicalSettled,
+          );
+      }
       const pending: PiGatewayPendingCall[] = [];
       for (const item of planned.filter(
         (entry) => entry.authorization === "permission",
@@ -1738,14 +1873,13 @@ export async function freezePiToolGatewayTurn(
         binding.owner.kind !== owner.kind ||
         binding.owner.ownerId !== owner.ownerId
       ) {
-        return { result: fail(call, "policy_denied") };
+        return { result: denied(call, "owner_mismatch") };
       }
       usedCallIds.add(call.callId);
-      if (decision === "deny") return { result: fail(call, "policy_denied") };
-      const prepared = await prepare(call);
+      if (decision === "deny")
+        return { result: denied(call, "approval_denied") };
+      const prepared = await prepare(call, true);
       if (!("definition" in prepared)) return { result: prepared };
-      if (prepared.claims.cost > policy.maxCost)
-        return { result: fail(call, "resource_limited") };
       const sourceTurnId = binding.sourceTurnId;
       const rejected = await preflightCall(prepared, sourceTurnId);
       if (rejected) return { result: rejected };
@@ -1757,6 +1891,8 @@ export async function freezePiToolGatewayTurn(
         binding.descriptorDigest === prepared.definition.descriptorDigest &&
         binding.envelopeDigest === envelopeDigest &&
         binding.runtimeCapabilityDigest === runtimeCapabilityDigest &&
+        binding.authorizationDigest ===
+          (await digest(prepared.claims.authorizationKeys)) &&
         binding.domainPlanDigest === prepared.plan?.domainPlanDigest;
       if (!matches) {
         const deferred = await defer(prepared, sourceTurnId);
@@ -1764,15 +1900,6 @@ export async function freezePiToolGatewayTurn(
           result: deferred.result,
           ...(deferred.pending ? { pending: deferred.pending } : {}),
         };
-      }
-      // Only a binding-preserving approval dispatches, so only it books one
-      // attempt; denials, rejections and renewals return above untouched.
-      if (hooks.beforeExecuteBatch) {
-        try {
-          await hooks.beforeExecuteBatch(1);
-        } catch (error) {
-          rethrowRefusal(error, await disposeUnstarted([prepared]));
-        }
       }
       return { result: await run(prepared, sourceTurnId) };
     },

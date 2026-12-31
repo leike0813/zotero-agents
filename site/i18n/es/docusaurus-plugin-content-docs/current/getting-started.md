@@ -2,7 +2,7 @@
 
 ## 1. Instalar paquetes de flujo de trabajo oficiales
 
-El complemento en sí no contiene lógica de negocio. Después de instalar el complemento, primero necesitas instalar los paquetes de flujo de trabajo oficiales:
+El complemento en sí no contiene lógica de negocio. Después de instalar el complemento, primero instala el paquete oficial de contenido para flujos de trabajo:
 
 1. Haz clic derecho en cualquier elemento de Zotero → **Zotero Agents** → **📦 Install Official Workflow Packages**
 2. Espera a que se complete la descarga e instalación
@@ -10,9 +10,23 @@ El complemento en sí no contiene lógica de negocio. Después de instalar el co
 
 También puedes instalar o actualizar los paquetes oficiales en cualquier momento desde **Zotero → Settings → Zotero Agents**.
 
+Los paquetes oficiales de contenido se distribuyen de forma independiente por los canales `stable` / `beta` / `dev`, y el complemento busca actualizaciones al iniciarse.
+
 ## 2. Configurar un backend
 
-### Backend ACP (recomendado)
+### Agente integrado (recomendado)
+
+No se requiere un CLI de agente local ni un servicio de backend aparte. El agente integrado se conecta directamente a servicios de modelos dentro de Zotero, usando tu plan de ChatGPT o una clave API.
+
+1. Abre **Zotero → Configuración → Zotero Agents** y haz clic en **Abrir ajustes del agente integrado** (o **Herramientas → Gestor de backends → Built-in Agent**)
+2. En **Primeros pasos**, elige **Usar un plan de ChatGPT** y completa el inicio de sesión en el navegador y la confirmación del plan, o elige **Usar una clave API de un servicio de modelos**, selecciona el servicio y guarda la clave API
+3. Añade un modelo si es necesario, elige el modelo predeterminado para conversaciones y Skill Runs y cierra la ventana de configuración
+
+El uso del plan de ChatGPT y los cargos del proveedor del modelo se aplican a conversaciones, flujos de trabajo y pruebas de conexión.
+
+Los backends externos siguen disponibles en el Gestor de backends:
+
+### Backend ACP
 
 Elige ACP si ya utilizas un agente compatible. Antes de añadirlo en el gestor de backends, consulta los requisitos de instalación y acceso del preajuste.
 
@@ -51,7 +65,17 @@ Si necesitas ejecución persistente en segundo plano o compartición en red loca
 
 > Para instrucciones de operación detalladas, consulta [Backend Manager](backends/backend-manager).
 
-## 3. Flujo de trabajo completo
+## 3. Primera conversación y flujo de trabajo
+
+### Inicia tu primera conversación
+
+Abre la barra lateral desde la barra de herramientas o **Herramientas → Abrir barra lateral**. En **Conversaciones**, selecciona **Zotero Agent**, elige un modelo predeterminado en la barra de herramientas si es necesario, selecciona un elemento y pregunta sobre él. Si no hay un modelo utilizable configurado, haz clic en **Configurar** para abrir los ajustes del agente integrado.
+
+### Ejecuta tu primer flujo de trabajo
+
+Haz clic derecho en un artículo (o en su adjunto `.md`) → **Zotero Agents → Análisis de literatura**. Antes de enviar, confirma el backend y el modelo en la configuración de ejecución. Si no se eligió un backend explícitamente, los flujos compatibles con el agente integrado lo prefieren cuando hay un modelo utilizable; los backends externos guardados o elegidos explícitamente siguen disponibles. Si no hay un modelo utilizable, abre la configuración desde el flujo y vuelve sin perder tu borrador. Una ejecución completa crea o actualiza cuatro notas: **Resumen**, **Referencias**, **Análisis de citas** y **Puntuación de literatura**.
+
+## 4. Flujo de trabajo completo
 
 A continuación se presenta un flujo de trabajo completo de principio a fin. Se recomienda probar cada paso en orden. Primero, selecciona un artículo con un archivo adjunto PDF de tu biblioteca.
 

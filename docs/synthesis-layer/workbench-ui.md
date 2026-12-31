@@ -260,6 +260,25 @@ shared with offline export shapes:
     segmented `hierarchy` / `neighborhood` / `unplaced` mode bar and search input
     with a low-noise canvas, four-type relation legend, right inspector pane, and
     bounded open-only inline relation review queue.
+    List and Grid share a 50-topic page and a fixed footer. Search, sorting
+    and freshness filtering precede pagination. Switching between List and
+    Grid retains the page. A changed filter, order or library starts at page
+    one. The footer allows navigation through loaded pages while the Host is
+    reading. The final count, last page and page-number input become available
+    when both topic and graph reads finish.
+    The Host publishes the first Topics batch immediately, then advances
+    `topicPage.next_cursor` and `topicGraphPage.next_cursor` independently
+    through `state.topics`. A continuation omits the cursor of a finished
+    stream and carries the initial graph revision. Each graph batch reads up
+    to 250 nodes, 1,000 edges and 500 review items in stable ID order.
+    Relations can precede their endpoints. The graph keeps their IDs and
+    draws them when both endpoints are visible. Panning and zooming only
+    mount nearby cards and links intersecting the viewport.
+    Hidden Topics pause after the current read. A failed continuation keeps
+    the accepted data and exposes Retry. Once complete, the default hierarchy,
+    List and Grid share the readable artifact IDs and non-deleted planned
+    IDs. A readable artifact takes precedence over a same-ID plan. Home
+    continues to count generated artifacts and shows up to eight cards.
   - **Concepts** keeps search, type/status filters, the concept-overlay toggle,
     alias-audit action, cache-status strip, and bulk-selection delete bar fixed
     above `.concept-table-wrap` as its single primary scroll region with
@@ -452,7 +471,19 @@ main and detail rows under its stable identity. Only the viewport, bounded
 overscan and focused row are mounted. Selection and select-all still refer to
 the filtered set; scrolling sends no Host action. Rating stars use one SVG
 outline and clipped fills, preserving accessible numeric ratings across scaling.
-Index and Review are separate hot paths. Index may load a bounded current-library page and a small open-review drawer slice. In normal library scope, Index rows carry artifact coverage, the Literature Analysis score summary, analysis routing mode, and reference counts only; they must not carry every raw reference for collapsed rows. Artifact existence and Literature Analysis score are read for the current page through the Host Broker's `library.artifacts.readiness` projection, which is also used by Zotero Library custom columns. The sidecar and Workbench do not scan or decode managed-note payloads to reconstruct those facts. The score drives the five-star Rating column and the Analyze action: incomplete three-piece output runs full analysis, a complete three-piece output without a valid score runs score-only, and a complete scored item disables the action. Score-note and score-payload attachment notifications invalidate only the Index read model. Referenced-only mode may load a bounded raw-reference page and the matching source rows. Index must not load the Review Center proposal page. Review Center applies active tab, status, kind, confidence, search, cursor, and limit before SQLite materialization. Reference rows cross the boundary as `registry.matchProposals` and `registry.cleanupProposals` with only their canonical/target context; Concept rows use `concepts.reviewItems` with candidate concepts; Topic Graph uses suggested `topicGraph.edges`, low-confidence `topicGraph.reviewItems`, and their endpoint nodes. `reviews` contains the aggregate summary only. Review reads must not route through the Index sidecar row builder or read child note payloads.
+Index and Review are separate hot paths. Index may load a bounded current-library page and a small open-review drawer slice. Library summaries include item identity, artifact coverage, the Literature Analysis score, reference counts and tag regulation status. Collapsed rows omit raw references. Artifact existence and Literature Analysis score are read for the current page through the Host Broker's `library.artifacts.readiness` projection, which is also used by Zotero Library custom columns. The sidecar and Workbench do not scan or decode managed-note payloads to reconstruct those facts. The score drives the five-star Rating column and the Analyze action: incomplete three-piece output runs full analysis, a complete three-piece output without a valid score runs score-only, and a complete scored item disables the action. Score-note and score-payload attachment notifications invalidate only the Index read model.
+
+For library summaries the sidecar checks only the requested items against
+the published `synt_tag_audit_active` rows by library ID and item key.
+The host maps `library_id` and `item_key` to `libraryId` and `itemKey`
+before the page receives the row. Both actions remain visible on library
+items. Regulate tags is enabled only for `needsTagRegulation: true`.
+Opening Index does not start an audit. Publishing an audit or acknowledging
+regulation invalidates both Tags and Index, including cached Index pages.
+Reference children have no item actions. Truncated titles and IDs retain
+their full text on hover.
+
+Referenced-only mode may load a bounded raw-reference page and the matching source rows. Index must not load the Review Center proposal page. Review Center applies active tab, status, kind, confidence, search, cursor, and limit before SQLite materialization. Reference rows cross the boundary as `registry.matchProposals` and `registry.cleanupProposals` with only their canonical/target context; Concept rows use `concepts.reviewItems` with candidate concepts; Topic Graph uses suggested `topicGraph.edges`, low-confidence `topicGraph.reviewItems`, and their endpoint nodes. `reviews` contains the aggregate summary only. Review reads must not route through the Index sidecar row builder or read child note payloads.
 
 When a child note exceeds the Broker note-payload byte limit, the Broker maps
 the private codec failure to the public `resource_limited` taxonomy. Explicit
@@ -476,6 +507,10 @@ Workbench should expose sidecar projections as cache:
 - explicit refresh, repair, or review actions.
 
 Do not show stale cache as a Zotero Library error. A stale graph cache should not block literature digest, topic create/update, or source check.
+
+Citation Graph empty states and layout failure banners use localized status
+messages. Raw diagnostic keys and error messages stay out of these notices.
+Structured failure details are available in the debug disclosure.
 
 Workbench status must combine two sources without collapsing them:
 

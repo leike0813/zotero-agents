@@ -1,6 +1,11 @@
 import { assert } from "chai";
 import { createReleaseAnnouncement } from "../../src/modules/releaseAnnouncement";
 import {
+  selectAnnouncementIds,
+  initialAnnouncementVersion,
+  localizeReleaseAnnouncement,
+} from "../../src/modules/releaseAnnouncementContent";
+import {
   createLiteratureMigrationOnboardingCoordinator,
   type LiteratureMigrationOnboardingMarker,
 } from "../../src/modules/literatureMigrationOnboarding";
@@ -9,10 +14,64 @@ describe("release announcement at startup", function () {
   const saved = new Set<string>();
   beforeEach(() => saved.clear());
 
+  it("distinguishes upgrade events and cold legacy profiles from new installs", () => {
+    assert.equal(initialAnnouncementVersion("0.10.0", true, false), "legacy");
+    assert.equal(initialAnnouncementVersion("0.10.0", false, true), "legacy");
+    assert.equal(initialAnnouncementVersion("0.10.0", false, false), "0.10.0");
+  });
+
+  it("selects only applicable pages across first run, upgrades, rollback and preview", () => {
+    const ids = ["0.10.0", "welcome", "0.9.0", "0.11.0"];
+    const select = (
+      firstVersion: string,
+      seen: string[] = [],
+      version = "0.10.0",
+      debug = false,
+    ) => selectAnnouncementIds({ ids, firstVersion, seen, version, debug });
+    assert.deepEqual(select("legacy"), ["0.9.0", "0.10.0"]);
+    assert.deepEqual(select("legacy", ["0.9.0"]), ["0.10.0"]);
+    assert.deepEqual(select("0.10.0"), ["welcome", "0.10.0"]);
+    assert.deepEqual(select("0.10.0", ["welcome"]), ["0.10.0"]);
+    const read = ["welcome", "0.10.0"];
+    assert.deepEqual(select("0.10.0", read, "0.10.1"), []);
+    assert.deepEqual(select("0.10.0", read, "0.9.0"), []);
+    assert.deepEqual(select("0.10.0", read, "0.11.0"), ["0.11.0"]);
+    assert.deepEqual(select("0.10.0", read, "0.10.0", true), [
+      "welcome",
+      "0.9.0",
+      "0.10.0",
+      "0.11.0",
+    ]);
+  });
+
+  it("resolves regional locales and falls back to English offline", () => {
+    const copy = { title: "title", intro: "intro", highlights: ["item"] };
+    const asset = {
+      locales: {
+        "en-US": copy,
+        "zh-CN": { ...copy, title: "简体" },
+        "zh-TW": { ...copy, title: "繁體" },
+        de: { ...copy, title: "Titel" },
+      },
+    };
+    for (const [locale, expected] of [
+      ["zh-Hant-HK", "繁體"],
+      ["zh", "简体"],
+      ["de-AT", "Titel"],
+      ["nl", "title"],
+    ]) {
+      assert.equal(
+        localizeReleaseAnnouncement("welcome", asset, locale).title,
+        expected,
+      );
+    }
+  });
+
   function launch(id: string, debug = false) {
     let callbacks:
       | {
-          onShown(): void;
+          onShown(id: string): void;
+          onReadAll(): void;
           onClosed(): void;
           onMigration(): void;
         }
@@ -20,15 +79,16 @@ describe("release announcement at startup", function () {
     let previews = 0;
     let visits = 0;
     const announcement = createReleaseAnnouncement({
-      id,
+      ids: [id, "extra"].filter((value) => debug || !saved.has(value)),
+      hasMigration: id === "0.9",
       debug,
-      hasSeen: (value) => saved.has(value),
-      markSeen: (value) => saved.add(value),
+      markSeen: (values) => values.forEach((value) => saved.add(value)),
       openMigration: () => visits++,
       openDialog: (events) => {
         assert.isUndefined(callbacks, "one window per startup");
         callbacks = events;
         return {
+          focus: () => {},
           close: events.onClosed,
           showMigrationPreview: () => previews++,
         };
@@ -47,13 +107,18 @@ describe("release announcement at startup", function () {
   it("shows new content once per profile, and once per startup in debug mode", function () {
     const first = launch("0.9");
     assert.isEmpty(saved);
-    first.callbacks!.onShown();
+    first.callbacks!.onShown("0.9");
+    assert.deepEqual([...saved], ["0.9"]);
+    first.callbacks!.onReadAll();
     first.callbacks!.onClosed();
     assert.isUndefined(launch("0.9").callbacks);
-    assert.exists(launch("0.9", true).callbacks);
+    const preview = launch("1.0", true);
+    preview.callbacks!.onShown("1.0");
+    preview.callbacks!.onReadAll();
+    assert.isFalse(saved.has("1.0"));
     assert.exists(launch("0.9", true).callbacks);
     const next = launch("1.0");
-    next.callbacks!.onShown();
+    next.callbacks!.onShown("1.0");
     assert.isUndefined(launch("0.9").callbacks);
   });
 
@@ -62,13 +127,20 @@ describe("release announcement at startup", function () {
     assert.exists(launch("0.9").callbacks);
   });
 
+  it("keeps the standalone reminder available without a migration page", async () => {
+    const { announcement, callbacks } = launch("1.0");
+    callbacks!.onShown("1.0");
+    assert.isFalse(await announcement.offerMigration(() => assert.fail()));
+    callbacks!.onClosed();
+  });
+
   it("opens the issued preview when the scan finishes while the window is loading", async function () {
     const { announcement, callbacks, previews, visits } = launch("0.9");
     const choices: string[] = [];
     const reminder = announcement.offerMigration((choice) =>
       choices.push(choice),
     );
-    callbacks!.onShown();
+    callbacks!.onShown("0.9");
     await Promise.resolve();
     assert.equal(previews(), 1);
     callbacks!.onMigration();
@@ -80,7 +152,7 @@ describe("release announcement at startup", function () {
 
   it("postpones a visible preview, and leaves later scan results to the migration dialog", async function () {
     const { announcement, callbacks } = launch("0.9");
-    callbacks!.onShown();
+    callbacks!.onShown("0.9");
     const choices: string[] = [];
     const reminder = announcement.offerMigration((choice) =>
       choices.push(choice),

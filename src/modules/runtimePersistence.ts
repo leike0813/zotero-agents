@@ -27,6 +27,9 @@ export {
   type RuntimeTreeScanPolicy,
 } from "./runtimeTreeManifest";
 
+export const ACP_SKILL_CACHE_DIR = "acp-shared-skill-catalog";
+export const ACP_SKILL_CACHE_INDEX = "zotero-skill-catalog.json";
+
 type DynamicImport = (specifier: string) => Promise<any>;
 
 const dynamicImport: DynamicImport = new Function(
@@ -1746,6 +1749,17 @@ async function runtimePathExistsStrict(path: string) {
   }
 }
 
+export function assertRuntimeRenameVolume(source: string, target: string) {
+  const volume = (path: string) =>
+    runtimeAbsolutePath(path)
+      .replace(/\\/g, "/")
+      .match(/^(?:[a-z]:|\/\/[^/]+\/[^/]+)/i)?.[0]
+      .toLowerCase();
+  if (volume(source) !== volume(target)) {
+    throw new Error("Atomic rename requires a single filesystem volume");
+  }
+}
+
 async function assertRuntimeMoveDestinationBudget(
   source: string,
   target: string,
@@ -2682,7 +2696,12 @@ export async function scanRuntimeTree(
     root: normalizeString(rootRaw),
     policy,
     io: {
-      stat: (path) => statRuntimePathInternal(path, true),
+      stat: async (path) => {
+        const skill = policy.name === "skill";
+        const stat = await statRuntimePathInternal(path, true, !skill);
+        if (skill && stat.isSymlink) throw new Error("pi_path_link_unverified");
+        return stat;
+      },
       list: (path) => listRuntimeChildrenInternal(path, true),
     },
   });
@@ -2748,6 +2767,7 @@ export async function removeRuntimePath(pathRaw: string) {
     };
   };
   let attempt: (() => Promise<void>) | null = null;
+  let retriedZipMapping = false;
   const removeWithIo = async (target: string): Promise<void> => {
     const options = {
       recursive: true,
@@ -2758,10 +2778,17 @@ export async function removeRuntimePath(pathRaw: string) {
       await runtime.IOUtils!.remove!(toRuntimeNativeFsPath(target), options);
     } catch (error) {
       // Gecko's readonly retry applies only to the removed path, not children.
-      if (
-        getPlatform() !== "win32" ||
-        !(await statRuntimePathStrict(target)).isDir
-      ) {
+      if (getPlatform() !== "win32") throw error;
+      if (!(await statRuntimePathStrict(target)).isDir) {
+        // Gecko ZIP enumerators can retain the file mapping after reader.close().
+        if (
+          !retriedZipMapping &&
+          /\.zip$/i.test(target) &&
+          typeof Components !== "undefined"
+        ) {
+          retriedZipMapping = true;
+          Components.utils?.forceGC?.();
+        }
         throw error;
       }
       await resolveRuntimePathIdentity({ root: target, path: target });

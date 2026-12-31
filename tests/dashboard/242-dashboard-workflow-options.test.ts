@@ -13,6 +13,8 @@ import {
 } from "../helpers/sidebarDomEnv";
 import {
   WorkflowOptionsRegion,
+  isWarningProviderOptionKey,
+  workflowProfileSelectOptions,
   type DashboardWorkflowOptionsSelection,
   type DashboardWorkflowOptionsTexts,
   type WorkflowSettingsDescriptorView,
@@ -34,6 +36,14 @@ import {
   clearSkillRunnerModelCache,
   upsertSkillRunnerModelCacheEntry,
 } from "../../src/providers/skillrunner/modelCache";
+
+describe("workflow option warning keys", function () {
+  it("marks ACP and Pi permission auto-approval as high risk", function () {
+    assert.isTrue(isWarningProviderOptionKey("autoApproveAcpPermissions"));
+    assert.isTrue(isWarningProviderOptionKey("autoApprovePiPermissions"));
+    assert.isFalse(isWarningProviderOptionKey("hard_timeout_seconds"));
+  });
+});
 
 type CapturedAction = { action: string; payload: Record<string, unknown> };
 
@@ -506,6 +516,15 @@ describe("dashboard WorkflowOptionsRegion (src/dashboard)", function () {
       workflowParams: Record<string, unknown>;
     };
     assert.equal(options.workflowParams.customMode, "zzz");
+  });
+
+  it("separates builtin-pi from later profiles", function () {
+    const options = workflowProfileSelectOptions([
+      { id: "builtin-pi", label: "Built-in Pi" },
+      makeDescriptor().profiles![1],
+    ]);
+    assert.isTrue(options[0].separatorAfter);
+    assert.isUndefined(options[1].separatorAfter);
   });
 
   it("emits the backend draft section on profile select change", async function () {

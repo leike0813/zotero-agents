@@ -5198,6 +5198,29 @@ describe("ACP SkillRunner-compatible runner", function () {
     }
   });
 
+  it("isolates output rules and errors across runs sharing a schema id", async function () {
+    const schema = {
+      $id: "https://example.test/skill-output",
+      type: "object",
+      properties: { result: { enum: ["first"] } },
+      required: ["result"],
+    };
+    const check = (result: string) =>
+      validateAcpSkillFinalPayload({
+        runnerJson: {},
+        primarySkillDir: "",
+        outputSchema: schema,
+        payload: { result },
+      });
+    const rejected = await check("second");
+    assert.isFalse(rejected.ok);
+    assert.isTrue((await check("first")).ok);
+    schema.properties.result.enum[0] = "second";
+    assert.isFalse((await check("first")).ok);
+    assert.isTrue((await check("second")).ok);
+    assert.isNotEmpty(rejected.errors);
+  });
+
   it("validates ACP artifact-manifest output files as flat manifests", async function () {
     const root = await mkTempRoot();
     try {

@@ -1807,6 +1807,61 @@ function bindPrefEvents() {
     args?: Record<string, string>,
   ) => getStringOrFallback(id, fallback, { args });
 
+  const formatContentPackageSource = (
+    source?: unknown,
+    sourceUrl?: unknown,
+  ) => {
+    const normalized = String(source || "")
+      .trim()
+      .toLowerCase();
+    if (normalized === "github") return "GitHub";
+    if (normalized === "gitee") return "Gitee";
+    if (normalized === "gitcode") return "GitCode";
+    const rawUrl = String(sourceUrl || "").trim();
+    if (rawUrl) {
+      try {
+        return new URL(rawUrl).hostname;
+      } catch {
+        // Fall back to the raw source value below.
+      }
+    }
+    return normalized;
+  };
+
+  const appendContentPackageSource = (
+    text: string,
+    source?: unknown,
+    sourceUrl?: unknown,
+  ) => {
+    const label = formatContentPackageSource(source, sourceUrl);
+    if (!label) {
+      return text;
+    }
+    return `${text} · ${contentPackageString(
+      "pref-content-package-status-source",
+      `Source: ${label}`,
+      { source: label },
+    )}`;
+  };
+
+  const formatContentPackageVerified = (known: any) => {
+    if (!known) {
+      return "";
+    }
+    const version = String(
+      known.version ||
+        String(known.sha256 || "")
+          .replace(/^sha256:/, "")
+          .slice(0, 8),
+    );
+    const sequence = String(known.sequence ?? 0);
+    return contentPackageString(
+      "pref-content-package-status-verified",
+      `Verified: ${version || "unknown"} (#${sequence})`,
+      { version: version || "unknown", sequence },
+    );
+  };
+
   const setContentPackageInstallEnabled = (enabled: boolean) => {
     setButtonDisabled(contentPackageInstallButton, !enabled);
   };
@@ -1927,14 +1982,16 @@ function bindPrefEvents() {
       );
     }
     if (!installed) {
-      return contentPackageString(
+      const text = contentPackageString(
         "pref-content-package-status-not-installed",
         "Official Workflow package is not installed. Channel: { $channel }.",
         { channel },
       );
+      const verified = formatContentPackageVerified(status?.knownPublication);
+      return verified ? `${text} · ${verified}` : text;
     }
     const packageInfo = installed.package || {};
-    return contentPackageString(
+    const text = contentPackageString(
       "pref-content-package-status-installed",
       "Installed: { $id } · version { $version } · revision { $revision } · channel { $channel }",
       {
@@ -1943,6 +2000,11 @@ function bindPrefEvents() {
         revision: String(installed.feed_revision || "unknown"),
         channel,
       },
+    );
+    return appendContentPackageSource(
+      text,
+      installed.feed_source,
+      installed.feed_url || installed.source_url,
     );
   };
 
@@ -2064,39 +2126,31 @@ function bindPrefEvents() {
           if (result?.ok) {
             const action = effectiveContentAction(result);
             setContentPackageStatus(
-              !result.compatible
-                ? contentPackageString(
-                    "pref-content-package-status-incompatible",
-                    "Official Workflow package update is not compatible: { $reason }",
-                    {
-                      reason: String(
-                        result.incompatibility?.message ||
-                          "unknown requirement",
-                      ),
-                    },
-                  )
-                : action === "update"
+              appendContentPackageSource(
+                !result.compatible
                   ? contentPackageString(
-                      "pref-content-package-status-update-available",
-                      "Update available: { $version } ({ $revision })",
+                      "pref-content-package-status-incompatible",
+                      "Official Workflow package update is not compatible: { $reason }",
                       {
-                        version: String(result.package?.version || "unknown"),
-                        revision: String(result.feed?.revision || "unknown"),
+                        reason: String(
+                          result.incompatibility?.message ||
+                            "unknown requirement",
+                        ),
                       },
                     )
-                  : action === "rollback"
+                  : action === "update"
                     ? contentPackageString(
-                        "pref-content-package-status-rollback-available",
-                        "Rollback available: { $version } ({ $revision })",
+                        "pref-content-package-status-update-available",
+                        "Update available: { $version } ({ $revision })",
                         {
                           version: String(result.package?.version || "unknown"),
                           revision: String(result.feed?.revision || "unknown"),
                         },
                       )
-                    : action === "install"
+                    : action === "rollback"
                       ? contentPackageString(
-                          "pref-content-package-status-install-available",
-                          "Package available: { $version } ({ $revision })",
+                          "pref-content-package-status-rollback-available",
+                          "Rollback available: { $version } ({ $revision })",
                           {
                             version: String(
                               result.package?.version || "unknown",
@@ -2106,10 +2160,10 @@ function bindPrefEvents() {
                             ),
                           },
                         )
-                      : action === "replace"
+                      : action === "install"
                         ? contentPackageString(
-                            "pref-content-package-status-replace-available",
-                            "Package replacement available: { $version } ({ $revision })",
+                            "pref-content-package-status-install-available",
+                            "Package available: { $version } ({ $revision })",
                             {
                               version: String(
                                 result.package?.version || "unknown",
@@ -2119,10 +2173,26 @@ function bindPrefEvents() {
                               ),
                             },
                           )
-                        : contentPackageString(
-                            "pref-content-package-status-current",
-                            "Official Workflow package is up to date.",
-                          ),
+                        : action === "replace"
+                          ? contentPackageString(
+                              "pref-content-package-status-replace-available",
+                              "Package replacement available: { $version } ({ $revision })",
+                              {
+                                version: String(
+                                  result.package?.version || "unknown",
+                                ),
+                                revision: String(
+                                  result.feed?.revision || "unknown",
+                                ),
+                              },
+                            )
+                          : contentPackageString(
+                              "pref-content-package-status-current",
+                              "Official Workflow package is up to date.",
+                            ),
+                result.selectedSource,
+                result.selectedFeedUrl,
+              ),
             );
             setContentPackageInstallEnabled(canInstallFromCheckResult(result));
             setContentPackageInstallLabel(action);
@@ -2822,15 +2892,50 @@ function bindPrefEvents() {
   }
 
   if (runtimeDataCopyRootButton) {
+    let runtimeDataCopyTimer: ReturnType<typeof setTimeout> | null = null;
+    const originalLabel =
+      runtimeDataCopyRootButton.getAttribute("label") ||
+      runtimeDataCopyRootButton.label ||
+      "";
+    const setCopyButtonFeedback = (state: "idle" | "copied" | "failed") => {
+      if (runtimeDataCopyTimer !== null) {
+        clearTimeout(runtimeDataCopyTimer);
+        runtimeDataCopyTimer = null;
+      }
+      const nextLabel =
+        state === "copied"
+          ? getStringOrFallback("assistant-panel-transcript-copied", "Copied")
+          : state === "failed"
+            ? getStringOrFallback(
+                "assistant-panel-transcript-copy-failed",
+                "Copy failed",
+              )
+            : originalLabel ||
+              getStringOrFallback("pref-runtime-data-copy-root", "Copy Path");
+      if (nextLabel) {
+        runtimeDataCopyRootButton.setAttribute("label", nextLabel);
+      }
+      if (state !== "idle") {
+        runtimeDataCopyTimer = setTimeout(() => {
+          runtimeDataCopyTimer = null;
+          setCopyButtonFeedback("idle");
+        }, 1400);
+      }
+    };
     runtimeDataCopyRootButton.addEventListener("command", () => {
       const text = lastRuntimeDataRoot;
       const nav = (addon.data.prefs?.window.navigator ||
         globalThis.navigator) as
         | { clipboard?: { writeText?: (text: string) => Promise<void> } }
         | undefined;
-      if (text && typeof nav?.clipboard?.writeText === "function") {
-        void nav.clipboard.writeText(text);
+      if (!text || typeof nav?.clipboard?.writeText !== "function") {
+        setCopyButtonFeedback("failed");
+        return;
       }
+      void nav.clipboard
+        .writeText(text)
+        .then(() => setCopyButtonFeedback("copied"))
+        .catch(() => setCopyButtonFeedback("failed"));
     });
   }
 

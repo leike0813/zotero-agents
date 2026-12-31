@@ -9,11 +9,17 @@ import {
   PiRuntime,
   PiModelStreamFailure,
   type PiRuntimeEvent,
+  type PiRuntimeLoopGuardBatch,
+  type PiRuntimeLoopGuardState,
   type PiTurnResult,
 } from "../../src/modules/piRuntime";
 import { fauxTurn } from "../fixtures/pi/fauxTurn";
+import { acquisitionProgress } from "../../src/modules/piAcquisitionTools";
 import { estimatePiInvocationCost } from "../../src/shared/piUsageContract";
-import { getPiFailurePolicy } from "../../src/shared/piFailureContract";
+import {
+  getPiFailurePolicy,
+  PreparationError,
+} from "../../src/shared/piFailureContract";
 import { createPiOwner } from "../../src/modules/piOwnerPersistence";
 import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
 import {
@@ -38,9 +44,60 @@ async function observe(events: AsyncIterable<PiRuntimeEvent>) {
 }
 
 describe("PiRuntime physical settlement", function () {
-  it("refuses a physical retry at the invocation limit while retaining prior terminal evidence", async function () {
+  it("links failure evidence to the final physical request after a retry", async function () {
+    const { model } = createPiTextProviderSource({ steps: [] });
+    const session = new PiRuntime().openSession({
+      sessionId: "retry-evidence",
+      model,
+      source: async (request) => {
+        request.onFailureEvidence?.({
+          stage: "http",
+          httpStatus: 429,
+          cause: "rate_limit",
+        });
+        await request.onProviderRetry?.({
+          terminal: { status: "failed", code: "provider_rate_limited" },
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              total: 0,
+            },
+          },
+          usageCompleteness: "unknown",
+        });
+        request.onProviderTerminal?.({
+          status: "failed",
+          code: "provider_http_error",
+          httpStatus: 400,
+          unsupportedParameter: "reasoning_effort",
+        });
+        throw new PiModelStreamFailure("provider_http_error");
+      },
+    });
+    const turn = session.runTurn({ turnId: "second", messages: [] });
+    const result = await turn.result;
+    await turn.settled;
+    session.dispose();
+    assert.equal(result.status, "failed");
+    if (result.status === "failed")
+      assert.deepInclude(result.failure.evidence, {
+        invocationId: "second:invocation:1",
+        httpStatus: 400,
+        cause: "unsupported_parameter",
+        parameter: "reasoning_effort",
+      });
+  });
+
+  it("retains terminal evidence across a physical retry", async function () {
     const base = createPiTextProviderSource({ steps: [{ text: "ok" }] });
-    const state = { invocations: 0, toolAttempts: 0, cycles: [] };
     let retryAllowed: boolean | undefined;
     const session = new PiRuntime().openSession({
       sessionId: "retry-limit",
@@ -70,20 +127,16 @@ describe("PiRuntime physical settlement", function () {
     const turn = session.runTurn({
       turnId: "retry",
       messages: [],
-      loopGuard: { state, trustedLimits: { invocations: 1 } },
     });
     const events = observe(turn.events);
     const result = await turn.result;
     await turn.settled;
-    assert.isFalse(retryAllowed);
-    assert.equal(state.invocations, 1);
-    assert.equal(result.status, "failed");
-    if (result.status === "failed")
-      assert.equal(result.failure.code, "agent_loop_limit_exceeded");
+    assert.isTrue(retryAllowed);
+    assert.equal(result.status, "completed");
     const terminals = (await events).filter(
       (event) => event.kind === "invocation_terminal",
     );
-    assert.lengthOf(terminals, 1);
+    assert.lengthOf(terminals, 2);
     assert.equal(terminals[0].usage?.input, 2);
     session.dispose();
   });
@@ -335,9 +388,10 @@ describe("PiRuntime structural audit boundaries", function () {
       },
       audit: { owner, root },
     });
+    const privatePrompt = "private prompt for invocation audit";
     const result = await session.runTurn({
       turnId: "invocation-audit-turn",
-      messages: [{ role: "user", text: "hi" }],
+      messages: [{ role: "user", text: privatePrompt }],
     }).result;
     assert.isString(result.status);
     // Turn boundaries and invocation boundaries both come from the Runtime,
@@ -353,7 +407,7 @@ describe("PiRuntime structural audit boundaries", function () {
         .every((fact) => fact.component === "pi-provider"),
       "the Runtime declares the provider origin it owns",
     );
-    assert.notInclude(JSON.stringify(facts), "hi");
+    assert.notInclude(JSON.stringify(facts), privatePrompt);
     assert.notInclude(JSON.stringify(facts), "audit.invalid");
     session.dispose();
   });
@@ -691,6 +745,106 @@ describe("PiRuntime structured agent turn", function () {
     session.dispose();
   });
 
+  it("passes raw calls and applies finishInvocation without extra dispatch", async function () {
+    const { model, source } = createPiTextProviderSource({
+      steps: [
+        {
+          toolCalls: [
+            {
+              callId: "valid",
+              name: "fixture_read",
+              arguments: { query: "x" },
+            },
+            { callId: "rejected", name: "fixture_read", arguments: {} },
+          ],
+        },
+        { text: "final" },
+      ],
+    });
+    const session = new PiRuntime().openSession({
+      sessionId: "finish-raw-calls",
+      model,
+      source,
+    });
+    let calls: string[] = [];
+    let allCalls: string[] = [];
+    const finished: string[][] = [];
+    let invocations = 0;
+    const result = await session.runTurn({
+      turnId: "finish-raw-calls",
+      messages: [{ role: "user", text: "go" }],
+      tools: [
+        {
+          name: "fixture_read",
+          description: "Read",
+          schema: {
+            type: "object",
+            properties: { query: { type: "string" } },
+            required: ["query"],
+            additionalProperties: false,
+          },
+          execute: async () => ({ text: "inline" }),
+        },
+      ],
+      executeTools: async (batch) => {
+        calls = batch.calls.map((call) => call.callId);
+        allCalls = (batch.allCalls ?? []).map((call) => call.callId);
+        return {
+          results: batch.calls.map((call) => ({
+            callId: call.callId,
+            name: call.name,
+            text: "{}",
+            isError: false,
+          })),
+        };
+      },
+      finishInvocation: async (finishedCalls) => {
+        finished.push(finishedCalls.map((call) => call.callId));
+        return finished.length === 1 ? "continue" : "end";
+      },
+      onEvent: (event) => {
+        if (event.kind === "invocation_started") invocations += 1;
+      },
+    }).result;
+    assert.deepEqual(result, { status: "completed", text: "final" });
+    assert.deepEqual(calls, ["valid"]);
+    assert.deepEqual(allCalls, ["valid", "rejected"]);
+    assert.deepEqual(finished, [["valid", "rejected"], []]);
+    assert.equal(invocations, 2);
+    session.dispose();
+  });
+
+  it("settles finishInvocation rejection as persistence_failed without another dispatch", async function () {
+    const { model, source } = createPiTextProviderSource({
+      steps: [{ text: "done" }, { text: "unused" }],
+    });
+    const session = new PiRuntime().openSession({
+      sessionId: "finish-persist",
+      model,
+      source,
+    });
+    let invocations = 0;
+    let finishCalls = 0;
+    const result = await session.runTurn({
+      turnId: "finish-persist",
+      messages: [{ role: "user", text: "go" }],
+      finishInvocation: async () => {
+        finishCalls += 1;
+        throw new Error("sink unavailable");
+      },
+      onEvent: (event) => {
+        if (event.kind === "invocation_started") invocations += 1;
+      },
+    }).result;
+    assert.equal(
+      result.status === "failed" && result.failure.code,
+      "persistence_failed",
+    );
+    assert.equal(finishCalls, 1);
+    assert.equal(invocations, 1);
+    session.dispose();
+  });
+
   it("halts with waiting_permission without a second model call or pending tool result", async function () {
     const { model, source } = createPiTextProviderSource({
       steps: [
@@ -704,6 +858,7 @@ describe("PiRuntime structured agent turn", function () {
       source,
     });
     const events: PiRuntimeEvent[] = [];
+    let finishCalls = 0;
     const turn = session.runTurn({
       turnId: "t-perm",
       messages: [{ role: "user", text: "go" }],
@@ -721,12 +876,17 @@ describe("PiRuntime structured agent turn", function () {
         ],
       }),
       executeTools: async () => ({ results: [], suspended: true }),
+      finishInvocation: async () => {
+        finishCalls += 1;
+        return "continue";
+      },
       onEvent: (event) => {
         events.push(event);
       },
     });
     const result = await turn.result;
     assert.equal(result.status, "waiting_permission");
+    assert.equal(finishCalls, 0);
     assert.equal(
       events.some((event) => event.kind === "tool_result"),
       false,
@@ -823,7 +983,6 @@ describe("PiRuntime structured agent turn", function () {
         turnId: "pre-dispatch",
         messages: [{ role: "user", text: "run tool" }],
         tools: scenario.tools,
-        toolAttemptAccounting: "gateway",
         executeTools: async () => {
           effects += 1;
           return { results: [] };
@@ -845,20 +1004,34 @@ describe("PiRuntime structured agent turn", function () {
       assert.isOk(result);
       if (!result || result.kind !== "tool_result") return;
       assert.isTrue(result.isError);
-      assert.deepEqual(JSON.parse(result.text), {
-        callId,
-        name: scenario.name,
-        status: "failed",
-        effectCertainty: "not_started",
-        failure: {
-          origin: "tool_gateway",
-          category:
-            scenario.code === "invalid_request" ? "input" : "availability",
-          code: scenario.code,
-          retryable: scenario.code === "capability_unavailable",
+      const { details, ...failure } = JSON.parse(result.text).failure;
+      if (scenario.name === "fixture_read") {
+        assert.deepInclude(details.issues[0], {
+          field: "/query",
+          rule: "required",
+        });
+        assert.deepEqual(
+          JSON.parse(providerToolResults[1][0]).failure.details,
+          details,
+        );
+      }
+      assert.deepEqual(
+        { ...JSON.parse(result.text), failure },
+        {
+          callId,
+          name: scenario.name,
+          status: "failed",
           effectCertainty: "not_started",
+          failure: {
+            origin: "tool_gateway",
+            category:
+              scenario.code === "invalid_request" ? "input" : "availability",
+            code: scenario.code,
+            retryable: scenario.code === "capability_unavailable",
+            effectCertainty: "not_started",
+          },
         },
-      });
+      );
       const durableResult = durableEvents.find(
         (event) => event.kind === "tool_result" && event.callId === callId,
       );
@@ -867,6 +1040,25 @@ describe("PiRuntime structured agent turn", function () {
       session.dispose();
     });
   }
+
+  it("preserves a preparation budget rejection without propagating arbitrary exception text", async function () {
+    const session = new PiRuntime().openSession({
+      sessionId: "budget",
+      ...createPiTextProviderSource({ steps: [] }),
+    });
+    const turn = session.runTurn({
+      turnId: "budget-1",
+      messages: [],
+      prepareInvocation: () => {
+        throw new PreparationError("context_budget_exceeded");
+      },
+    });
+    const result = await turn.result;
+    session.dispose();
+    assert.equal(result.status, "failed");
+    if (result.status === "failed")
+      assert.equal(result.failure.code, "context_budget_exceeded");
+  });
 
   it("fails closed when preparation throws without a canonical invocation or assistant message", async function () {
     const { model, source } = createPiTextProviderSource({
@@ -899,6 +1091,27 @@ describe("PiRuntime structured agent turn", function () {
     assert.equal(
       events.some((event) => event.kind === "assistant_message"),
       false,
+    );
+    session.dispose();
+  });
+
+  it("preserves a typed capability rejection before provider dispatch", async function () {
+    const { model, source } = createPiTextProviderSource({ steps: [] });
+    const session = new PiRuntime().openSession({
+      sessionId: "capability",
+      model,
+      source,
+    });
+    const result = await session.runTurn({
+      turnId: "t",
+      messages: [{ role: "user", text: "hi" }],
+      prepareInvocation() {
+        throw new PiModelStreamFailure("model_capability_incompatible");
+      },
+    }).result;
+    assert.equal(
+      result.status === "failed" && result.failure.code,
+      "model_capability_incompatible",
     );
     session.dispose();
   });
@@ -1020,6 +1233,42 @@ describe("PiRuntime whole-run LoopGuard", function () {
     };
   }
 
+  function loopBatch(
+    round: number,
+    options: {
+      name?: string;
+      command?: string;
+      failureCode?: "policy_denied" | "invalid_request";
+      progress?: string;
+    } = {},
+  ): PiRuntimeLoopGuardBatch {
+    const callId = `call-${round}`;
+    const name = options.name ?? "powershell";
+    const failure = options.failureCode
+      ? { code: options.failureCode, retryable: false }
+      : undefined;
+    return {
+      calls: [
+        {
+          callId,
+          name,
+          arguments: { command: options.command ?? `cmd-${round}` },
+        },
+      ],
+      results: [
+        {
+          callId,
+          name,
+          text: failure ? "rejected" : "ok",
+          isError: !!failure,
+          effectCertainty: failure ? "confirmed_none" : "confirmed_complete",
+          ...(failure ? { failure } : {}),
+        },
+      ],
+      ...(options.progress !== undefined ? { progress: options.progress } : {}),
+    };
+  }
+
   it("stops a repeated single-call cycle before the sixth identical batch", async function () {
     const { model, source } = createPiTextProviderSource({
       steps: [
@@ -1056,6 +1305,47 @@ describe("PiRuntime whole-run LoopGuard", function () {
       assert.equal(result.failure.code, "agent_loop_limit_exceeded");
     assert.equal(invocations, 5);
     assert.equal(toolResults, 5);
+    session.dispose();
+  });
+
+  it("stops dispatch if the cycle history cannot be saved", async function () {
+    const session = new PiRuntime().openSession({
+      sessionId: "cycle-write",
+      ...createPiTextProviderSource({
+        steps: [
+          { toolCalls: [{ callId: "a", name: "read", arguments: {} }] },
+          { text: "unreachable" },
+        ],
+      }),
+    });
+    let requests = 0;
+    const turn = session.runTurn({
+      turnId: "cycle-write",
+      messages: [{ role: "user", text: "go" }],
+      tools: [
+        {
+          name: "read",
+          description: "Read",
+          schema: { type: "object" },
+          execute: async () => ({ text: "ok" }),
+        },
+      ],
+      executeTools: async (batch) => executedResults(batch),
+      loopGuard: {
+        state: { cycles: [] },
+        persist: () => {
+          throw new Error("storage unavailable");
+        },
+      },
+      onEvent: (event) => {
+        if (event.kind === "invocation_started") requests++;
+      },
+    });
+    const result = await turn.result;
+    assert.equal(requests, 1);
+    assert.equal(result.status, "failed");
+    if (result.status === "failed")
+      assert.equal(result.failure.code, "persistence_failed");
     session.dispose();
   });
 
@@ -1104,11 +1394,18 @@ describe("PiRuntime whole-run LoopGuard", function () {
     session.dispose();
   });
 
-  it("defaults to twenty model invocations before failing structurally", async function () {
-    const steps = Array.from({ length: 26 }, (_, index) => ({
-      toolCalls: [{ callId: "c" + index, name: "noop", arguments: { index } }],
+  it("finishes a progressing turn beyond twenty requests and a hundred calls", async function () {
+    const steps = Array.from({ length: 21 }, (_, index) => ({
+      toolCalls: Array.from({ length: 5 }, (_, slot) => ({
+        callId: `${index}-${slot}`,
+        name: "noop",
+        arguments: { index, slot },
+      })),
     }));
-    const { model, source } = createPiTextProviderSource({ steps });
+    const { model, source } = createPiTextProviderSource({
+      steps: [...steps, { text: "done" }],
+    });
+    let calls = 0;
     const session = new PiRuntime().openSession({
       sessionId: "s-limit",
       model,
@@ -1126,355 +1423,19 @@ describe("PiRuntime whole-run LoopGuard", function () {
           execute: async () => ({ text: "x" }),
         },
       ],
-      executeTools: executedResults,
+      executeTools: async (batch) => {
+        calls += batch.calls.length;
+        return executedResults(batch);
+      },
       onEvent: (event) => {
         if (event.kind === "invocation_started") invocations += 1;
       },
     });
     const result = await turn.result;
-    assert.equal(result.status, "failed");
-    if (result.status === "failed")
-      assert.equal(result.failure.code, "agent_loop_limit_exceeded");
-    assert.equal(invocations, 20);
-    session.dispose();
-  });
-
-  it("fails a resumed run that already spent its invocation allowance", async function () {
-    const { model, source } = createPiTextProviderSource({
-      steps: [{ text: "unused" }],
-    });
-    const session = new PiRuntime().openSession({
-      sessionId: "s-resume",
-      model,
-      source,
-    });
-    let invocations = 0;
-    const turn = session.runTurn({
-      turnId: "t-resume",
-      messages: [{ role: "user", text: "go" }],
-      loopGuard: { state: { invocations: 20, toolAttempts: 0, cycles: [] } },
-      onEvent: (event) => {
-        if (event.kind === "invocation_started") invocations += 1;
-      },
-    });
-    const result = await turn.result;
-    assert.equal(result.status, "failed");
-    if (result.status === "failed")
-      assert.equal(result.failure.code, "agent_loop_limit_exceeded");
-    assert.equal(invocations, 0);
-    session.dispose();
-  });
-
-  it("executes none of a batch that exceeds the remaining tool budget", async function () {
-    const { model, source } = createPiTextProviderSource({
-      steps: [
-        {
-          toolCalls: [
-            { callId: "a", name: "noop", arguments: { n: 1 } },
-            { callId: "b", name: "noop", arguments: { n: 2 } },
-            { callId: "c", name: "noop", arguments: { n: 3 } },
-          ],
-        },
-      ],
-    });
-    const session = new PiRuntime().openSession({
-      sessionId: "s-budget",
-      model,
-      source,
-    });
-    let batches = 0;
-    let attempts = 0;
-    const turn = session.runTurn({
-      turnId: "t-budget",
-      messages: [{ role: "user", text: "go" }],
-      tools: [
-        {
-          name: "noop",
-          description: "noop",
-          schema: { type: "object" },
-          execute: async () => ({ text: "x" }),
-        },
-      ],
-      loopGuard: {
-        state: { invocations: 0, toolAttempts: 0, cycles: [] },
-        trustedLimits: { toolAttempts: 5 },
-      },
-      executeTools: async (request) => {
-        batches += 1;
-        attempts += request.calls.length;
-        return executedResults(request);
-      },
-    });
-    const result = await turn.result;
-    assert.equal(result.status, "failed");
-    if (result.status === "failed")
-      assert.equal(result.failure.code, "agent_loop_limit_exceeded");
-    assert.equal(batches, 1);
-    assert.equal(attempts, 3);
-    session.dispose();
-  });
-
-  it("reconciles the reserved batch attempts to what the owner dispatches", async function () {
-    const { model, source } = createPiTextProviderSource({
-      steps: [
-        {
-          toolCalls: [
-            { callId: "a", name: "noop", arguments: { n: 1 } },
-            { callId: "b", name: "noop", arguments: { n: 2 } },
-            { callId: "c", name: "noop", arguments: { n: 3 } },
-          ],
-        },
-        { text: "done" },
-      ],
-    });
-    const session = new PiRuntime().openSession({
-      sessionId: "s-reserve",
-      model,
-      source,
-    });
-    const committed: number[] = [];
-    const guardState = {
-      invocations: 0,
-      toolAttempts: 0,
-      cycles: [] as string[],
-    };
-    const turn = session.runTurn({
-      turnId: "t-reserve",
-      messages: [{ role: "user", text: "go" }],
-      tools: [
-        {
-          name: "noop",
-          description: "noop",
-          schema: { type: "object" },
-          execute: async () => ({ text: "x" }),
-        },
-      ],
-      loopGuard: {
-        state: guardState,
-        trustedLimits: { toolAttempts: 5 },
-        persist: (state) => {
-          committed.push(state.toolAttempts);
-        },
-      },
-      async executeTools(request) {
-        await request.reserveAttempts?.(1);
-        return executedResults(request);
-      },
-    });
-    const result = await turn.result;
     assert.equal(result.status, "completed");
-    // The whole batch is reserved before dispatch, then reconciled down to the
-    // single call the owner reports as actually dispatched.
-    assert.equal(guardState.toolAttempts, 1);
-    assert.include(committed, 3);
-    assert.equal(committed.at(-1), 1);
+    assert.equal(invocations, 22);
+    assert.equal(calls, 105);
     session.dispose();
-  });
-
-  it("charges only the calls a mediated owner reports before dispatch", async function () {
-    const { model, source } = createPiTextProviderSource({
-      steps: [
-        {
-          toolCalls: [
-            { callId: "a", name: "noop", arguments: { n: 1 } },
-            { callId: "b", name: "noop", arguments: { n: 2 } },
-            { callId: "c", name: "noop", arguments: { n: 3 } },
-          ],
-        },
-        { text: "done" },
-      ],
-    });
-    const session = new PiRuntime().openSession({
-      sessionId: "s-mediated",
-      model,
-      source,
-    });
-    // One attempt left: the eager charge would refuse the batch of three, but
-    // the owner admits a single call, so the run must continue.
-    const guardState = {
-      invocations: 0,
-      toolAttempts: 99,
-      cycles: [] as string[],
-    };
-    let dispatched = 0;
-    const turn = session.runTurn({
-      turnId: "t-mediated",
-      messages: [{ role: "user", text: "go" }],
-      tools: [
-        {
-          name: "noop",
-          description: "noop",
-          schema: { type: "object" },
-          execute: async () => ({ text: "x" }),
-        },
-      ],
-      toolAttemptAccounting: "gateway",
-      loopGuard: { state: guardState },
-      async executeTools(request) {
-        await request.reserveAttempts?.(1);
-        dispatched += 1;
-        return executedResults(request);
-      },
-    });
-    const result = await turn.result;
-    assert.equal(result.status, "completed");
-    assert.equal(dispatched, 1);
-    assert.equal(guardState.toolAttempts, 100);
-    session.dispose();
-  });
-
-  it("refuses a mediated batch that cannot fit before dispatching it", async function () {
-    const { model, source } = createPiTextProviderSource({
-      steps: [
-        {
-          toolCalls: [
-            { callId: "a", name: "noop", arguments: { n: 1 } },
-            { callId: "b", name: "noop", arguments: { n: 2 } },
-            { callId: "c", name: "noop", arguments: { n: 3 } },
-          ],
-        },
-      ],
-    });
-    const session = new PiRuntime().openSession({
-      sessionId: "s-mediated-overflow",
-      model,
-      source,
-    });
-    const guardState = {
-      invocations: 0,
-      toolAttempts: 99,
-      cycles: [] as string[],
-    };
-    let dispatched = 0;
-    const turn = session.runTurn({
-      turnId: "t-mediated-overflow",
-      messages: [{ role: "user", text: "go" }],
-      tools: [
-        {
-          name: "noop",
-          description: "noop",
-          schema: { type: "object" },
-          execute: async () => ({ text: "x" }),
-        },
-      ],
-      toolAttemptAccounting: "gateway",
-      loopGuard: { state: guardState },
-      async executeTools(request) {
-        await request.reserveAttempts?.(request.calls.length);
-        dispatched += 1;
-        return executedResults(request);
-      },
-    });
-    const result = await turn.result;
-    assert.equal(result.status, "failed");
-    if (result.status === "failed")
-      assert.equal(result.failure.code, "agent_loop_limit_exceeded");
-    assert.equal(dispatched, 0);
-    assert.equal(guardState.toolAttempts, 99);
-    session.dispose();
-  });
-
-  it("fails closed when a mediated owner never reports its attempts", async function () {
-    const { model, source } = createPiTextProviderSource({
-      steps: [
-        {
-          toolCalls: [{ callId: "a", name: "noop", arguments: { n: 1 } }],
-        },
-      ],
-    });
-    const session = new PiRuntime().openSession({
-      sessionId: "s-mediated-silent",
-      model,
-      source,
-    });
-    const guardState = {
-      invocations: 0,
-      toolAttempts: 99,
-      cycles: [] as string[],
-    };
-    const turn = session.runTurn({
-      turnId: "t-mediated-silent",
-      messages: [{ role: "user", text: "go" }],
-      tools: [
-        {
-          name: "noop",
-          description: "noop",
-          schema: { type: "object" },
-          execute: async () => ({ text: "x" }),
-        },
-      ],
-      toolAttemptAccounting: "gateway",
-      loopGuard: { state: guardState },
-      executeTools: async (request) => executedResults(request),
-    });
-    const result = await turn.result;
-    assert.equal(result.status, "failed");
-    if (result.status === "failed")
-      assert.equal(result.failure.code, "runtime_failed");
-    assert.equal(guardState.toolAttempts, 99);
-    session.dispose();
-  });
-
-  it("treats a reported zero-attempt batch as accounted, not silent", async function () {
-    const { model, source } = createPiTextProviderSource({
-      steps: [
-        {
-          toolCalls: [{ callId: "a", name: "noop", arguments: { n: 1 } }],
-        },
-      ],
-    });
-    const session = new PiRuntime().openSession({
-      sessionId: "s-mediated-zero",
-      model,
-      source,
-    });
-    const guardState = {
-      invocations: 0,
-      toolAttempts: 99,
-      cycles: [] as string[],
-    };
-    const turn = session.runTurn({
-      turnId: "t-mediated-zero",
-      messages: [{ role: "user", text: "go" }],
-      tools: [
-        {
-          name: "noop",
-          description: "noop",
-          schema: { type: "object" },
-          execute: async () => ({ text: "x" }),
-        },
-      ],
-      toolAttemptAccounting: "gateway",
-      loopGuard: { state: guardState },
-      async executeTools(request) {
-        await request.reserveAttempts?.(0);
-        return { results: [] };
-      },
-    });
-    const result = await turn.result;
-    // The batch dispatched nothing and was reported as such, so the budget is
-    // untouched instead of being backfilled after the fact.
-    assert.equal(guardState.toolAttempts, 99);
-    assert.equal(result.status, "waiting_permission");
-    session.dispose();
-  });
-
-  it("lets a Workflow only lower trusted LoopGuard limits", function () {
-    const raised = createPiRuntimeLoopGuard({
-      state: { invocations: 0, toolAttempts: 0, cycles: [] },
-      trustedLimits: { invocations: 30 },
-    });
-    assert.equal(raised.limits.invocations, 30);
-    assert.equal(raised.limits.toolAttempts, 100);
-    const lowered = createPiRuntimeLoopGuard({
-      state: { invocations: 0, toolAttempts: 0, cycles: [] },
-      trustedLimits: { invocations: 30, toolAttempts: 40 },
-      requestedLimits: { invocations: 50, toolAttempts: 5 },
-    });
-    assert.equal(lowered.limits.invocations, 30);
-    assert.equal(lowered.limits.toolAttempts, 5);
-    assert.equal(createPiRuntimeLoopGuard().limits.invocations, 20);
-    assert.equal(createPiRuntimeLoopGuard().limits.toolAttempts, 100);
   });
 
   it("detects cycles of length one through five only at five repetitions", function () {
@@ -1484,13 +1445,13 @@ describe("PiRuntime whole-run LoopGuard", function () {
       const five = Array.from({ length: 5 }, () => pattern).flat();
       assert.isFalse(
         createPiRuntimeLoopGuard({
-          state: { invocations: 0, toolAttempts: 0, cycles: four },
+          state: { cycles: four },
         }).isCycleBlocked(),
         "length " + length,
       );
       assert.isTrue(
         createPiRuntimeLoopGuard({
-          state: { invocations: 0, toolAttempts: 0, cycles: five },
+          state: { cycles: five },
         }).isCycleBlocked(),
         "length " + length,
       );
@@ -1501,7 +1462,7 @@ describe("PiRuntime whole-run LoopGuard", function () {
     const call = { callId: "c", name: "noop", arguments: { a: 1 } };
     const ok = { callId: "c", name: "noop", text: "{}", isError: false };
     const repeat = createPiRuntimeLoopGuard({
-      state: { invocations: 0, toolAttempts: 0, cycles: [] },
+      state: { cycles: [] },
     });
     for (let round = 0; round < 4; round += 1)
       await repeat.recordToolBatch({ calls: [call], results: [ok] });
@@ -1510,7 +1471,7 @@ describe("PiRuntime whole-run LoopGuard", function () {
     assert.isTrue(repeat.isCycleBlocked());
 
     const moved = createPiRuntimeLoopGuard({
-      state: { invocations: 0, toolAttempts: 0, cycles: [] },
+      state: { cycles: [] },
     });
     for (let round = 0; round < 5; round += 1)
       await moved.recordToolBatch({
@@ -1521,7 +1482,7 @@ describe("PiRuntime whole-run LoopGuard", function () {
     assert.isFalse(moved.isCycleBlocked());
 
     const errored = createPiRuntimeLoopGuard({
-      state: { invocations: 0, toolAttempts: 0, cycles: [] },
+      state: { cycles: [] },
     });
     for (let round = 0; round < 6; round += 1)
       await errored.recordToolBatch({
@@ -1531,55 +1492,114 @@ describe("PiRuntime whole-run LoopGuard", function () {
     assert.isFalse(errored.isCycleBlocked());
   });
 
-  it("commits counters through the injected hook and survives continuation", async function () {
-    const steps = Array.from({ length: 24 }, (_, index) => ({
-      toolCalls: [{ callId: "c" + index, name: "noop", arguments: { index } }],
-    }));
-    const { model, source } = createPiTextProviderSource({ steps });
-    const session = new PiRuntime().openSession({
-      sessionId: "s-persist",
-      model,
-      source,
-    });
-    const state: {
-      invocations: number;
-      toolAttempts: number;
-      cycles: string[];
-    } = {
-      invocations: 19,
-      toolAttempts: 0,
-      cycles: [],
+  it("continues when acquisition becomes ready on the fifth identical poll", async function () {
+    for (const name of [
+      "zotero_acquisition_observe",
+      "zotero_acquisition_get_download",
+    ]) {
+      const guard = createPiRuntimeLoopGuard();
+      for (let i = 0; i < 9; i++) {
+        const callId = String(i);
+        const value = {
+          state:
+            i >= 4 ? "ready" : name.endsWith("observe") ? "loading" : "running",
+        };
+        await guard.recordToolBatch({
+          calls: [{ name, callId, arguments: {} }],
+          results: [
+            { name, callId, text: JSON.stringify(value), isError: false },
+          ],
+          progress: acquisitionProgress([
+            {
+              name,
+              callId,
+              value,
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+            },
+          ]),
+        });
+        assert.equal(guard.isCycleBlocked(), i === 8);
+      }
+    }
+  });
+
+  it("stalls same-tool non-retryable rejections and resets only on real progress", async function () {
+    for (const code of ["policy_denied", "invalid_request"] as const) {
+      const guard = createPiRuntimeLoopGuard({ state: { cycles: [] } });
+      const rejected = (round: number) =>
+        loopBatch(round, { failureCode: code });
+      const pwd = (round: number) => loopBatch(round, { command: "pwd" });
+      for (let round = 0; round < 6; round += 1)
+        await guard.recordToolBatch(
+          round === 1 || round === 4 ? pwd(round) : rejected(round),
+        );
+      assert.isFalse(guard.isCycleBlocked());
+      const restored = createPiRuntimeLoopGuard({
+        state: JSON.parse(JSON.stringify(guard.state)),
+      });
+      await restored.recordToolBatch(rejected(4));
+      assert.isTrue(restored.isCycleBlocked());
+      assert.equal(restored.state.stall?.batches, 5);
+      assert.equal(restored.state.stall?.code, code);
+    }
+
+    const resets = [
+      loopBatch(9, { name: "read", command: "result" }),
+      loopBatch(9, { failureCode: "policy_denied", progress: "p2" }),
+    ];
+    for (const reset of resets) {
+      const guard = createPiRuntimeLoopGuard({ state: { cycles: [] } });
+      for (let round = 0; round < 4; round += 1)
+        await guard.recordToolBatch(
+          loopBatch(round, { failureCode: "policy_denied" }),
+        );
+      await guard.recordToolBatch(reset);
+      assert.isUndefined(guard.state.stall);
+      assert.isFalse(guard.isCycleBlocked());
+    }
+  });
+
+  it("preserves the rejection code when the loop stops", async function () {
+    for (const code of ["policy_denied", "invalid_request"] as const) {
+      const { model, source } = createPiTextProviderSource({
+        steps: [{ text: "unused" }],
+      });
+      const session = new PiRuntime().openSession({
+        sessionId: `s-${code}`,
+        model,
+        source,
+      });
+      const guardState: PiRuntimeLoopGuardState = {
+        cycles: [],
+        stall: { tool: "powershell", code, batches: 5 },
+      };
+      const turn = session.runTurn({
+        turnId: `t-${code}`,
+        messages: [],
+        loopGuard: { state: guardState },
+      });
+      const result = await turn.result;
+      assert.equal(result.status, "failed");
+      if (result.status === "failed") assert.equal(result.failure.code, code);
+      session.dispose();
+    }
+  });
+
+  it("restores the repeated cycle after a continuation", async function () {
+    const state = { cycles: [] as string[] };
+    const guard = createPiRuntimeLoopGuard({ state });
+    const batch = {
+      calls: [{ callId: "a", name: "read", arguments: {} }],
+      results: [{ callId: "a", name: "read", text: "ok", isError: false }],
     };
-    const observed: number[] = [];
-    let invocations = 0;
-    const turn = session.runTurn({
-      turnId: "t-persist",
-      messages: [{ role: "user", text: "go" }],
-      tools: [
-        {
-          name: "noop",
-          description: "noop",
-          schema: { type: "object" },
-          execute: async () => ({ text: "x" }),
-        },
-      ],
-      loopGuard: {
-        state,
-        persist: (snapshot) => {
-          observed.push(snapshot.invocations);
-        },
-      },
-      executeTools: executedResults,
-      onEvent: (event) => {
-        if (event.kind === "invocation_started") invocations += 1;
-      },
+    for (let i = 0; i < 4; i++) await guard.recordToolBatch(batch);
+    const restored = createPiRuntimeLoopGuard({
+      state: JSON.parse(JSON.stringify(state)),
     });
-    const result = await turn.result;
-    assert.equal(invocations, 1);
-    assert.equal(state.invocations, 20);
-    assert.equal(result.status, "failed");
-    assert.isTrue(observed.includes(20));
-    session.dispose();
+    assert.isFalse(restored.isCycleBlocked());
+    await restored.recordToolBatch(batch);
+    assert.isTrue(restored.isCycleBlocked());
   });
 
   it("settles waiting_user without a further model request or fabricated tool result", async function () {

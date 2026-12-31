@@ -5,7 +5,7 @@ import {
 } from "../../../../src/modules/runtimePersistence";
 import { joinNativePath } from "../../../../src/platform/path";
 import { getPref, setPref } from "../../../../src/utils/prefs";
-import { createPiCapacityFixture } from "../../../helpers/piCapacityWorkflowDriver";
+import { createPiCapacityWorkflows } from "../../../helpers/piCapacityWorkflowDriver";
 import {
   configureInstalledPiBackend,
   approvePiFixtureEndpoint,
@@ -64,6 +64,16 @@ describe("Pi installed XPI capacity workload", function () {
 
   // prettier-ignore
   systemE2ECase("pi-capacity", "PI", "drives the built capacity through installed UI owners", async function () {
+    // The add-on can be active even when content installation or the smoke chain failed.
+    let rootSuite = this.test?.parent;
+    while (rootSuite?.parent) rootSuite = rootSuite.parent;
+    let installedThisRun = false;
+    rootSuite?.eachTest((test: Mocha.Test & { systemE2ECase?: { caseId: string } }) => {
+      if (test.systemE2ECase?.caseId === "candidate-xpi-install")
+        installedThisRun = test.state === "passed";
+    });
+    if (!installedThisRun) throw new Error("pi_capacity_install_not_passed");
+
     const platform = resolvePlatform();
     const zoteroMajor = resolveZoteroMajor();
     const endpoint = String(
@@ -120,7 +130,8 @@ describe("Pi installed XPI capacity workload", function () {
       `pi-xpi-capacity-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
     );
     await ensureRuntimeDirectoryStrict(root);
-    const fixture = await createPiCapacityFixture({ root });
+    const fixtures = await createPiCapacityWorkflows(root, workload.background);
+    const available = [...fixtures];
     await configureInstalledPiBackend(endpoint, root);
     const oldSkillDir = getPref("skillDir");
     const oldSettings = getPref("workflowSettingsJson");
@@ -140,7 +151,7 @@ describe("Pi installed XPI capacity workload", function () {
     let issued = 0;
     let settled = 0;
     let foregroundInflight = 0;
-    let backgroundInflight = 0;
+    const reportedFailures = new Set<string>();
     const inflight = new Set<Promise<void>>();
     const observeTurn = async (owner: {
       ownerKey: string;
@@ -223,7 +234,6 @@ describe("Pi installed XPI capacity workload", function () {
       lane: "foreground" | "background",
     ) => {
       issued += 1;
-      if (lane === "background") backgroundInflight += 1;
       notePiCapacityDispatch();
       const guarded = task
         .then(
@@ -231,14 +241,20 @@ describe("Pi installed XPI capacity workload", function () {
             settled += 1;
             notePiCapacityCompletion();
           },
-          () => {
+          (error: unknown) => {
             settled += 1;
             notePiCapacityCompletion({ unexplainedFailure: true });
+            const code = error instanceof Error && /^pi_xpi_[a-z_]+$/.test(error.message)
+              ? error.message : "unexpected";
+            const key = lane + ":" + code;
+            if (!reportedFailures.has(key)) {
+              reportedFailures.add(key);
+              window.debug?.({ kind: "pi-capacity-task-failed", lane, code });
+            }
           },
         )
         .finally(() => {
           if (lane === "foreground") foregroundInflight -= 1;
-          else backgroundInflight -= 1;
           inflight.delete(guarded);
         });
       inflight.add(guarded);
@@ -247,12 +263,13 @@ describe("Pi installed XPI capacity workload", function () {
       while (Date.now() < untilMs) {
         if (foregroundInflight < workload.total - workload.background)
           track(runForeground(), "foreground");
-        if (backgroundInflight < workload.background)
+        // Queue all free workflows. The installed driver serializes menu admission.
+        for (const fixture of available.splice(0))
           track(
             runInstalledPiWorkflowAuto(fixture, {
               settingsOwnedByCaller: true,
               menuPrepared: true,
-            }),
+            }).finally(() => { available.push(fixture); }),
             "background",
           );
         await sleep(500);
@@ -273,15 +290,15 @@ describe("Pi installed XPI capacity workload", function () {
     });
     try {
       // This batch owns the settings until all admitted work has settled.
-      setPref("skillDir", fixture.skillsRoot);
+      setPref("skillDir", fixtures[0].skillsRoot);
       setPref(
         "workflowSettingsJson",
         JSON.stringify({
           schemaVersion: 2,
-          workflows: { [fixture.workflowId]: { backendId: "builtin-pi" } },
+          workflows: Object.fromEntries(fixtures.map(({ workflowId }) => [workflowId, { backendId: "builtin-pi" }])),
         }),
       );
-      await prepareInstalledPiWorkflowMenu(fixture);
+      await prepareInstalledPiWorkflowMenu(fixtures[0]);
       markPiCapacityPhase("warmup");
       await drive(Date.now() + PI_CAPACITY_PHASE_MIN_MS.warmup);
       await Promise.allSettled([...inflight]);

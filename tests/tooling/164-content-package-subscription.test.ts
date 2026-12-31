@@ -10,16 +10,24 @@ import {
   getOfficialContentRoot,
   getContentPackageStatus,
   getConfiguredContentFeedChannel,
+  getConfiguredContentFeedUrls,
   installContentPackageFromFeed,
   checkContentPackageUpdate,
   resetContentPackageInstallProgressForTests,
   type ContentPackageInstallProgress,
   getContentPackageInstallProgressSnapshot,
 } from "../../src/modules/workflow/catalog/contentPackageSubscription";
+import {
+  contentAssetUrl,
+  contentFeedBaseline,
+  contentFeedUrl,
+  enabledContentMirrors,
+  type ContentMirrorId,
+} from "../../src/shared/contentPackageSources";
 import { promptOfficialWorkflowPackageUpdateOnStartup } from "../../src/hooks";
 import { createZipFromNamedFiles } from "../../src/providers/skillrunner/zipTransport";
 import { setDebugModeOverrideForTests } from "../../src/modules/debugMode";
-import { setPref } from "../../src/utils/prefs";
+import { getPref, setPref } from "../../src/utils/prefs";
 import {
   installRuntimeBridgeOverrideForTests,
   resetRuntimeBridgeOverrideForTests,
@@ -45,6 +53,76 @@ function jsonResponse(value: unknown) {
 
 function bytesResponse(bytes: Uint8Array, status = 200) {
   return new Response(bytes, { status });
+}
+
+function useOfficialFeedPrefs() {
+  setPref("contentStableFeedUrl", "");
+  setPref("contentStableFeedMirrorUrl", "");
+  setPref("contentBetaFeedUrl", "");
+  setPref("contentBetaFeedMirrorUrl", "");
+  setPref("contentDevFeedUrl", "");
+  setPref("contentDevFeedMirrorUrl", "");
+}
+
+function setEnabledContentMirrorsForTest(mirrors: ContentMirrorId[]) {
+  const editable = enabledContentMirrors as unknown as ContentMirrorId[];
+  editable.splice(0, editable.length, ...mirrors);
+}
+
+function useOfficialStable(mirrors: ContentMirrorId[] = []) {
+  useOfficialFeedPrefs();
+  setEnabledContentMirrorsForTest(mirrors);
+  setDebugModeOverrideForTests(false);
+  setPref("contentFeedChannel", "stable");
+  setPref("contentKnownPublicationsJson", "");
+}
+
+function officialFeedUrls(channel: "stable" | "beta" | "dev" = "stable") {
+  return {
+    github: contentFeedUrl("github", channel),
+    gitee: contentFeedUrl("gitee", channel),
+    gitcode: contentFeedUrl("gitcode", channel),
+  };
+}
+
+function mockContentFetch(
+  handler: (
+    href: string,
+    options?: RequestInit,
+  ) => Response | Promise<Response>,
+) {
+  const requests: Array<{ url: string; options?: RequestInit }> = [];
+  globalThis.fetch = (async (url: RequestInfo | URL, options?: RequestInit) => {
+    const href = String(url);
+    requests.push({ url: href, options });
+    return handler(href, options);
+  }) as typeof fetch;
+  return requests;
+}
+
+function failureCode(
+  result: { failures: Array<{ url: string; code?: string }> },
+  url: string,
+) {
+  return result.failures.find((failure) => failure.url === url)?.code;
+}
+
+function expectOk<T extends { ok: boolean }>(
+  result: T,
+): asserts result is Extract<T, { ok: true }> {
+  assert.isTrue(result.ok);
+}
+
+function expectFailed<T extends { ok: boolean }>(
+  result: T,
+): asserts result is Extract<T, { ok: false }> {
+  assert.isFalse(result.ok);
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 16; i++) {
+    await Promise.resolve();
+  }
 }
 
 function makePackageZip(args?: {
@@ -112,6 +190,9 @@ function makeFeed(args: {
   requires?: Record<string, string>;
   artifactUrl?: string;
   artifactMirrors?: string[];
+  sequence?: number;
+  artifactSha256?: string;
+  artifactSize?: number;
 }) {
   const channel = args.channel || "stable";
   const debug = args.debug === true;
@@ -122,6 +203,9 @@ function makeFeed(args: {
     debug_content: debug,
     revision: args.revision || "rev-1",
     updated_at: "2026-06-23T00:00:00.000Z",
+    ...(args.sequence !== undefined
+      ? { publication_sequence: args.sequence }
+      : {}),
     packages: [
       {
         id: "official-content",
@@ -134,9 +218,45 @@ function makeFeed(args: {
           path: "packages/official-content.zip",
           ...(args.artifactUrl ? { url: args.artifactUrl } : {}),
           ...(args.artifactMirrors ? { mirrors: args.artifactMirrors } : {}),
-          sha256: sha256(args.zip),
-          size: args.zip.byteLength,
+          sha256: args.artifactSha256 || sha256(args.zip),
+          size: args.artifactSize || args.zip.byteLength,
         },
+      },
+    ],
+  };
+}
+
+function makeRelease(
+  version: string,
+  sequence?: number,
+  channel: "stable" | "beta" | "dev" = "stable",
+) {
+  const debug = channel === "dev";
+  const zip = makePackageZip({ version, channel, debug });
+  return {
+    zip,
+    feed: makeFeed({
+      channel,
+      debug,
+      zip,
+      version,
+      revision: `rev-${version}-${sequence ?? "legacy"}`,
+      ...(sequence !== undefined ? { sequence } : {}),
+    }),
+  };
+}
+
+function withAssetUrls(
+  feed: ReturnType<typeof makeFeed>,
+  url: string,
+  mirrors: string[],
+) {
+  return {
+    ...feed,
+    packages: [
+      {
+        ...feed.packages[0],
+        artifact: { ...feed.packages[0].artifact, url, mirrors },
       },
     ],
   };
@@ -146,13 +266,16 @@ describe("content package subscription", function () {
   let tempRoot = "";
   let previousRuntimeRoot: string | undefined;
   let previousFetch: typeof fetch | undefined;
+  let previousEnabledMirrors: ContentMirrorId[] = [];
 
   beforeEach(async function () {
     tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "zs-content-sub-"));
     previousRuntimeRoot = process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
     previousFetch = globalThis.fetch;
+    previousEnabledMirrors = [...enabledContentMirrors];
     process.env.ZOTERO_SKILLS_RUNTIME_ROOT = tempRoot;
     setPref("contentFeedChannel", "stable");
+    setPref("contentKnownPublicationsJson", "");
     setPref("contentStableFeedUrl", "https://primary.example/stable/feed.json");
     setPref(
       "contentStableFeedMirrorUrl",
@@ -179,6 +302,7 @@ describe("content package subscription", function () {
       process.env.ZOTERO_SKILLS_RUNTIME_ROOT = previousRuntimeRoot;
     }
     globalThis.fetch = previousFetch as typeof fetch;
+    setEnabledContentMirrorsForTest(previousEnabledMirrors);
     setDebugModeOverrideForTests();
     clearContentPackageInstallProgress();
     resetContentPackageInstallProgressForTests();
@@ -336,6 +460,88 @@ describe("content package subscription", function () {
       assert.equal(check.action, "install");
       assert.isNull(check.status.installed);
     }
+  });
+
+  it("shares an in-flight feed check but reads again after settlement", async function () {
+    useOfficialStable();
+    const { feed } = makeRelease("1.0.0", 1);
+    const requests = mockContentFetch(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return jsonResponse(feed);
+    });
+    const results = await Promise.all([
+      checkContentPackageUpdate(),
+      checkContentPackageUpdate(),
+    ]);
+    results.forEach(expectOk);
+    assert.lengthOf(requests, 1);
+    expectOk(await checkContentPackageUpdate());
+    assert.lengthOf(requests, 2);
+  });
+
+  for (const hint of ["seconds", "date", "absent"] as const) {
+    it(`backs off once on feed 429 with Retry-After ${hint}`, async function () {
+      const now = Date.UTC(2026, 0, 1);
+      const waitMs = hint === "absent" ? 1000 : 2000;
+      const headers = new Headers();
+      if (hint === "seconds") headers.set("Retry-After", "2");
+      if (hint === "date")
+        headers.set("Retry-After", new Date(now + waitMs).toUTCString());
+      setPref("contentStableFeedMirrorUrl", "");
+      const { feed } = makeRelease("1.0.0", 1);
+      const started = Promise.withResolvers<void>();
+      const requests = mockContentFetch(() => {
+        started.resolve();
+        return requests.length === 1
+          ? new Response(null, { status: 429, headers })
+          : jsonResponse(feed);
+      });
+      mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+      const checking = checkContentPackageUpdate();
+      await started.promise;
+      await flushMicrotasks();
+      mock.timers.tick(waitMs - 1);
+      await flushMicrotasks();
+      assert.lengthOf(requests, 1);
+      mock.timers.tick(1);
+      expectOk(await checking);
+      assert.lengthOf(requests, 2);
+    });
+  }
+
+  it("preserves 429 diagnostics and respects the retry and deadline limits", async function () {
+    useOfficialStable();
+    let hint = "15";
+    const requests = mockContentFetch(
+      () =>
+        new Response(null, { status: 429, headers: { "Retry-After": hint } }),
+    );
+    const limited = await checkContentPackageUpdate();
+    expectFailed(limited);
+    assert.lengthOf(requests, 1);
+    assert.equal(limited.failures[0].httpStatus, 429);
+
+    hint = "0";
+    expectFailed(await checkContentPackageUpdate());
+    assert.lengthOf(requests, 3);
+  });
+
+  it("uses an available mirror before retrying a rate-limited primary", async function () {
+    useOfficialStable(["gitee"]);
+    const urls = officialFeedUrls();
+    const { feed } = makeRelease("1.0.0", 1);
+    const requests = mockContentFetch((url) =>
+      url === urls.github
+        ? new Response(null, { status: 429 })
+        : jsonResponse(feed),
+    );
+    const result = await checkContentPackageUpdate();
+    expectOk(result);
+    assert.equal(result.selectedSource, "gitee");
+    assert.deepEqual(
+      requests.map((entry) => entry.url),
+      [urls.github, urls.gitee],
+    );
   });
 
   it("returns a valid primary feed without waiting for the mirror", async function () {
@@ -1150,5 +1356,425 @@ describe("content package subscription", function () {
     assert.lengthOf(alerts, 1);
     assert.include(alerts[0], ">=99.0.0");
     assert.equal(installCalls, 0);
+  });
+
+  it("uses a valid official primary immediately and records its known publication", async function () {
+    useOfficialStable(["gitee", "gitcode"]);
+    const urls = officialFeedUrls();
+    const { zip, feed } = makeRelease("1.0.0", 1);
+    const requests = mockContentFetch((href) => {
+      if (href === urls.github) return jsonResponse(feed);
+      assert.fail("unexpected official request: " + href);
+    });
+
+    const result = await checkContentPackageUpdate({ channel: "stable" });
+    expectOk(result);
+    assert.equal(result.selectedSource, "github");
+    assert.equal(result.publicationSequence, 1);
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(
+      requests.map((entry) => entry.url),
+      [urls.github],
+    );
+    const stored = JSON.parse(getPref("contentKnownPublicationsJson") || "{}");
+    assert.deepEqual(stored.stable, {
+      sequence: 1,
+      sha256: sha256(zip),
+      version: "1.0.0",
+      source: "github",
+    });
+    assert.isUndefined(stored.beta);
+  });
+
+  for (const channel of ["stable", "beta", "dev"] as const) {
+    it(
+      "accepts an unsequenced official primary matching the " +
+        channel +
+        " baseline",
+      async function () {
+        useOfficialStable([]);
+        setDebugModeOverrideForTests(channel === "dev");
+        const urls = officialFeedUrls(channel);
+        const baseline = contentFeedBaseline[channel];
+        const debug = channel === "dev";
+        const feed = makeFeed({
+          channel,
+          debug,
+          zip: makePackageZip({ channel, debug, version: "baseline" }),
+          version: "baseline",
+          artifactSha256: baseline.sha256,
+          artifactSize: 1024,
+        });
+        mockContentFetch((href) =>
+          href === urls.github
+            ? jsonResponse(feed)
+            : bytesResponse(utf8("not found"), 404),
+        );
+
+        const result = await checkContentPackageUpdate({ channel });
+        expectOk(result);
+        assert.equal(result.selectedSource, "github");
+        assert.equal(result.publicationSequence, baseline.sequence);
+        const stored = JSON.parse(
+          getPref("contentKnownPublicationsJson") || "{}",
+        );
+        assert.equal(stored[channel]?.sha256, baseline.sha256);
+      },
+    );
+  }
+
+  it("accepts only official mirror evidence matching the verified identity", async function () {
+    const urls = officialFeedUrls();
+    const cases = [
+      {
+        code: "channel_mismatch",
+        feed: makeRelease("0.7.4", 1, "beta").feed,
+      },
+      { code: "unverifiable", feed: makeRelease("0.7.4").feed },
+      {
+        code: "ok",
+        feed: makeFeed({
+          zip: makeRelease("0.8.11").zip,
+          version: "0.8.11",
+          artifactSha256: contentFeedBaseline.stable.sha256,
+          artifactSize: 4096,
+        }),
+      },
+    ];
+    for (const item of cases) {
+      useOfficialStable(["gitee"]);
+      mockContentFetch((href) => {
+        if (href === urls.github)
+          return bytesResponse(utf8("unavailable"), 503);
+        if (href === urls.gitee) return jsonResponse(item.feed);
+        return bytesResponse(utf8("not found"), 404);
+      });
+
+      const result = await checkContentPackageUpdate({ channel: "stable" });
+      if (item.code === "ok") {
+        expectOk(result);
+        assert.equal(result.selectedSource, "gitee");
+        assert.equal(result.publicationSequence, 0);
+        continue;
+      }
+      expectFailed(result);
+      assert.equal(result.code, "feed_unavailable");
+      assert.equal(failureCode(result, urls.github), "http");
+      assert.equal(failureCode(result, urls.gitee), item.code);
+      assert.include(result.message, urls.gitee);
+      const status = await getContentPackageStatus("stable");
+      assert.isNull(status.installed);
+      assert.equal(
+        status.knownPublication?.sha256,
+        contentFeedBaseline.stable.sha256,
+      );
+    }
+  });
+
+  it("selects the newest official mirror and rejects same-sequence conflicts", async function () {
+    useOfficialStable(["gitee", "gitcode"]);
+    const urls = officialFeedUrls();
+    const older = makeRelease("0.7.4", 1);
+    const newer = makeRelease("0.8.11", 2);
+    const conflictA = makeRelease("1.0.0", 5);
+    const conflictB = makeRelease("1.0.1", 5);
+    let giteeFeed = older.feed;
+    let gitcodeFeed = newer.feed;
+    let primaryFeed: unknown = undefined;
+    mockContentFetch((href) => {
+      if (href === urls.github) {
+        return primaryFeed
+          ? jsonResponse(primaryFeed)
+          : bytesResponse(utf8("unavailable"), 503);
+      }
+      if (href === urls.gitee) return jsonResponse(giteeFeed);
+      if (href === urls.gitcode) return jsonResponse(gitcodeFeed);
+      return bytesResponse(utf8("not found"), 404);
+    });
+
+    const first = await checkContentPackageUpdate({ channel: "stable" });
+    expectOk(first);
+    assert.equal(first.selectedSource, "gitcode");
+    assert.equal(first.publicationSequence, 2);
+    assert.equal(failureCode(first, urls.gitee), "older");
+
+    const stale = await checkContentPackageUpdate({ channel: "stable" });
+    expectOk(stale);
+    assert.equal(stale.selectedSource, "gitcode");
+    assert.equal(failureCode(stale, urls.gitee), "stale");
+
+    giteeFeed = conflictA.feed;
+    gitcodeFeed = conflictB.feed;
+    const conflict = await checkContentPackageUpdate({ channel: "stable" });
+    expectFailed(conflict);
+    assert.equal(conflict.code, "feed_mirror_mismatch");
+    assert.equal(failureCode(conflict, urls.gitee), "conflict");
+    assert.equal(failureCode(conflict, urls.gitcode), "conflict");
+    assert.deepInclude(
+      (await getContentPackageStatus("stable")).knownPublication,
+      { sequence: 2, sha256: sha256(newer.zip) },
+    );
+
+    setEnabledContentMirrorsForTest([]);
+    primaryFeed = makeRelease("1.0.2", 2).feed;
+    const primaryConflict = await checkContentPackageUpdate({
+      channel: "stable",
+    });
+    expectFailed(primaryConflict);
+    assert.equal(failureCode(primaryConflict, urls.github), "conflict");
+  });
+
+  it("bounds official feed reads to 15 seconds with a 5 second primary and parallel mirrors", async function () {
+    useOfficialStable(["gitee", "gitcode"]);
+    const urls = officialFeedUrls();
+    let primaryStarted!: () => void;
+    let primaryStartedPromise = new Promise<void>((resolve) => {
+      primaryStarted = resolve;
+    });
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const mirrorFeed = makeRelease("1.0.0", 1).feed;
+    let mode: "stall" | "ok" = "stall";
+    const requests = mockContentFetch((href, options) => {
+      if (href === urls.github) {
+        signals.push(options?.signal);
+        primaryStarted();
+        return new Promise<Response>(() => {});
+      }
+      if (href === urls.gitee) {
+        signals.push(options?.signal);
+        return mode === "stall"
+          ? new Promise<Response>(() => {})
+          : jsonResponse(mirrorFeed);
+      }
+      if (href === urls.gitcode) {
+        signals.push(options?.signal);
+        return mode === "stall"
+          ? new Promise<Response>(() => {})
+          : bytesResponse(utf8("not found"), 404);
+      }
+      return bytesResponse(utf8("not found"), 404);
+    });
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    let settled = false;
+    const checking = checkContentPackageUpdate({ channel: "stable" }).then(
+      (result) => {
+        settled = true;
+        return result;
+      },
+    );
+    await primaryStartedPromise;
+    await flushMicrotasks();
+    assert.lengthOf(signals, 1);
+    mock.timers.tick(5_000);
+    await flushMicrotasks();
+    assert.sameMembers(
+      requests
+        .filter((entry) => entry.url !== urls.github)
+        .map((entry) => entry.url),
+      [urls.gitee, urls.gitcode],
+    );
+    assert.isFalse(settled);
+    mock.timers.tick(9_000);
+    await flushMicrotasks();
+    assert.isFalse(
+      settled,
+      "official resolution must keep waiting before 15 seconds",
+    );
+    mock.timers.tick(1_000);
+    await flushMicrotasks();
+    const failed = await checking;
+    expectFailed(failed);
+    assert.equal(failed.code, "feed_unavailable");
+    assert.isTrue(
+      failed.failures.every((failure) => failure.code === "timeout"),
+    );
+    assert.isTrue(signals.every((signal) => signal?.aborted === true));
+
+    mode = "ok";
+    primaryStartedPromise = new Promise<void>((resolve) => {
+      primaryStarted = resolve;
+    });
+    const mirrorCheck = checkContentPackageUpdate({ channel: "stable" });
+    await primaryStartedPromise;
+    await flushMicrotasks();
+    mock.timers.tick(5_000);
+    await flushMicrotasks();
+    const recovered = await mirrorCheck;
+    mock.timers.reset();
+    expectOk(recovered);
+    assert.equal(recovered.selectedSource, "gitee");
+    assert.equal(recovered.publicationSequence, 1);
+  });
+
+  it("allows official rollback only through a newer publication sequence", async function () {
+    useOfficialStable([]);
+    const urls = officialFeedUrls();
+    const newer = makeRelease("2.0.0", 10);
+    const older = makeRelease("1.0.0", 11);
+    let active = newer;
+    mockContentFetch((href) => {
+      if (href === urls.github) return jsonResponse(active.feed);
+      if (href.endsWith("/packages/official-content.zip")) {
+        return bytesResponse(active.zip);
+      }
+      return bytesResponse(utf8("not found"), 404);
+    });
+
+    const firstInstall = await installContentPackageFromFeed({
+      channel: "stable",
+    });
+    expectOk(firstInstall);
+
+    active = older;
+    const rollbackCheck = await checkContentPackageUpdate({
+      channel: "stable",
+    });
+    expectOk(rollbackCheck);
+    assert.equal(rollbackCheck.action, "rollback");
+    assert.equal(rollbackCheck.publicationSequence, 11);
+    const rollback = await installContentPackageFromFeed({ channel: "stable" });
+    expectOk(rollback);
+    assert.equal(rollback.installed.package.version, "1.0.0");
+    assert.equal(rollback.previous?.package.version, "2.0.0");
+    assert.equal(rollback.installed.publication_sequence, 11);
+    assert.equal(rollback.installed.feed_source, "github");
+    assert.deepInclude(
+      (await getContentPackageStatus("stable")).knownPublication,
+      { sequence: 11, sha256: sha256(older.zip) },
+    );
+
+    active = newer;
+    const stale = await checkContentPackageUpdate({ channel: "stable" });
+    expectFailed(stale);
+    assert.equal(failureCode(stale, urls.github), "stale");
+
+    active = {
+      ...newer,
+      feed: makeFeed({ zip: newer.zip, version: "2.0.0" }),
+    };
+    const unverifiable = await checkContentPackageUpdate({ channel: "stable" });
+    expectFailed(unverifiable);
+    assert.equal(failureCode(unverifiable, urls.github), "unverifiable");
+
+    active = makeRelease("2.0.0", 12);
+    const next = await checkContentPackageUpdate({ channel: "stable" });
+    expectOk(next);
+    assert.equal(next.action, "update");
+    assert.equal(next.publicationSequence, 12);
+  });
+
+  it("keeps explicit custom feed overrides isolated from official mirrors and deduped", async function () {
+    useOfficialStable(["gitee"]);
+    const customUrl = "https://custom.example/stable/feed.json";
+    const { feed } = makeRelease("0.7.4");
+    setPref(
+      "contentKnownPublicationsJson",
+      JSON.stringify({
+        stable: { sequence: 99, sha256: "sha256:" + "f".repeat(64) },
+      }),
+    );
+    setPref("contentStableFeedUrl", customUrl);
+    setPref("contentStableFeedMirrorUrl", customUrl);
+    let requests = mockContentFetch((href) =>
+      href === customUrl
+        ? jsonResponse(feed)
+        : bytesResponse(utf8("not found"), 404),
+    );
+
+    assert.deepEqual(
+      getConfiguredContentFeedUrls("stable").map((source) => source.url),
+      [customUrl],
+    );
+    const check = await checkContentPackageUpdate({ channel: "stable" });
+    expectOk(check);
+    assert.equal(check.selectedSource, "custom");
+    assert.equal(check.publicationSequence, undefined);
+    assert.deepEqual(
+      requests.map((entry) => entry.url),
+      [customUrl],
+    );
+
+    const privateUrl = "https://private.example/stable/feed.json";
+    setPref("contentStableFeedUrl", "");
+    setPref("contentStableFeedMirrorUrl", privateUrl);
+    requests = mockContentFetch((href) =>
+      href === privateUrl
+        ? jsonResponse(feed)
+        : bytesResponse(utf8("not found"), 404),
+    );
+    const privateCheck = await checkContentPackageUpdate({ channel: "stable" });
+    expectOk(privateCheck);
+    assert.deepEqual(
+      requests.map((entry) => entry.url),
+      [privateUrl],
+    );
+  });
+
+  it("prefers the selected official mirror asset, fails over, and preserves the prior install", async function () {
+    useOfficialStable(["gitee", "gitcode"]);
+    const urls = officialFeedUrls();
+    const release = makeRelease("1.0.0", 1);
+    const tag = "official-workflows-v1.0.0";
+    const fileName = "zotero-agents-official-workflows-1.0.0-stable.zip";
+    const githubAsset = contentAssetUrl("github", tag, fileName);
+    const giteeAsset = contentAssetUrl("gitee", tag, fileName);
+    const gitcodeAsset = contentAssetUrl("gitcode", tag, fileName);
+    const feed = withAssetUrls(release.feed, githubAsset, [
+      giteeAsset,
+      gitcodeAsset,
+      giteeAsset,
+    ]);
+    let assetMode: "gitee-ok" | "failover" | "all-fail" = "gitee-ok";
+    const assetRequests: string[] = [];
+    mockContentFetch((href) => {
+      if (href === urls.github) return bytesResponse(utf8("unavailable"), 503);
+      if (href === urls.gitee) return jsonResponse(feed);
+      if (href === urls.gitcode) return bytesResponse(utf8("not found"), 404);
+      if (href === giteeAsset) {
+        assetRequests.push(href);
+        return assetMode === "gitee-ok"
+          ? bytesResponse(release.zip)
+          : bytesResponse(utf8("missing"), 404);
+      }
+      if (href === githubAsset) {
+        assetRequests.push(href);
+        return assetMode === "failover"
+          ? bytesResponse(utf8("corrupt"))
+          : bytesResponse(utf8("unavailable"), 503);
+      }
+      if (href === gitcodeAsset) {
+        assetRequests.push(href);
+        return assetMode === "failover"
+          ? bytesResponse(release.zip)
+          : bytesResponse(utf8("missing"), 404);
+      }
+      return bytesResponse(utf8("not found"), 404);
+    });
+
+    const first = await installContentPackageFromFeed({ channel: "stable" });
+    expectOk(first);
+    assert.deepEqual(assetRequests, [giteeAsset]);
+    assert.equal(first.installed.source_url, giteeAsset);
+    assert.equal(first.installed.feed_source, "gitee");
+    assert.equal(first.installed.feed_url, urls.gitee);
+    assert.equal(first.installed.publication_sequence, 1);
+
+    assetRequests.length = 0;
+    assetMode = "failover";
+    const failover = await installContentPackageFromFeed({ channel: "stable" });
+    expectOk(failover);
+    assert.deepEqual(assetRequests, [giteeAsset, githubAsset, gitcodeAsset]);
+    assert.equal(failover.installed.source_url, gitcodeAsset);
+
+    assetRequests.length = 0;
+    assetMode = "all-fail";
+    const failed = await installContentPackageFromFeed({ channel: "stable" });
+    expectFailed(failed);
+    assert.equal(failed.status.installed?.package.version, "1.0.0");
+    assert.equal(failed.status.knownPublication?.sequence, 1);
+    assert.deepEqual(
+      failed.downloadFailures?.map((failure) => failure.code),
+      ["http", "http", "http"],
+    );
   });
 });

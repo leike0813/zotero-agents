@@ -184,48 +184,85 @@ describe("Zotero UI startup", function () {
     }
   });
 
-  it("shows long release announcement copy and closes by Escape", async function () {
-    this.timeout(15000);
-    const runtime = globalThis as any;
-    const previous = { addon: runtime.addon, ztoolkit: runtime.ztoolkit };
-    runtime.addon = (Zotero as any)[config.addonInstance];
-    runtime.ztoolkit = runtime.addon.data.ztoolkit;
-    let handle: ReturnType<typeof openReleaseAnnouncementDialog> | undefined;
-    try {
-      let shown!: () => void;
-      let closed!: () => void;
-      const loaded = new Promise<void>((resolve) => (shown = resolve));
-      const dismissed = new Promise<void>((resolve) => (closed = resolve));
-      const title = "Announcement layout fixture";
-      handle = openReleaseAnnouncementDialog({
-        title,
-        intro: "Long localized announcement. ".repeat(240),
-        highlights: [],
-        onShown: shown,
-        onClosed: closed,
-        onMigration: () => assert.fail("no migration was requested"),
-      });
-      await loaded;
-      const windows = runtime.Services.wm.getEnumerator(null);
-      while (windows.hasMoreElements()) {
-        const win = windows.getNext();
-        const root = win.document.getElementById(
-          "zs-release-announcement-root",
-        );
-        if (root?.querySelector("h1")?.textContent !== title) continue;
-        await new Promise<void>((resolve) =>
-          win.requestAnimationFrame(() => resolve()),
-        );
-        assert.isAbove(root.scrollHeight, root.clientHeight);
-        assert.include(root.querySelector("a")?.href, "github.com/");
-        win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
-        await dismissed;
-        return;
+  for (const count of [1, 2]) {
+    it(`shows long release announcement copy and closes by Escape (${count} pages)`, async function () {
+      this.timeout(15000);
+      const runtime = globalThis as any;
+      const previous = { addon: runtime.addon, ztoolkit: runtime.ztoolkit };
+      runtime.addon = (Zotero as any)[config.addonInstance];
+      runtime.ztoolkit = runtime.addon.data.ztoolkit;
+      let handle: ReturnType<typeof openReleaseAnnouncementDialog> | undefined;
+      try {
+        let shown!: () => void;
+        let closed!: () => void;
+        const loaded = new Promise<void>((resolve) => (shown = resolve));
+        const dismissed = new Promise<void>((resolve) => (closed = resolve));
+        const title = "Announcement layout fixture " + count;
+        const displayed: string[] = [];
+        handle = openReleaseAnnouncementDialog({
+          debug: true,
+          pages: [
+            {
+              id: "welcome",
+              title,
+              intro: "Long localized announcement. ".repeat(240),
+              highlights: [],
+              actions: [],
+            },
+            {
+              id: "0.10.0",
+              title: "Second page",
+              intro: "Short introduction",
+              highlights: ["One update"],
+              actions: [],
+            },
+          ].slice(0, count),
+          onShown: (id) => {
+            displayed.push(id);
+            shown();
+          },
+          onAction: () => assert.fail(),
+          onReadAll: () => assert.fail(),
+          onClosed: closed,
+          onMigration: () => assert.fail("no migration was requested"),
+        });
+        await loaded;
+        const windows = runtime.Services.wm.getEnumerator(null);
+        while (windows.hasMoreElements()) {
+          const win = windows.getNext();
+          const root = win.document.getElementById(
+            "zs-release-announcement-root",
+          );
+          if (root?.querySelector("h1")?.textContent !== title) continue;
+          await new Promise<void>((resolve) =>
+            win.requestAnimationFrame(() => resolve()),
+          );
+          const body = root.querySelector("article");
+          assert.isAbove(body.scrollHeight, body.clientHeight);
+          assert.include(root.querySelector("a")?.href, "github.com/");
+          assert.deepEqual(displayed, ["welcome"]);
+          if (count === 1) {
+            assert.isAbove(body.clientWidth, root.clientWidth * 0.9);
+          } else {
+            body.scrollTop = 120;
+            root.querySelector('[data-role="next"]').click();
+            await new Promise<void>((resolve) =>
+              win.requestAnimationFrame(() => resolve()),
+            );
+            assert.deepEqual(displayed, ["welcome", "0.10.0"]);
+            assert.equal(body.scrollTop, 0);
+          }
+          win.dispatchEvent(
+            new win.KeyboardEvent("keydown", { key: "Escape" }),
+          );
+          await dismissed;
+          return;
+        }
+        assert.fail("the release announcement window is missing");
+      } finally {
+        handle?.close();
+        Object.assign(runtime, previous);
       }
-      assert.fail("the release announcement window is missing");
-    } finally {
-      handle?.close();
-      Object.assign(runtime, previous);
-    }
-  });
+    });
+  }
 });

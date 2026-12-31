@@ -1,3 +1,4 @@
+import { getAssistantReplySubmission } from "./assistant/workspace/assistantWorkspaceReplySubmission";
 import {
   getPiConversationCoordinator,
   type PiConversationChange,
@@ -6,6 +7,7 @@ import {
   createReadyTranscriptRegion,
   projectAssistantWorkspaceModelOptionGroup,
   createFailedTranscriptRegion,
+  type AssistantWorkspaceOwnerDetails,
   type AssistantWorkspaceOwner,
   type AssistantWorkspaceOwnerNavigation,
   type AssistantWorkspacePublicationKind,
@@ -18,7 +20,9 @@ import {
 } from "./assistant/workspace/assistantWorkspaceSurfaceSkeleton";
 import { createAssistantMessageCounts } from "./assistant/publication/assistantMessageCounts";
 import { listPiModelConfigurationChoices } from "./piProviderConfiguration";
+import { mapPiWorkspaceTranscript } from "./piWorkspaceTranscript";
 import type { AssistantExecutionDisplayMode } from "./assistant/publication/assistantExecutionDisplayPolicy";
+import { presentPiFailure } from "./piFailurePresentation";
 import { getStringOrFallback } from "../utils/locale";
 import {
   summarizePiUsageForDisplay,
@@ -137,7 +141,7 @@ export function createPiConversationWorkspaceSurfaceAdapter(
     },
     mapChange(
       change: PiConversationChange,
-      context:
+      _context:
         | { executionDisplayMode?: AssistantExecutionDisplayMode }
         | undefined = {},
     ) {
@@ -151,11 +155,7 @@ export function createPiConversationWorkspaceSurfaceAdapter(
         publicationKinds: [
           ...new Set(change.kinds.flatMap((kind) => CHANGE_KINDS[kind])),
         ],
-        transcript: {
-          events: change.transcriptEvents || [],
-          sourceEventSeq: change.sourceEventSeq || 0,
-          visibility: context?.executionDisplayMode || ("live" as const),
-        },
+        transcript: mapPiWorkspaceTranscript(change),
       };
     },
     async readOwnerRegions({
@@ -169,6 +169,21 @@ export function createPiConversationWorkspaceSurfaceAdapter(
       >[];
     }) {
       const model = await coordinator.readModel(owner.conversationId);
+      const failureCode =
+        typeof model.failure === "string" ? model.failure.trim() : "";
+      const failureId =
+        typeof model.failureId === "string"
+          ? model.failureId.trim().slice(0, 256)
+          : "";
+      const failurePresentation =
+        failureCode || model.httpFailure
+          ? presentPiFailure(
+              failureCode,
+              model.failureEvidence,
+              model.httpFailure,
+            )
+          : undefined;
+      const failure = failurePresentation?.summary;
       const usageDetails = formatPiUsageDetails(model.usage, true);
       const runtimeLabel = getStringOrFallback(
         "assistant-workspace-source-zotero-agent" as never,
@@ -212,6 +227,7 @@ export function createPiConversationWorkspaceSurfaceAdapter(
         readers: {
           "owner-control": () =>
             createWorkspaceOwnerControl({
+              replySubmission: getAssistantReplySubmission(owner),
               status: model.status,
               busy,
               hint: {
@@ -223,7 +239,13 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                       : busy
                         ? "running"
                         : "hidden",
-                message: null,
+                message:
+                  model.status === "recovery_required"
+                    ? getStringOrFallback(
+                        "assistant-panel-status-recovery-required" as never,
+                        "Needs recovery",
+                      )
+                    : null,
               },
               interaction: null,
               connection: {
@@ -240,8 +262,8 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                 methodId: null,
               },
               permissionPolicy: {
-                autoApprove: false,
-                canSetAutoApprove: false,
+                autoApprove: model.autoApprove === true,
+                canSetAutoApprove: true,
               },
               badges: null,
             }),
@@ -346,9 +368,7 @@ export function createPiConversationWorkspaceSurfaceAdapter(
               "Chat with your Zotero library.",
             ),
             description: null,
-            notice: model.failure
-              ? { tone: "danger", text: model.failure }
-              : null,
+            notice: failure ? { tone: "danger", text: failure } : null,
             metadata: [
               { fieldId: "runtime", value: runtimeLabel },
               {
@@ -380,11 +400,10 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                           : null,
                   },
           }),
-          "owner-details": () => ({
-            status: "ready",
-            title: model.title || "Conversation",
-            subtitle: null,
-            sections: [
+          "owner-details": () => {
+            const technicalDetails =
+              failurePresentation?.technicalDetails ?? [];
+            const sections: AssistantWorkspaceOwnerDetails["sections"] = [
               {
                 sectionId: "session",
                 collapsed: false,
@@ -406,6 +425,15 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                     format: "text",
                   },
                   { fieldId: "status", value: model.status, format: "text" },
+                  ...(failure
+                    ? [
+                        {
+                          fieldId: "run-error" as const,
+                          value: failure,
+                          format: "text" as const,
+                        },
+                      ]
+                    : []),
                 ],
               },
               {
@@ -440,8 +468,23 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                   },
                 ],
               },
-            ],
-            actions:
+              ...(technicalDetails.length
+                ? [
+                    {
+                      sectionId: "diagnostics" as const,
+                      collapsed: true,
+                      items: [
+                        {
+                          fieldId: "diagnostics" as const,
+                          value: technicalDetails.join("\n"),
+                          format: "code" as const,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+            ];
+            const actions: AssistantWorkspaceOwnerDetails["actions"] =
               model.lifecycle === "active"
                 ? [
                     "rename-conversation",
@@ -451,11 +494,24 @@ export function createPiConversationWorkspaceSurfaceAdapter(
                     ...(replyable ? ["compact-conversation" as const] : []),
                     // C18: the scoped diagnostic export stays available in
                     // every lifecycle state, archived owners included.
+                    ...(failure ? ["open-diagnostics" as const] : []),
                     "export-diagnostics" as const,
                   ]
-                : ["export-diagnostics" as const],
-            error: null,
-          }),
+                : [
+                    ...(failure ? ["open-diagnostics" as const] : []),
+                    "export-diagnostics" as const,
+                  ];
+            const details = {
+              status: "ready" as const,
+              title: model.title || "Conversation",
+              subtitle: null,
+              sections,
+              actions,
+              error: null,
+              ...(failureId ? { failureId } : {}),
+            };
+            return details;
+          },
         },
       });
     },

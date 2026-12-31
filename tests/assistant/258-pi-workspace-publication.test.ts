@@ -4,6 +4,10 @@ import path from "node:path";
 import { assert } from "chai";
 
 import { createPiConversationCoordinator } from "../../src/modules/piConversation";
+import {
+  beginAssistantReplySubmission,
+  linkAssistantReplySubmissionTranscript,
+} from "../../src/modules/assistant/workspace/assistantWorkspaceReplySubmission";
 import { createPiSkillRunCoordinator } from "../../src/modules/piSkillRun";
 import {
   createPiConversationWorkspaceOwner,
@@ -45,6 +49,8 @@ import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContra
 import { getPref, setPref } from "../../src/utils/prefs";
 import { savePiModelFixture } from "../helpers/piModelConfigurationFixture";
 import { appendPiOwnerFact } from "../../src/modules/piOwnerPersistence";
+import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
+import { presentPiFailure } from "../../src/modules/piFailurePresentation";
 
 const SOURCE_IDS: AssistantWorkspaceSourceId[] = [
   "pi-conversations",
@@ -205,6 +211,20 @@ describe("Pi Conversation workspace publication", function () {
     assert.lengthOf(navigation.entries, 1);
     assert.equal(navigation.entries[0].owner.conversationId, id);
     assert.equal(publicationError(owner, "owner-navigation", navigation), null);
+    const control = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(control["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: true,
+    });
+    coordinator.setAutoApprovePermissions(id, true);
+    const enabled = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.isTrue(enabled["owner-control"]!.permissionPolicy.autoApprove);
 
     assert.deepEqual(
       parseAssistantWorkspaceTranscriptPageRequest({
@@ -335,6 +355,133 @@ describe("Pi Conversation workspace publication", function () {
     await coordinator.dispose();
   });
 
+  it("offers diagnostics on a failed conversation", async function () {
+    const coordinator = createCoordinator();
+    await coordinator.create();
+    const owner = createPiConversationWorkspaceOwner(coordinator.selectedId!);
+    const read = coordinator.readModel.bind(coordinator);
+    coordinator.readModel = async (id) => ({
+      ...(await read(id)),
+      status: "failed" as const,
+      failure: "runtime_capability_missing",
+    });
+    const regions = await createPiConversationWorkspaceSurfaceAdapter(
+      coordinator,
+    ).readOwnerRegions({
+      owner,
+      kinds: ["owner-presentation", "owner-details"],
+    });
+    assert.include(regions["owner-details"]!.actions, "open-diagnostics");
+    assert.include(
+      regions["owner-presentation"]!.notice!.text,
+      "performance.now",
+    );
+    assert.isNull(
+      publicationError(owner, "owner-details", regions["owner-details"]),
+    );
+    await coordinator.dispose();
+  });
+
+  it("presents safe failure evidence in the summary and details", async function () {
+    const coordinator = createCoordinator();
+    await coordinator.create();
+    const owner = createPiConversationWorkspaceOwner(coordinator.selectedId!);
+    const read = coordinator.readModel.bind(coordinator);
+    const evidence = {
+      stage: "http",
+      httpStatus: 400,
+      cause: "unsupported_parameter",
+      parameter: "reasoning_effort",
+    } as const;
+    coordinator.readModel = async (id) => ({
+      ...(await read(id)),
+      status: "failed" as const,
+      failure: "provider_http_error",
+      failureId: "failure-conversation-1",
+      failureEvidence: evidence,
+      httpFailure: "HTTP 401 · private-provider-detail",
+    });
+    const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
+    const regions = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-presentation", "owner-details"],
+    });
+    const expected = presentPiFailure(
+      "provider_http_error",
+      evidence,
+      "HTTP 401 · private-provider-detail",
+    );
+    assert.deepEqual(regions["owner-presentation"]!.notice, {
+      tone: "danger",
+      text: expected.summary,
+    });
+    assert.notInclude(
+      regions["owner-presentation"]!.notice!.text,
+      "provider_http_error",
+    );
+    assert.notInclude(
+      regions["owner-presentation"]!.notice!.text,
+      "private-provider-detail",
+    );
+    const details = regions["owner-details"]!;
+    assert.equal(Reflect.get(details, "failureId"), "failure-conversation-1");
+    const items = details.sections.flatMap((section) => section.items);
+    assert.equal(
+      items.find((item) => item.fieldId === "run-error")?.value,
+      expected.summary,
+    );
+    const technical = items.find((item) => item.fieldId === "diagnostics");
+    assert.isOk(
+      technical,
+      "technical failure details reuse the diagnostics entry",
+    );
+    assert.equal(technical!.format, "code");
+    assert.equal(technical!.value, expected.technicalDetails.join("\n"));
+    assert.include(technical!.value, "provider_http_error");
+    assert.include(technical!.value, "400");
+    assert.notInclude(JSON.stringify(regions), "private-provider-detail");
+    assert.equal(publicationError(owner, "owner-details", details), null);
+    await coordinator.dispose();
+  });
+
+  it("keeps a legacy failure without evidence readable and private detail excluded", async function () {
+    const coordinator = createCoordinator();
+    await coordinator.create();
+    const owner = createPiConversationWorkspaceOwner(coordinator.selectedId!);
+    const read = coordinator.readModel.bind(coordinator);
+    coordinator.readModel = async (id) => ({
+      ...(await read(id)),
+      status: "failed" as const,
+      failure: "provider_http_error",
+      httpFailure: "HTTP 503 · private-legacy-body",
+    });
+    const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
+    const regions = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-presentation", "owner-details"],
+    });
+    const expected = presentPiFailure(
+      "provider_http_error",
+      undefined,
+      "HTTP 503 · private-legacy-body",
+    );
+    assert.equal(regions["owner-presentation"]!.notice?.text, expected.summary);
+    const details = regions["owner-details"]!;
+    assert.isUndefined(Reflect.get(details, "failureId"));
+    const items = details.sections.flatMap((section) => section.items);
+    assert.equal(
+      items.find((item) => item.fieldId === "run-error")?.value,
+      expected.summary,
+    );
+    assert.equal(
+      items.find((item) => item.fieldId === "diagnostics")?.value,
+      expected.technicalDetails.join("\n"),
+    );
+    assert.notInclude(JSON.stringify(regions), "private-legacy-body");
+    assert.equal(publicationError(owner, "owner-details", details), null);
+    await coordinator.dispose();
+  });
+
   it("offers only the selected model's supported reasoning levels", async function () {
     const priorConfig = getPref("piProviderConfigurationJson");
     setPref("piProviderConfigurationJson", "");
@@ -397,7 +544,15 @@ describe("Pi Conversation workspace publication", function () {
     const changes: Parameters<typeof adapter.mapChange>[0][] = [];
     coordinator.subscribe((change) => changes.push(change));
 
-    const sent = await coordinator.send(id, "First question");
+    beginAssistantReplySubmission(owner, "first");
+    const sent = await coordinator.send(
+      id,
+      "First question",
+      undefined,
+      undefined,
+      (itemId) =>
+        linkAssistantReplySubmissionTranscript(owner, itemId, "first"),
+    );
     assert.equal((await sent.result).status, "completed");
     const navigation = await adapter.readOwnerNavigation();
     assert.equal(navigation.entries[0].messageCount, 2);
@@ -420,6 +575,16 @@ describe("Pi Conversation workspace publication", function () {
     });
     assert.equal(region.status, "ready");
     assert.isOk(region.page);
+    const control = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.include(control["owner-control"]!.replySubmission, {
+      actionId: "first",
+      phase: "accepted",
+      transcriptItemId: region.page!.items.find((item) => item.role === "user")!
+        .itemId,
+    });
     const texts = region
       .page!.items.map((item) => item.text)
       .filter((text): text is string => typeof text === "string");
@@ -427,6 +592,298 @@ describe("Pi Conversation workspace publication", function () {
 
     await coordinator.dispose();
   });
+
+  it("hides empty tool-call assistant messages, orders thoughts before answers, and rebuilds legacy indexes", async function () {
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => MODEL,
+      definitions: async () => [
+        {
+          capabilityId: "fixture.probe",
+          name: "probe",
+          description: "Probe fixture",
+          schema: { type: "object", additionalProperties: false },
+          minimumEffects: ["bounded-read"],
+          maxResultBytes: 1024,
+          classify: () => ({
+            effects: ["bounded-read"],
+            authorizationKeys: [],
+            resourceKeys: [],
+            cost: 1,
+          }),
+          execute: async () => ({
+            status: "completed" as const,
+            effectCertainty: "not_applicable" as const,
+            value: { ok: true },
+          }),
+        },
+      ],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              thinking: "Need to inspect state first.",
+              toolCalls: [{ callId: "call-1", name: "probe", arguments: {} }],
+            },
+            {
+              thinking: "Ready to answer.",
+              text: "Final answer.",
+            },
+          ],
+        }),
+    });
+    const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    const owner = createPiConversationWorkspaceOwner(id);
+
+    const emittedAssistantUpserts: { itemId: string; text: string }[] = [];
+    coordinator.subscribe((change) => {
+      for (const { mutation } of change.transcriptEvents || []) {
+        if (
+          mutation.op === "upsert_item" &&
+          mutation.item.itemKind === "message" &&
+          mutation.item.role === "assistant"
+        ) {
+          emittedAssistantUpserts.push({
+            itemId: mutation.item.itemId,
+            text: mutation.item.text,
+          });
+        }
+      }
+    });
+
+    const sent = await coordinator.send(id, "Inspect please");
+    assert.equal((await sent.result).status, "completed");
+
+    const page = (
+      await adapter.readTranscriptPage({
+        owner,
+        request: { cursor: null, limit: 50 },
+      })
+    ).page!;
+    assert.deepEqual(
+      page.items.map((item) =>
+        item.itemKind === "message"
+          ? `${item.itemKind}:${item.role}:${item.text}`
+          : `${item.itemKind}:${item.itemKind === "thought" ? item.text : item.toolName}`,
+      ),
+      [
+        "message:user:Inspect please",
+        "thought:Need to inspect state first.",
+        "tool-call:probe",
+        "thought:Ready to answer.",
+        "message:assistant:Final answer.",
+      ],
+    );
+    assert.isAbove(emittedAssistantUpserts.length, 0);
+    assert.isTrue(
+      emittedAssistantUpserts.every((entry) => entry.text.trim().length > 0),
+      "must never emit empty assistant messages live",
+    );
+    assert.equal(
+      new Set(emittedAssistantUpserts.map((entry) => entry.itemId)).size,
+      1,
+      "only the single non-empty final assistant message identity is emitted live",
+    );
+
+    // Simulate a pre-upgrade index.jsonl that lacks the version marker and had
+    // marked the empty tool-call assistant message visible=1.
+    const indexPath = piOwnerPaths(
+      { kind: "conversation", ownerId: id },
+      root,
+    ).index;
+    const currentLines = (await fs.readFile(indexPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const legacyLines = currentLines.map((row) => {
+      const next = { ...row };
+      delete next.v;
+      if (next.kind === "message") next.visible = 1;
+      return JSON.stringify(next);
+    });
+    await fs.writeFile(indexPath, legacyLines.join("\n") + "\n", "utf8");
+
+    const rebuilt = (
+      await adapter.readTranscriptPage({
+        owner,
+        request: { cursor: null, limit: 50 },
+      })
+    ).page!;
+    assert.deepEqual(
+      rebuilt.items.map((item) => item.itemKind),
+      ["message", "thought", "tool-call", "thought", "message"],
+    );
+
+    await coordinator.dispose();
+  });
+
+  it("retries a Pi rebase overtaken by a new event and keeps the byte-limited tail", function () {
+    const owner = createPiConversationWorkspaceOwner("race");
+    const posted: AssistantWorkspacePublication[] = [];
+    let rebases = 0;
+    const coordinator = new AssistantWorkspacePublicationCoordinator({
+      scopeKey: "race",
+      getActiveOwner: () => owner,
+      post: (publication) => !!posted.push(publication),
+      onTranscriptRebaseRequired: () => {
+        rebases++;
+      },
+    });
+    const item = (itemId: string) => ({
+      itemId,
+      itemKind: "message" as const,
+      role: "assistant" as const,
+      text: itemId,
+      createdAt: "2026-12-23T00:00:00Z",
+      updatedAt: null,
+      status: "complete" as const,
+      revision: null,
+    });
+    const snapshot = (seq: number, ids: string[]) =>
+      coordinator.publishTranscriptSnapshot({
+        owner,
+        cause: "rebase",
+        region: {
+          owner,
+          status: "ready",
+          error: null,
+          transcriptRevision: 0,
+          page: {
+            pageKey: owner.ownerKey + "\ntail:80",
+            startCursor: 70,
+            limit: 80,
+            previousCursor: 40,
+            nextCursor: null,
+            totalVisibleItemCount: 70 + ids.length,
+            sourceEventSeq: seq,
+            items: ids.map(item),
+          },
+        },
+      });
+    const insert = (id: string, seq: number) =>
+      coordinator.publishTranscriptMutations({
+        owner,
+        sourceEventSeq: seq,
+        visibility: "live",
+        events: [
+          {
+            boundary: "hard-boundary",
+            cardinality: "insert",
+            mutation: { op: "upsert_item", item: item(id) },
+          },
+        ],
+      });
+    const ack = (gap = false) =>
+      coordinator.acknowledge({
+        publicationId: posted.at(-1)!.publicationId,
+        stage: "render-complete",
+        outcome: gap ? "rejected" : "accepted",
+        ...(gap ? { reason: "gap" as const } : {}),
+      });
+    const tail = Array.from({ length: 30 }, (_, index) => String(index));
+    snapshot(0, tail);
+    ack();
+    insert("A", 1);
+    ack(true);
+    insert("B", 2);
+    snapshot(1, [...tail, "A"]);
+    assert.equal(rebases, 2);
+    assert.lengthOf(posted, 2);
+    snapshot(2, [...tail, "A", "B"]);
+    ack();
+    // A second read started earlier may finish after the successful retry.
+    snapshot(1, [...tail, "A"]);
+    assert.lengthOf(posted, 3);
+    assert.equal(rebases, 2);
+    insert("C", 3);
+    assert.nestedInclude(posted.at(-1)!, {
+      "payload.page.startCursor": 70,
+      "payload.page.previousCursor": 40,
+      "payload.page.totalVisibleItemCount": 103,
+      "payload.mutations[0].item.itemId": "C",
+    });
+    for (let seq = 4; seq <= 51; seq++) {
+      ack();
+      insert("new-" + seq, seq);
+    }
+    assert.nestedInclude(posted.at(-1)!, {
+      "payload.page.startCursor": 71,
+      "payload.page.previousCursor": 70,
+    });
+  });
+
+  for (const mode of ["live", "boundary", "silent"] as const)
+    it(`keeps the ${mode} projection consistent through a mid-stream page read`, async function () {
+      const prior = getPref("assistantExecutionDisplayMode");
+      let resume!: () => void;
+      const paused = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      let started!: () => void;
+      const streaming = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const coordinator = createPiConversationCoordinator({
+        root,
+        resolveModel: async () => MODEL,
+        definitions: async () => [],
+        modelSource: () =>
+          async function* () {
+            yield "first";
+            if (mode !== "live") started();
+            await paused;
+            yield " second";
+          },
+      });
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      const owner = createPiConversationWorkspaceOwner(id);
+      const adapter = createPiConversationWorkspaceSurfaceAdapter(coordinator);
+      const events: string[] = [];
+      coordinator.subscribe((change) => {
+        for (const { mutation } of change.transcriptEvents || []) {
+          events.push(mutation.op);
+          if (
+            mutation.op === "upsert_item" &&
+            mutation.item.itemKind === "message" &&
+            mutation.item.status === "streaming"
+          )
+            started();
+        }
+      });
+      try {
+        setPref("assistantExecutionDisplayMode", mode);
+        const sent = await coordinator.send(id, "Question");
+        await Promise.race([streaming, sent.result]);
+        const read = async () =>
+          (await adapter.readTranscriptPage({ owner, request: { limit: 1 } }))
+            .page!;
+        const live = await read();
+        resume();
+        await sent.result;
+        const done = await read();
+        if (mode === "live") {
+          assert.equal(live.items[0].status, "streaming");
+          assert.equal(live.items[0].text, "first");
+          assert.equal(live.totalVisibleItemCount, 2);
+          assert.equal(live.startCursor, 1);
+          assert.equal(live.items[0].itemId, done.items[0].itemId);
+          assert.includeMembers(events, ["append_text", "patch_item"]);
+        } else {
+          assert.equal(live.totalVisibleItemCount, 1);
+          assert.equal(live.items[0].text, "Question");
+          assert.deepEqual(events, ["upsert_item", "upsert_item"]);
+        }
+        assert.equal(done.items[0].status, "complete");
+        assert.equal(done.items[0].text, "first second");
+      } finally {
+        resume();
+        setPref("assistantExecutionDisplayMode", prior);
+        await coordinator.dispose();
+      }
+    });
 
   it("archives into the archived list and restores the same owner identity", async function () {
     const coordinator = createCoordinator();
@@ -820,6 +1277,247 @@ describe("Pi Skill Run workspace publication", function () {
     orchestrationContext: { workflowId: "test-workflow", jobId: "test-job" },
   });
 
+  it("keeps all visible Skill Run facts and message states across snapshots", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("fixture");
+      },
+    });
+    const { requestId } = await coordinator.execute(request());
+    const ref = { kind: "skill_run" as const, ownerId: requestId };
+    const facts = [
+      { kind: "message", payload: { role: "user", text: "prompt" } },
+      { kind: "compaction", payload: {} },
+      { kind: "thought", payload: { text: "reasoning" } },
+      {
+        kind: "tool_result",
+        payload: {
+          name: "tool",
+          callId: "call",
+          status: "completed",
+          text: "x".repeat(15000),
+        },
+      },
+      {
+        kind: "message",
+        payload: {
+          role: "assistant",
+          status: "incomplete-visible",
+          text: "partial",
+        },
+      },
+      { kind: "turn_terminal", payload: { status: "failed" } },
+    ];
+    for (const fact of facts) await appendPiOwnerFact(ref, fact, root);
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const owner = createPiSkillRunsWorkspaceOwner(requestId);
+    const read = async () =>
+      (await adapter.readTranscriptPage({ owner })).page!;
+    const page = await read();
+    assert.equal(page.items.length, page.totalVisibleItemCount);
+    assert.deepEqual(
+      page.items.map((item) => item.itemKind),
+      ["message", "status", "thought", "tool-call", "message", "status"],
+    );
+    assert.equal(page.items[3].resultSummary.length, 12000);
+    assert.equal(page.items[4].status, "error");
+    const fallback = adapter.mapChange({ requestId, kinds: ["transcript"] });
+    assert.isUndefined(fallback.transcript);
+    const priorMode = getPref("assistantExecutionDisplayMode");
+    try {
+      setPref("assistantExecutionDisplayMode", "silent");
+      const silent = await read();
+      assert.equal(silent.totalVisibleItemCount, 3);
+      assert.deepEqual(
+        silent.items.map((item) => item.itemKind),
+        ["message", "message", "status"],
+      );
+    } finally {
+      setPref("assistantExecutionDisplayMode", priorMode);
+    }
+  });
+
+  it("presents safe failure evidence across navigation, details and transcript", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const result = await coordinator.execute(request());
+    await coordinator.select(result.requestId);
+    const owner = createPiSkillRunsWorkspaceOwner(result.requestId);
+    const model = await coordinator.readModel(result.requestId);
+    const evidence = {
+      stage: "http",
+      httpStatus: 400,
+      cause: "unsupported_parameter",
+      parameter: "reasoning_effort",
+    } as const;
+    const legacyHttp = "HTTP 401 · private-provider-detail";
+    (
+      coordinator as unknown as {
+        readModel: (requestId: string) => Promise<unknown>;
+      }
+    ).readModel = async () => ({
+      ...model,
+      status: "failed",
+      failure: "provider_http_error",
+      failureId: "failure-run-1",
+      failureEvidence: evidence,
+      httpFailure: legacyHttp,
+      outcome: undefined,
+      applyReceipt: undefined,
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const expected = presentPiFailure(
+      "provider_http_error",
+      evidence,
+      legacyHttp,
+    );
+    const regions = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control", "owner-presentation", "owner-details"],
+    });
+    assert.equal(regions["owner-control"]!.hint.kind, "error");
+    assert.equal(regions["owner-control"]!.hint.message, expected.summary);
+    assert.deepEqual(regions["owner-presentation"]!.notice, {
+      tone: "danger",
+      text: expected.summary,
+    });
+    const details = regions["owner-details"]!;
+    assert.equal(Reflect.get(details, "failureId"), "failure-run-1");
+    const items = details.sections.flatMap((section) => section.items);
+    assert.equal(
+      items.find((item) => item.fieldId === "run-error")?.value,
+      expected.summary,
+    );
+    const technical = items.find((item) => item.fieldId === "diagnostics");
+    assert.isOk(
+      technical,
+      "technical failure details reuse the diagnostics entry",
+    );
+    assert.equal(technical!.format, "code");
+    assert.equal(technical!.value, expected.technicalDetails.join("\n"));
+    assert.include(technical!.value, "provider_http_error");
+    assert.include(technical!.value, "400");
+    assert.notInclude(JSON.stringify(regions), "private-provider-detail");
+    assert.isNull(publicationError(owner, "owner-details", details));
+    assert.isNull(
+      publicationError(
+        owner,
+        "owner-presentation",
+        regions["owner-presentation"],
+      ),
+    );
+
+    const ref = { kind: "skill_run" as const, ownerId: result.requestId };
+    await appendPiOwnerFact(
+      ref,
+      {
+        kind: "turn_terminal",
+        payload: {
+          turnId: "turn-evidence",
+          status: "failed",
+          failure: "provider_http_error",
+          failureEvidence: evidence,
+          failureId: "failure-run-1",
+          httpFailure: legacyHttp,
+        },
+      },
+      root,
+    );
+    await appendPiOwnerFact(
+      ref,
+      {
+        kind: "turn_terminal",
+        payload: {
+          turnId: "turn-legacy",
+          status: "failed",
+          failure: "provider_http_error",
+          httpFailure: "HTTP 503 · private-legacy-body",
+        },
+      },
+      root,
+    );
+    await appendPiOwnerFact(
+      ref,
+      {
+        kind: "turn_terminal",
+        payload: {
+          turnId: "turn-legacy-no-code",
+          status: "failed",
+          httpFailure: "HTTP 503 · private-legacy-body",
+        },
+      },
+      root,
+    );
+    await appendPiOwnerFact(
+      ref,
+      {
+        kind: "turn_terminal",
+        payload: {
+          turnId: "turn-owner-evidence-no-code",
+          status: "failed",
+          failureEvidence: evidence,
+          httpFailure: legacyHttp,
+        },
+      },
+      root,
+    );
+    await appendPiOwnerFact(
+      ref,
+      {
+        kind: "turn_terminal",
+        payload: { turnId: "turn-legacy-unknown", status: "failed" },
+      },
+      root,
+    );
+    const page = (
+      await adapter.readTranscriptPage({
+        owner,
+        request: { cursor: null, limit: 50 },
+      })
+    ).page!;
+    const statuses = page.items.filter((item) => item.itemKind === "status");
+    const expectedLegacy = presentPiFailure(
+      "provider_http_error",
+      undefined,
+      "HTTP 503 · private-legacy-body",
+    );
+    const expectedNoCode = presentPiFailure(
+      "",
+      undefined,
+      "HTTP 503 · private-legacy-body",
+    );
+    const expectedEvidenceNoCode = presentPiFailure("", evidence, legacyHttp);
+    const expectedUnknown = presentPiFailure("");
+    assert.deepEqual(
+      statuses.map((item) => item.text),
+      [
+        expected.summary,
+        expectedLegacy.summary,
+        expectedNoCode.summary,
+        expectedEvidenceNoCode.summary,
+        expectedUnknown.summary,
+      ],
+    );
+    assert.notEqual(
+      expectedUnknown.summary,
+      presentPiFailure("model_failed").summary,
+    );
+    assert.isTrue(statuses.every((item) => item.label === "Failed"));
+    const serialized = JSON.stringify(statuses);
+    assert.notInclude(serialized, "private-provider-detail");
+    assert.notInclude(serialized, "private-legacy-body");
+    assert.notInclude(serialized, "provider_http_error");
+    await coordinator.dispose();
+  });
+
   it("publishes navigation, every region and a page-first transcript", async function () {
     const coordinator = createPiSkillRunCoordinator({
       root,
@@ -858,6 +1556,7 @@ describe("Pi Skill Run workspace publication", function () {
     assert.deepEqual(failures, []);
     assert.deepEqual(regions["owner-details"]!.actions, [
       "copy-id",
+      "open-diagnostics",
       "export-diagnostics",
     ]);
     const metadata = new Map(
@@ -866,9 +1565,16 @@ describe("Pi Skill Run workspace publication", function () {
         entry.value,
       ]),
     );
-    assert.equal(metadata.get("workflow"), "test-workflow");
     assert.equal(metadata.get("runtime"), "Zotero Agent");
-    assert.equal(metadata.get("usage"), "?");
+    assert.sameMembers(
+      [...metadata.keys()].filter((key) => key !== "workspace"),
+      ["runtime"],
+    );
+    assert.equal(regions["owner-presentation"]!.subtitle, "deterministic");
+    assert.deepEqual(regions["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: false,
+    });
     const details = new Map(
       regions["owner-details"]!.sections.flatMap(
         (section) => section.items,
@@ -896,6 +1602,61 @@ describe("Pi Skill Run workspace publication", function () {
     assert.lengthOf((await adapter.readOwnerNavigation()).entries, 0);
   });
 
+  it("falls back to the remaining owner after the selected run is archived", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const first = await coordinator.execute(request());
+    const second = await coordinator.execute(request());
+    await coordinator.select(first.requestId);
+    await coordinator.archive(first.requestId);
+
+    const navigation = await adapter.readOwnerNavigation();
+    assert.equal(navigation.selectedOwner?.requestId, second.requestId);
+    assert.deepEqual(
+      adapter.selectedOwner(),
+      createPiSkillRunsWorkspaceOwner(second.requestId),
+    );
+  });
+
+  it("selects an existing owner when a new process starts without a selection", async function () {
+    const admitting = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const admitted = await admitting.execute(request());
+    await admitting.dispose();
+
+    const restored = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(restored);
+    const navigation = await adapter.readOwnerNavigation();
+    assert.equal(navigation.selectedOwner?.requestId, admitted.requestId);
+    assert.deepEqual(
+      adapter.selectedOwner(),
+      createPiSkillRunsWorkspaceOwner(admitted.requestId),
+    );
+  });
+
   it("reports a local action error as surface notice, never as run outcome", async function () {
     const coordinator = createPiSkillRunCoordinator({
       root,
@@ -910,6 +1671,21 @@ describe("Pi Skill Run workspace publication", function () {
     const result = await coordinator.execute(request());
     await coordinator.select(result.requestId);
     const owner = createPiSkillRunsWorkspaceOwner(result.requestId);
+    const model = await coordinator.readModel(result.requestId);
+    (
+      coordinator as unknown as {
+        readModel: (requestId: string) => Promise<unknown>;
+      }
+    ).readModel = async () => ({
+      ...model,
+      prepared: {},
+      model: { authVariant: "chatgpt" },
+      status: "suspended",
+      failure: undefined,
+      httpFailure: undefined,
+      outcome: undefined,
+      applyReceipt: undefined,
+    });
 
     const read = async () => {
       const regions = await adapter.readOwnerRegions({
@@ -920,6 +1696,10 @@ describe("Pi Skill Run workspace publication", function () {
     };
 
     const before = await read();
+    assert.include(
+      before["owner-details"]!.actions,
+      "enable-pi-skill-run-restart",
+    );
     const statusBefore = before["owner-details"]!.sections.flatMap(
       (section) => section.items,
     ).find((item) => item.fieldId === "status")?.value;
@@ -1040,6 +1820,218 @@ describe("Pi Skill Run workspace publication", function () {
       ),
       ["transcript"],
     );
+    assert.notIncludeMembers(
+      mapWorkspaceChangeKindsToPublicationKinds(
+        PI_SKILL_RUN_CHANGE_PUBLICATION_MAPPING,
+        ["navigation", "control", "presentation", "details"],
+      ),
+      ["transcript", "message-counts", "permission"],
+    );
+  });
+
+  it("projects historical run completion and write-back states", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const result = await coordinator.execute(request());
+    const owner = createPiSkillRunsWorkspaceOwner(result.requestId);
+    const model = await coordinator.readModel(result.requestId);
+    const base = (await coordinator.list())[0];
+    const mutable = coordinator as unknown as {
+      list: () => Promise<unknown[]>;
+      readModel: (requestId: string) => Promise<unknown>;
+    };
+    const cases = [
+      ["succeeded", "failed"],
+      ["succeeded", "pending"],
+      ["succeeded", "claimed"],
+      ["succeeded", "succeeded"],
+      ["succeeded", "skipped"],
+      ["failed", null],
+    ] as const;
+    for (const [status, applyState] of cases) {
+      const receipt = applyState === "pending" ? undefined : applyState;
+      const pending = applyState === "pending" || applyState === "claimed";
+      const failed = status === "failed" || applyState === "failed";
+      const expectedStatus = failed ? "failed" : pending ? "applying" : status;
+      const hint = failed ? "error" : pending ? "notice" : "completed";
+      const providerError =
+        status === "failed" ? "provider_execution_failed" : null;
+      const receiptCode =
+        applyState === "failed" ? "workflow_apply_failed" : null;
+      const applyError =
+        applyState === "failed" ? "private-apply-error-body" : undefined;
+      mutable.list = async () => [{ ...base, status, applyState, applyError }];
+      mutable.readModel = async () => ({
+        ...model,
+        prepared: {},
+        model: { authVariant: "chatgpt" },
+        status,
+        failure: undefined,
+        httpFailure: status === "failed" ? "HTTP 500" : undefined,
+        outcome:
+          status === "failed"
+            ? {
+                status,
+                requestId: result.requestId,
+                fetchType: "result",
+                error: providerError,
+              }
+            : undefined,
+        applyReceipt: receipt
+          ? { status: receipt, code: receiptCode ?? undefined }
+          : undefined,
+      });
+      const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+      const reopened = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+      const entry = (await adapter.readOwnerNavigation()).entries[0];
+      const regions = await reopened.readOwnerRegions({
+        owner,
+        kinds: ["owner-control", "owner-presentation", "owner-details"],
+      });
+      const control = regions["owner-control"]!;
+      assert.deepEqual(
+        [
+          entry.status,
+          entry.applyState,
+          control.status,
+          control.hint.kind,
+          control.execution,
+        ],
+        [
+          expectedStatus,
+          pending ? "running" : applyState,
+          expectedStatus,
+          hint,
+          { canCancel: false, canInterrupt: false },
+        ],
+      );
+      const expected =
+        status === "failed"
+          ? presentPiFailure(providerError!, undefined, "HTTP 500")
+          : applyState === "failed"
+            ? presentPiFailure("writeback_failed")
+            : null;
+      if (expected) {
+        if (applyState === "failed") {
+          assert.equal(entry.description, expected.summary);
+          assert.notInclude(
+            entry.description || "",
+            "private-apply-error-body",
+          );
+        }
+        assert.include(regions["owner-details"]!.actions, "open-diagnostics");
+        assert.equal(control.hint.message, expected.summary);
+        assert.deepEqual(regions["owner-presentation"]?.notice, {
+          tone: "danger",
+          text: expected.summary,
+        });
+        const technical = regions["owner-details"]!.sections.flatMap(
+          (section) => section.items,
+        ).find((item) => item.fieldId === "diagnostics");
+        assert.isOk(technical);
+        assert.equal(technical!.format, "code");
+        if (status === "failed") {
+          assert.notInclude(control.hint.message, providerError!);
+          assert.include(technical!.value, providerError!);
+          assert.include(technical!.value, "500");
+        } else {
+          assert.notInclude(control.hint.message, "workflow_apply_failed");
+          assert.notInclude(control.hint.message, "private-apply-error-body");
+          assert.include(technical!.value, "writeback_failed");
+          assert.include(technical!.value, "workflow_apply_failed");
+          assert.notInclude(technical!.value, "private-apply-error-body");
+        }
+        assert.notInclude(JSON.stringify(regions), "private-apply-error-body");
+      }
+      const details = new Map(
+        regions["owner-details"]!.sections.flatMap(
+          (section) => section.items,
+        ).map((item) => [item.fieldId, item.value]),
+      );
+      assert.equal(details.get("status"), status);
+      assert.notInclude(
+        regions["owner-details"]!.actions,
+        "enable-pi-skill-run-restart",
+      );
+      if (expected) {
+        assert.equal(details.get("run-error"), expected.summary);
+      }
+      if (applyState === "failed") {
+        assert.equal(details.get("stop-reason"), "workflow_apply_failed");
+      }
+      if (receipt) assert.equal(details.get("apply-result"), receipt);
+    }
+    await coordinator.dispose();
+  });
+
+  it("keeps arbitrary writeback error text out of summaries and technical details", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare: async () => {
+        throw new Error("preparation failed");
+      },
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const result = await coordinator.execute(request());
+    await coordinator.select(result.requestId);
+    const owner = createPiSkillRunsWorkspaceOwner(result.requestId);
+    const model = await coordinator.readModel(result.requestId);
+    (
+      coordinator as unknown as {
+        readModel: (requestId: string) => Promise<unknown>;
+      }
+    ).readModel = async () => ({
+      ...model,
+      status: "succeeded",
+      failure: undefined,
+      failureId: undefined,
+      failureEvidence: undefined,
+      applyError: "private-apply-error-body",
+      outcome: undefined,
+      applyReceipt: {
+        status: "failed",
+        code: "private receipt code with spaces",
+      },
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const expected = presentPiFailure("writeback_failed");
+    const regions = await adapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control", "owner-presentation", "owner-details"],
+    });
+    assert.equal(regions["owner-control"]!.hint.kind, "error");
+    assert.equal(regions["owner-control"]!.hint.message, expected.summary);
+    assert.deepEqual(regions["owner-presentation"]?.notice, {
+      tone: "danger",
+      text: expected.summary,
+    });
+    const details = regions["owner-details"]!;
+    const items = details.sections.flatMap((section) => section.items);
+    assert.equal(
+      items.find((item) => item.fieldId === "run-error")?.value,
+      expected.summary,
+    );
+    const technical = items.find((item) => item.fieldId === "diagnostics");
+    assert.isOk(technical);
+    assert.include(technical!.value, "writeback_failed");
+    assert.isUndefined(
+      items.find((item) => item.fieldId === "stop-reason"),
+      "unsafe receipt text is not shown as a structured stop reason",
+    );
+    const serialized = JSON.stringify(regions);
+    assert.notInclude(serialized, "private-apply-error-body");
+    assert.notInclude(serialized, "private receipt code with spaces");
+    assert.isNull(publicationError(owner, "owner-details", details));
+    await coordinator.dispose();
   });
 
   it("maps select and terminal callbacks into owner-first publications", async function () {
@@ -1397,5 +2389,78 @@ describe("Pi Skill Run workspace publication", function () {
       (transcripts[1].payload as { status: string }).status,
       "ready",
     );
+  });
+
+  it("toggles and persists per-run auto-approve for non-terminal Pi Skill Runs", async function () {
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      resolveModel: async () => MODEL,
+      prepare: async () => ({
+        prompt: "run",
+        tools: [],
+        provenance: { snapshotDigest: "sha256:snap", files: [] },
+      }),
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const adapter = createPiSkillRunsWorkspaceSurfaceAdapter(coordinator);
+    const result = await coordinator.execute(request());
+    const owner = createPiSkillRunsWorkspaceOwner(result.requestId);
+    // Re-open the same owner in a non-terminal state via canonical status fact
+    // to verify non-terminal toggle, persistence across reload, and publication.
+    await appendPiOwnerFact(
+      { kind: "skill_run", ownerId: result.requestId },
+      { kind: "skill_run_status", payload: { status: "suspended" } },
+      root,
+    );
+    const reloaded = createPiSkillRunCoordinator({
+      root,
+      resolveModel: async () => MODEL,
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const reloadedAdapter = createPiSkillRunsWorkspaceSurfaceAdapter(reloaded);
+    const initial = await reloadedAdapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(initial["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: true,
+    });
+
+    await reloaded.setAutoApprovePermissions(result.requestId, true);
+    const enabled = await reloadedAdapter.readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(enabled["owner-control"]!.permissionPolicy, {
+      autoApprove: true,
+      canSetAutoApprove: true,
+    });
+
+    const restarted = createPiSkillRunCoordinator({
+      root,
+      resolveModel: async () => MODEL,
+      execution: () => {
+        throw new Error("must not dispatch");
+      },
+    });
+    const persisted = await createPiSkillRunsWorkspaceSurfaceAdapter(
+      restarted,
+    ).readOwnerRegions({
+      owner,
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(persisted["owner-control"]!.permissionPolicy, {
+      autoApprove: true,
+      canSetAutoApprove: true,
+    });
+
+    await coordinator.dispose();
+    await reloaded.dispose();
+    await restarted.dispose();
   });
 });

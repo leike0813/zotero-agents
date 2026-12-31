@@ -1,3 +1,4 @@
+import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
 import { createZoteroAgentSettingsSession } from "../../src/modules/workflow/settings/zoteroAgentSettings";
 import { createZoteroAgentSettingsOwner } from "../../src/modules/workflow/settings/zoteroAgentSettingsPiAccess";
@@ -307,6 +308,38 @@ describe("Zotero Agent settings host admission and lifetime", function () {
       const card = withCard.state.configurations.find(
         (entry) => entry.id !== "host-fixture",
       )!;
+      let unavailableSubagentRejected = false;
+      try {
+        await owner.dispatch(
+          {
+            action: "pi-set-defaults",
+            requestId: "subagent-default",
+            objectId: card.id,
+            payload: {
+              purpose: "subagent",
+              configurationId: card.id,
+              reasoning: "high",
+            },
+          },
+          signal,
+        );
+      } catch {
+        unavailableSubagentRejected = true;
+      }
+      assert.isTrue(
+        unavailableSubagentRejected,
+        "unusable subagent cards remain rejected by the provider owner",
+      );
+      await owner.dispatch(
+        {
+          action: "pi-set-defaults",
+          requestId: "subagent-clear",
+          objectId: card.id,
+          payload: { purpose: "subagent" },
+        },
+        signal,
+      );
+      assert.isUndefined((await owner.snapshot()).state.defaults.subagent);
       let rejected = false;
       try {
         await owner.dispatch(
@@ -392,6 +425,31 @@ describe("Zotero Agent settings host admission and lifetime", function () {
     session.dispose();
   });
 
+  it("persists only an explicit boolean for Fake-IP compatibility", async function () {
+    const previous = getPref("piFakeIpCompatibility");
+    const owner = await createZoteroAgentSettingsOwner();
+    const save = (enabled: unknown) =>
+      owner.dispatch(
+        {
+          action: "pi-set-fake-ip-compatibility",
+          requestId: "fake-ip",
+          objectId: "window",
+          payload: { enabled },
+        },
+        new AbortController().signal,
+      );
+    try {
+      assert.isTrue((await save(true)).ok);
+      assert.isFalse((await save("false")).ok);
+      assert.isTrue((await owner.snapshot()).fakeIpCompatibility);
+      assert.isTrue((await save(false)).ok);
+      assert.isFalse((await owner.snapshot()).fakeIpCompatibility);
+    } finally {
+      owner.dispose();
+      setPref("piFakeIpCompatibility", previous);
+    }
+  });
+
   it("keeps submitted secrets out of structured failure feedback", async function () {
     const frame = {};
     const messages: any[] = [];
@@ -415,6 +473,12 @@ describe("Zotero Agent settings host admission and lifetime", function () {
     });
     assert.equal(messages[0].payload.code, "settings_action_failed");
     assert.notInclude(JSON.stringify(messages), "private submitted key");
+    const logs = listRuntimeLogs({
+      component: "pi-settings",
+      requestId: "save-1",
+    });
+    assert.lengthOf(logs, 1);
+    assert.notInclude(JSON.stringify(logs), "private submitted key");
     session.dispose();
   });
 

@@ -91,6 +91,9 @@ export function projectBusinessSurface(
       return {
         surface: "topics",
         selection: {
+          libraryId: snapshot.libraryId,
+          loading: artifacts?.loading,
+          incomplete: artifacts?.incomplete,
           search: artifacts?.filters.search || "",
           sort: artifacts?.filters.sort || "title",
           viewMode: artifacts?.filters.viewMode || "list",

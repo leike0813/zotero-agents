@@ -7,6 +7,7 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   piCredentialEncryptedJson: string;
   piMcpSourceRegistryJson: string;
   piWebSourcesJson: string;
+  piFakeIpCompatibility: boolean;
   workflowSettingsJson: string;
   taskDashboardHistoryJson: string;
   runtimeLogsJson: string;
@@ -22,6 +23,7 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   tagVocabularyStagedJson: string;
   literatureMigrationOnboardingMarkerJson: string;
   seenReleaseAnnouncementsJson: string;
+  firstAnnouncementVersion: string;
   collectSkillRunFeedbackEnabled: boolean;
   markdownReaderEnabled: boolean;
   assistantExecutionDisplayMode: string;
@@ -36,6 +38,7 @@ type PluginPrefsMap = BasePluginPrefsMap & {
   contentBetaFeedMirrorUrl: string;
   contentDevFeedUrl: string;
   contentDevFeedMirrorUrl: string;
+  contentKnownPublicationsJson: string;
   runtimeRoot: string;
   hostBridgeLanEnabled: boolean;
   hostBridgePinPortEnabled: boolean;

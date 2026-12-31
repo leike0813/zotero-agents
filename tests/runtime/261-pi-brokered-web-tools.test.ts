@@ -11,7 +11,7 @@ import {
 } from "../../src/modules/piCredentialStore";
 import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContract";
 import { piWebSourceTestEvidenceApplies } from "../../src/shared/piWebSourceContract";
-import { PiOutboundNetworkError } from "../../src/modules/piOutboundNetworkPolicy";
+import { PiOutboundNetworkError } from "../../src/shared/piOutboundNetworkPolicy";
 import { JSDOM } from "jsdom";
 import { freezePiToolGatewayTurn } from "../../src/modules/piToolGateway";
 import {
@@ -129,6 +129,50 @@ function chatGPTResponseEvents(event: Record<string, any>) {
 }
 
 describe("Pi Brokered Web Tools", function () {
+  const webGateway = async (
+    service: ReturnType<typeof createPiBrokeredWebTools>,
+    capabilities: string[],
+    signal?: AbortSignal,
+  ) => {
+    return freezePiToolGatewayTurn({
+      owner: { kind: "conversation", ownerId: "web-gateway" },
+      turnId: "turn",
+      definitions: service.definitions(
+        await service.freezeForTurn(),
+        async () => {},
+      ),
+      runtimeCapability: {
+        identity: "fixture",
+        availableCapabilityIds: capabilities,
+      },
+      policy: {
+        mode: "automatic",
+        systemAllowedEffects: ["external-egress"],
+        authorizedEffects: ["external-egress"],
+        authorizedKeys: [],
+        maxConcurrent: 1,
+      },
+      ...(signal ? { signal } : {}),
+      hooks: {
+        recordStarted: async () => {},
+        recordReceipt: async () => {},
+        recordPermission: async () => {},
+      },
+    });
+  };
+
+  const runWeb = async (
+    service: ReturnType<typeof createPiBrokeredWebTools>,
+    call: { callId: string; name: string; arguments: Record<string, unknown> },
+    capability: string,
+    signal?: AbortSignal,
+  ) =>
+    (
+      await (
+        await webGateway(service, [capability], signal)
+      ).executeBatch([call])
+    ).results[0];
+
   it("uses a host window controller when the plugin global has none", async function () {
     const Controller = globalThis.AbortController;
     const service = createPiBrokeredWebTools({
@@ -183,6 +227,32 @@ describe("Pi Brokered Web Tools", function () {
     setPref("piWebSourcesJson", prior as string);
   });
 
+  it("discards the previous Exa grant without losing other sources", async function () {
+    const seen: (string | undefined)[] = [];
+    const service = createPiBrokeredWebTools({
+      openMcp: async (source) => {
+        seen.push(source.localNetworkApproval);
+        throw new PiOutboundNetworkError(
+          "pi_network_fake_ip_approval_required",
+        );
+      },
+    });
+    const sources = service.listSources();
+    const exa = sources.find((source) => source.id === "exa")!;
+    exa.localNetworkApprovedOrigin = "https://other.example";
+    assert.throws(() => service.saveSources(sources));
+    exa.localNetworkApprovedOrigin = "https://mcp.exa.ai";
+    setPref("piWebSourcesJson", JSON.stringify(sources));
+    const denied = await service.testSource("exa", "denied");
+    assert.equal(denied.code, "pi_network_fake_ip_approval_required");
+    assert.deepEqual(seen, [undefined]);
+    assert.lengthOf(service.listSources(), sources.length);
+    assert.isUndefined(
+      service.listSources().find((s) => s.id === "exa")
+        ?.localNetworkApprovedOrigin,
+    );
+  });
+
   it("loads offline with only Exa enabled and preserves frozen explicit ordering", async function () {
     let requests = 0;
     const service = createPiBrokeredWebTools({
@@ -192,11 +262,15 @@ describe("Pi Brokered Web Tools", function () {
       },
     });
     const sources = service.listSources();
-    assert.lengthOf(sources, 8);
+    assert.include(
+      sources.map((s) => s.kind),
+      "deepseek-native",
+    );
     assert.deepEqual(
       sources.filter((s) => s.enabled).map((s) => s.kind),
       ["exa-mcp"],
     );
+
     const frozen = await service.freezeForTurn();
     service.saveSources([...sources].reverse());
     assert.equal(frozen.sources[0].source.kind, "exa-mcp");
@@ -243,6 +317,87 @@ describe("Pi Brokered Web Tools", function () {
       );
     } finally {
       setPref("piProviderConfigurationJson", priorModel as string);
+    }
+  });
+
+  it("adds disabled DeepSeek to a saved list and searches with the official connection only", async function () {
+    const prior = getPref("piProviderConfigurationJson");
+    try {
+      setPref("piProviderConfigurationJson", "");
+      const id = "deepseek-native";
+      let requests = 0;
+      const service = createPiBrokeredWebTools({
+        credentialRevision: () => "r",
+        credential: async (key, namespace) => {
+          assert.equal(key, "deepseek-key");
+          assert.equal(namespace, "model-provider");
+          return { kind: "api-key", secret: "fixture" };
+        },
+        request: async (input) => {
+          requests++;
+          assert.equal(input.kind, "deepseek-search");
+          assert.equal(input.url, "https://api.deepseek.com/v1/tools/search");
+          assert.equal(input.headers?.Authorization, "Bearer fixture");
+          assert.equal(JSON.parse(input.body!).query, "q");
+          return {
+            requestedUrl: input.url,
+            finalUrl: input.url,
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                results: [
+                  {
+                    title: "Result",
+                    url: "https://example.org/article",
+                    snippet: "Summary",
+                  },
+                ],
+              }),
+            ),
+          };
+        },
+      });
+      service.saveSources(
+        service.listSources().filter((s) => s.kind === "brave-http"),
+      );
+      const sources = service.listSources();
+      assert.deepEqual(
+        sources.map((s) => s.kind),
+        ["brave-http", id],
+      );
+      assert.isFalse(sources[1].enabled);
+      assert.isTrue(service.describeSavedSource(id)!.billable);
+      saveModelCard({
+        id: "ds",
+        provider: "deepseek",
+        modelId: "deepseek-flash",
+        authVariant: "api-key",
+        credentialRef: "deepseek-key",
+      });
+      service.saveSources([
+        { ...sources[1], enabled: true, modelConfigurationId: "ds" },
+      ]);
+      const result = await service.search(
+        await service.freezeForTurn(),
+        { query: "q" },
+        new AbortController().signal,
+        async () => {},
+      );
+      assert.equal(result.resultKind, "raw_results");
+      if (result.resultKind === "raw_results")
+        assert.equal(result.results[0].snippet, "Summary");
+      const state = JSON.parse(String(getPref("piProviderConfigurationJson")));
+      state.connections[0].baseUrl = "https://other.example.org/v1";
+      setPref("piProviderConfigurationJson", JSON.stringify(state));
+      assert.isNotEmpty(service.describeSavedSource(id)!.missing);
+      assert.notEqual(
+        (await service.testSource(id, "test")).status,
+        "available",
+      );
+      assert.equal(requests, 1);
+    } finally {
+      setPref("piProviderConfigurationJson", prior as string);
     }
   });
 
@@ -715,9 +870,7 @@ describe("Pi Brokered Web Tools", function () {
         systemAllowedEffects: ["external-egress"],
         authorizedEffects: ["external-egress"],
         authorizedKeys: ["web:perplexity"],
-        maxCalls: 5,
         maxConcurrent: 1,
-        maxCost: 10,
       },
       hooks: {
         recordStarted: async () => {},
@@ -765,9 +918,7 @@ describe("Pi Brokered Web Tools", function () {
         systemAllowedEffects: ["external-egress", "local-network"],
         authorizedEffects: ["external-egress", "local-network"],
         authorizedKeys: ["network:http://127.0.0.1"],
-        maxCalls: 2,
         maxConcurrent: 2,
-        maxCost: 2,
       },
       hooks: {
         recordStarted: async () => {},
@@ -784,6 +935,99 @@ describe("Pi Brokered Web Tools", function () {
     );
     assert.deepEqual(origins, ["http://127.0.0.1", "http://127.0.0.1"]);
   });
+
+  for (const name of ["web_search", "web_fetch"] as const) {
+    it(`runs independent ${name} requests to the same source concurrently`, async function () {
+      const search = name === "web_search";
+      const paths: string[] = [];
+      let release!: () => void;
+      const bothStarted = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const service = createPiBrokeredWebTools({
+        credential: async () => ({ kind: "web-secret", secret: "fixture" }),
+        credentialRevision: () => "r",
+        inspect: async (url) => ({
+          origin: new URL(url).origin,
+          location: "public",
+        }),
+        request: async (input) => {
+          const key = search
+            ? JSON.parse(input.body || "{}").query
+            : new URL(input.url).pathname.slice(1);
+          paths.push(key);
+          if (paths.length === 2) release();
+          await bothStarted;
+          return {
+            requestedUrl: input.url,
+            finalUrl: input.url,
+            status: 200,
+            headers: {
+              "content-type": search ? "application/json" : "text/plain",
+            },
+            body: new TextEncoder().encode(
+              search
+                ? JSON.stringify({
+                    results: [
+                      {
+                        url: `https://example.org/${key}`,
+                        title: key,
+                        snippet: key,
+                      },
+                    ],
+                  })
+                : key,
+            ),
+          };
+        },
+      });
+      service.saveSources(
+        service.listSources().map((source) => ({
+          ...source,
+          enabled: search && source.kind === "perplexity",
+          credentialId: "key",
+        })),
+      );
+      const gateway = await freezePiToolGatewayTurn({
+        owner: { kind: "conversation", ownerId: "parallel-web" },
+        turnId: "turn",
+        definitions: service.definitions(
+          await service.freezeForTurn(),
+          async () => {},
+        ),
+        runtimeCapability: {
+          identity: "fixture",
+          availableCapabilityIds: [search ? "web.search" : "web.fetch"],
+        },
+        policy: {
+          mode: "automatic",
+          systemAllowedEffects: ["external-egress"],
+          authorizedEffects: ["external-egress"],
+          authorizedKeys: [],
+          maxConcurrent: 4,
+        },
+        hooks: {
+          recordStarted: async () => {},
+          recordReceipt: async () => {},
+          recordPermission: async () => {},
+        },
+      });
+      const { results } = await gateway.executeBatch(
+        ["a", "b"].map((callId) => ({
+          callId,
+          name,
+          arguments: search
+            ? { query: callId }
+            : { url: `https://example.org/${callId}` },
+        })),
+      );
+      assert.sameMembers(paths, ["a", "b"]);
+      assert.deepEqual(
+        results.map((result) => result.status),
+        ["completed", "completed"],
+      );
+    });
+  }
 
   it("settles cancellation while a dispatched source is silent without starting fallback", async function () {
     const controller = new AbortController();
@@ -1941,5 +2185,107 @@ describe("Pi Brokered Web Tools", function () {
     }
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(opens, 0);
+  });
+
+  it("rejects blank queries and malformed URLs before dispatch", async function () {
+    let dispatches = 0;
+    const service = createPiBrokeredWebTools({
+      inspect: async (url) => ({
+        origin: new URL(url).origin,
+        location: "public",
+      }),
+      request: async () => {
+        dispatches++;
+        throw new Error("must not dispatch");
+      },
+    });
+    const bad = [
+      ["web_search", "web.search", { query: "   " }, "invalid_request"],
+      [
+        "web_fetch",
+        "web.fetch",
+        { url: "ftp://example.org" },
+        "invalid_request",
+      ],
+      [
+        "web_fetch",
+        "web.fetch",
+        { url: "https://u:p@example.org" },
+        "policy_denied",
+      ],
+    ] as const;
+    for (const [name, capability, args, code] of bad) {
+      const result = await runWeb(
+        service,
+        { callId: name, name, arguments: args },
+        capability,
+      );
+      assert.equal(result.status, "failed");
+      assert.equal(result.failure?.code, code);
+      assert.equal(result.effectCertainty, "not_started");
+    }
+    assert.equal(dispatches, 0);
+    // Schema regex must accept uppercase schemes on Zotero 7's JS engine.
+    const definitions = service.definitions(
+      await service.freezeForTurn(),
+      async () => {},
+    );
+    const url = (
+      definitions.find((d) => d.name === "web_fetch")!.schema.properties
+        .url as { pattern: string }
+    ).pattern;
+    assert.match("HTTPS://example.org", new RegExp(url, "u"));
+  });
+
+  it("attributes web fetch failures without leaking private text", async function () {
+    const inspect = async (url: string) => ({
+      origin: new URL(url).origin,
+      location: "public" as const,
+    });
+    for (const scenario of [
+      [
+        () => {
+          throw new PiOutboundNetworkError("pi_network_invalid_url");
+        },
+        "pi_network_invalid_url",
+      ],
+      [
+        () => {
+          throw new Error("private network failure");
+        },
+        "web_fetch_failed",
+      ],
+      [
+        () => {
+          throw new PiOutboundNetworkError("pi_network_timeout");
+        },
+        "pi_network_timeout",
+      ],
+    ]) {
+      const service = createPiBrokeredWebTools({
+        inspect,
+        request: scenario[0],
+      });
+      const result = await runWeb(
+        service,
+        {
+          callId: "call",
+          name: "web_fetch",
+          arguments: { url: "https://example.org" },
+        },
+        "web.fetch",
+      );
+      assert.equal(
+        result.status,
+        scenario[1] === "pi_network_timeout" ? "state_unknown" : "failed",
+      );
+      assert.equal(result.failure?.code, scenario[1]);
+      assert.equal(
+        result.effectCertainty,
+        scenario[1] === "pi_network_timeout" ? "unknown" : "confirmed_none",
+      );
+      assert.isString((result.failure?.details as any)?.suggestion);
+      assert.notInclude(JSON.stringify(result), "private network failure");
+    }
   });
 });

@@ -9,6 +9,7 @@ import type {
 import type { WorkflowHostApi } from "../../src/workflows/types";
 import { adaptSkillRunnerJobToAcpSkillRun } from "../../src/modules/acp/skillRun/acpSkillRunRequestAdapter";
 import { executeSkillRunnerSequence } from "../../src/modules/workflowExecution/sequenceRuntime";
+import { assertProviderRequestDispatchContract } from "../../src/providers/requestContracts";
 import {
   resolveAcpSkillSchemaAsset,
   validateAcpSkillRunRequestAgainstSchemas,
@@ -29,6 +30,7 @@ export async function validateBuiltinSkillRequests(args: {
   request: ConcreteRequest | SkillRunnerSequenceRequestV1;
   workspaceDir: string;
   hostApi: WorkflowHostApi;
+  sequenceBackend?: "acp" | "builtin-pi";
 }) {
   const evidence: RequestContractEvidence[] = [];
   const dispatch = async (raw: ConcreteRequest) => {
@@ -94,21 +96,29 @@ export async function validateBuiltinSkillRequests(args: {
     };
   };
   if (args.request.kind === "skillrunner.sequence.v1") {
+    const type = args.sequenceBackend ?? "acp";
     await executeSkillRunnerSequence({
       request: args.request,
       hostApi: args.hostApi,
       backend: {
-        id: "contract-acp",
-        type: "acp",
-        baseUrl: "local://acp",
+        id: type === "acp" ? "contract-acp" : type,
+        type,
+        baseUrl: `local://${type}`,
         auth: { kind: "none" },
       },
       workflowId: args.workflowId,
-      workflowRunId: `contract-${args.workflowId}-${path.basename(args.workspaceDir)}`,
+      workflowRunId: `contract-${type}-${args.workflowId}-${path.basename(args.workspaceDir)}`,
       jobId: `contract-${args.workflowId}`,
       appendRuntimeLog: () => {},
-      executeWithProvider: ({ request }) =>
-        dispatch(request as ConcreteRequest),
+      executeWithProvider: ({ request, requestKind }) => {
+        assertProviderRequestDispatchContract({
+          requestKind,
+          request,
+          providerId: type,
+          backendType: type,
+        });
+        return dispatch(request as ConcreteRequest);
+      },
     });
     assert.lengthOf(
       evidence,

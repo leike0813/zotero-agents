@@ -1,11 +1,13 @@
 import {
   ACP_SKILL_RUN_REQUEST_KIND,
+  DEFAULT_BACKEND_TYPE,
   PASS_THROUGH_BACKEND_TYPE,
 } from "../config/defaults";
 import { type AcpSkillRunSummary } from "./acp/skillRun/acpSkillRunStore";
 import { mapAcpSkillRunSummaryToWorkflowTask } from "./acp/skillRun/acpSkillRunTaskProjection";
 import type { WorkflowTaskRecord } from "./taskRuntime";
 import { isActiveAcpSkillRunStatus } from "./acp/skillRun/acpSkillRunStatus";
+import { isSkillRunnerBackendOnlineForWaiting } from "./skillRunner/connection/skillRunnerBackendHealthRegistry";
 
 export type DashboardActiveTaskRow = WorkflowTaskRecord;
 export type DashboardActiveTaskScope = {
@@ -146,6 +148,16 @@ export function countDashboardHumanAttentionTasks(args: {
     const state = normalizeText(entry.state)
       .toLowerCase()
       .replace(/[-\s]+/g, "_");
-    return state === "waiting_user" || state === "waiting_auth";
+    if (state !== "waiting_user" && state !== "waiting_auth") {
+      return false;
+    }
+    const backendType = normalizeText(entry.backendType);
+    const isSkillRunnerTask = backendType
+      ? backendType === DEFAULT_BACKEND_TYPE
+      : normalizeText(entry.providerId) === DEFAULT_BACKEND_TYPE;
+    return (
+      !isSkillRunnerTask ||
+      isSkillRunnerBackendOnlineForWaiting(normalizeText(entry.backendId))
+    );
   }).length;
 }

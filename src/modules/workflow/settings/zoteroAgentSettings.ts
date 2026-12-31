@@ -1,4 +1,5 @@
 import { config } from "../../../../package.json";
+import { appendRuntimeLog } from "../../runtimeLogManager";
 import { resolveNativeAbortControllerConstructor } from "../../../utils/wait";
 import { getStringOrFallback } from "../../../utils/locale";
 import { isZoteroAgentSettingsActionName } from "../../../shared/zoteroAgentSettingsWireContract";
@@ -72,6 +73,23 @@ export function createZoteroAgentSettingsSession(deps: SessionDependencies) {
       controller: new Controller(),
     };
     requests.set(request.objectId, entry);
+    const reportFailure = (code: unknown) => {
+      const safeCode =
+        typeof code === "string" && /^[a-z][a-z0-9_]{0,64}$/.test(code)
+          ? code
+          : "settings_action_failed";
+      appendRuntimeLog({
+        component: "pi-settings",
+        scope: "system",
+        level: "error",
+        operation: request.action,
+        requestId: request.requestId,
+        stage: "failed",
+        message: "Built-in Agent settings action failed.",
+        details: { code: safeCode, objectId: request.objectId },
+      });
+      return safeCode;
+    };
     try {
       const result =
         request.action === "ready"
@@ -83,6 +101,7 @@ export function createZoteroAgentSettingsSession(deps: SessionDependencies) {
         entry.controller.signal.aborted
       )
         return;
+      if (result.ok === false) reportFailure(result.code);
       deps.post({
         type: "zotero-agent-settings:action-result",
         payload: {
@@ -111,9 +130,7 @@ export function createZoteroAgentSettingsSession(deps: SessionDependencies) {
           requestId: request.requestId,
           objectId: request.objectId,
           ok: false,
-          code: /^[a-z][a-z0-9_]{0,64}$/.test(code)
-            ? code
-            : "settings_action_failed",
+          code: reportFailure(code),
         },
       });
     } finally {
@@ -282,6 +299,19 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         }
       },
     };
+    const referenceWindow =
+      args?.window ||
+      (typeof Zotero !== "undefined" ? Zotero.getMainWindow?.() : undefined);
+    const availWidth = Number(referenceWindow?.screen?.availWidth) || 0;
+    const availHeight = Number(referenceWindow?.screen?.availHeight) || 0;
+    const initialWidth =
+      availWidth > 0
+        ? Math.max(640, Math.min(920, Math.floor(availWidth - 48)))
+        : 920;
+    const initialHeight =
+      availHeight > 0
+        ? Math.max(480, Math.min(620, Math.floor(availHeight - 64)))
+        : 620;
     ownedDialog
       .addCell(0, 0, {
         tag: "div",
@@ -290,8 +320,8 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         styles: {
           width: "100%",
           height: "100%",
-          minWidth: "640px",
-          minHeight: "480px",
+          minWidth: "560px",
+          minHeight: "420px",
           display: "flex",
           overflow: "hidden",
         },
@@ -301,8 +331,8 @@ async function openOwnedZoteroAgentSettings(args?: { window?: Window }) {
         centerscreen: true,
         resizable: true,
         fitContent: false,
-        width: 1120,
-        height: 760,
+        width: initialWidth,
+        height: initialHeight,
       });
     settingsDialog = ownedDialog;
   })();

@@ -91,6 +91,10 @@ export function buildAssistantPanelLabels() {
         "assistant-panel-action-copy-diagnostics",
         "Copy Diagnostics",
       ),
+      openDiagnostics: l(
+        "assistant-panel-action-open-diagnostics",
+        "View diagnostics",
+      ),
       exportDiagnostics: l(
         "assistant-panel-action-export-diagnostics",
         "Export diagnostics",
@@ -102,6 +106,14 @@ export function buildAssistantPanelLabels() {
       continueRecovery: l(
         "assistant-panel-action-continue-recovery",
         "Continue",
+      ),
+      enableUnattendedRestart: l(
+        "assistant-panel-action-enable-unattended-restart",
+        "Allow unattended restart",
+      ),
+      disableUnattendedRestart: l(
+        "assistant-panel-action-disable-unattended-restart",
+        "Disallow unattended restart",
       ),
       cancelQueuedWorkflowUnit: l(
         "workflow-queue-cancel",
@@ -628,6 +640,20 @@ export function buildAssistantPanelLabels() {
       thinking: l("assistant-panel-transcript-thinking", "Thought"),
       status: l("assistant-panel-transcript-status", "Status"),
       tool: l("assistant-panel-transcript-tool", "Tool"),
+      subagent: l("assistant-panel-transcript-subagent", "Subagent"),
+      taskDetails: l("assistant-panel-transcript-task-details", "Task details"),
+      taskCompleted: l(
+        "assistant-panel-transcript-task-completed",
+        "completed",
+      ),
+      taskFailed: l("assistant-panel-transcript-task-failed", "failed"),
+      taskCanceled: l("assistant-panel-transcript-task-canceled", "canceled"),
+      taskUnknown: l(
+        "assistant-panel-transcript-task-unknown",
+        "outcome unknown",
+      ),
+      taskQueued: l("assistant-panel-transcript-task-queued", "queued"),
+      taskRunning: l("assistant-panel-transcript-task-running", "running"),
       toolActivity: l(
         "assistant-panel-transcript-tool-activity",
         "Tool activity",

@@ -1,7 +1,7 @@
 /**
  * Zotero-native outbound HTTP boundary for the Built-in Pi runtime.
  *
- * Every request goes through the shared {@link ./piOutboundNetworkPolicy}
+ * Every request goes through the shared {@link ../shared/piOutboundNetworkPolicy}
  * facts: URL and literal-IP checks, full A/AAAA DNS classification, the actual
  * connected peer, per-hop redirect revalidation, and the credential rules.
  * The Mozilla channel is anonymous, cache-free and cookie-free; redirects are
@@ -19,12 +19,51 @@ import {
   classifyPiOutboundAddress,
   classifyPiOutboundResolvedLocation,
   classifyPiOutboundUrl,
+  type PiOutboundPolicyInput,
   type PiOutboundUrlLocation,
-} from "./piOutboundNetworkPolicy";
+} from "../shared/piOutboundNetworkPolicy";
+import { getPref } from "../utils/prefs";
+import { getStringOrFallback } from "../utils/locale";
+import { showWorkflowToast } from "./workflowExecution/feedbackSeam";
 import { resolveNativeAbortControllerConstructor } from "../utils/wait";
 import { resolveRuntimeWindowCandidates } from "../utils/runtimeBridge";
 
-export { PiOutboundNetworkError } from "./piOutboundNetworkPolicy";
+export { PiOutboundNetworkError } from "../shared/piOutboundNetworkPolicy";
+
+function checkResolvedNetwork(
+  policy: PiOutboundPolicyInput,
+  addresses: readonly string[],
+  inspectOnly = false,
+) {
+  const input = {
+    ...policy,
+    addresses,
+    fakeIpCompatibility: getPref("piFakeIpCompatibility") === true,
+  };
+  try {
+    const location = inspectOnly
+      ? classifyPiOutboundResolvedLocation(input)
+      : assertPiOutboundResolvedAllowed(input);
+    return { ...input, expected: location };
+  } catch (error) {
+    if (
+      error instanceof PiOutboundNetworkError &&
+      error.code === "pi_network_fake_ip_approval_required"
+    ) {
+      showWorkflowToast({
+        type: "error",
+        source: "pi-network",
+        dedupKey: error.code,
+        dedupWindowMs: 60_000,
+        text: getStringOrFallback(
+          "zotero-agent-settings-fake-ip-required",
+          "If you use a trusted Fake-IP proxy, enable Fake-IP compatibility in Built-in Agent settings and retry.",
+        ),
+      });
+    }
+    throw error;
+  }
+}
 
 export type PiNativeResponseHead = {
   status: number;
@@ -138,6 +177,7 @@ export type PiBrokeredWebOperationKind =
   | "perplexity"
   | "openai"
   | "anthropic"
+  | "deepseek-search"
   | "searxng";
 
 export type PiBrokeredWebOperation = {
@@ -220,6 +260,16 @@ export const PI_BROKERED_WEB_OPERATION_PROFILES: Record<
     headers: ["accept", "content-type", "x-api-key", "anthropic-version"],
     bodyAllowed: true,
     allowRedirects: true,
+    sameOriginRedirects: true,
+  },
+  "deepseek-search": {
+    origin: "https://api.deepseek.com",
+    path: "/v1/tools/search",
+    method: "POST",
+    credentialed: true,
+    headers: ["accept", "content-type", "authorization"],
+    bodyAllowed: true,
+    allowRedirects: false,
     sameOriginRedirects: true,
   },
   searxng: {
@@ -379,10 +429,7 @@ export async function requestPiBrokeredWebHttp(
       signal,
       "pi_network_timeout",
     );
-    const location: PiOutboundUrlLocation = assertPiOutboundResolvedAllowed({
-      ...policy,
-      addresses,
-    });
+    const resolved = checkResolvedNetwork(policy, addresses);
     const exchange = transport.open({
       url: facts.url,
       method,
@@ -402,9 +449,8 @@ export async function requestPiBrokeredWebHttp(
         "pi_network_timeout",
       );
       assertPiOutboundPeerAllowed({
-        ...policy,
+        ...resolved,
         peerAddress: head.peerAddress,
-        expected: location,
       });
     } catch (error) {
       exchange.abort();
@@ -537,8 +583,12 @@ export async function inspectPiBrokeredWebUrl(
     newAbortSignal(),
     "pi_network_timeout",
   );
-  const location = classifyPiOutboundResolvedLocation({ facts, addresses });
-  return { origin: facts.origin, location };
+  const { expected } = checkResolvedNetwork(
+    { facts, credentialed: false },
+    addresses,
+    true,
+  );
+  return { origin: facts.origin, location: expected };
 }
 
 /**
@@ -609,7 +659,7 @@ export function createPiBrokeredMcpFetch(
       signal,
       "pi_network_timeout",
     );
-    const location = assertPiOutboundResolvedAllowed({ ...policy, addresses });
+    const resolved = checkResolvedNetwork(policy, addresses);
     const exchange = transport.open({
       url: facts.url,
       method,
@@ -629,9 +679,8 @@ export function createPiBrokeredMcpFetch(
         "pi_network_timeout",
       );
       assertPiOutboundPeerAllowed({
-        ...policy,
+        ...resolved,
         peerAddress: head.peerAddress,
-        expected: location,
       });
     } catch (error) {
       exchange.abort();

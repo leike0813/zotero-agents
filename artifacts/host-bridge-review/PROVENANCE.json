@@ -1,20 +1,26 @@
 {
   "schema": "host-bridge.review-mirror.v2",
-  "generatedAt": "2026-12-13T09:48:04.236Z",
-  "sourceCommit": "21d66d6b9985ce193f84ecf064947945be9efcfa",
+  "generatedAt": "2026-12-31T08:28:56.403Z",
+  "sourceCommit": "9bb637698ea316e5475509f308c721391c750d8b",
   "surfaceDefinitions": {
     "path": "contracts/host-bridge/surfaces.json",
     "schema": "host-bridge.surface-definitions.v1",
-    "sha256": "8d4c9749e3d2a1da93ac8eef474af888673fc07ed890b27159f498722c1a68d1"
+    "sha256": "56c643a597feed1ac857b1ec35015ebdba29ee7c0206320d8f0747d67f1f7153"
   },
   "candidateReleaseSet": {
     "schema": "host-bridge.release-set.v4",
     "status": "planned",
-    "releaseSetId": "hbrs-afb5b8d12646cf1a047f5e4d",
-    "payloadDigest": "sha256:afb5b8d12646cf1a047f5e4d7b61ec83e14cbed21b9080e05f31febe6af9abab",
-    "sourceCommit": "21d66d6b9985ce193f84ecf064947945be9efcfa"
+    "releaseSetId": "hbrs-d1fb7b09e2a753c3d04d2a2e",
+    "payloadDigest": "sha256:d1fb7b09e2a753c3d04d2a2ec55ef04617bd3b8f59b3e8d163d556ebed3a1f69",
+    "sourceCommit": "b592c451852b2e77e19e2254f9cf701698099331"
   },
-  "latestCompleteRelease": null,
+  "latestCompleteRelease": {
+    "schema": "host-bridge.release-receipt.v2",
+    "status": "complete",
+    "releaseSetId": "hbrs-d1fb7b09e2a753c3d04d2a2e",
+    "payloadDigest": "sha256:d1fb7b09e2a753c3d04d2a2ec55ef04617bd3b8f59b3e8d163d556ebed3a1f69",
+    "sourceCommit": "b592c451852b2e77e19e2254f9cf701698099331"
+  },
   "fileCount": 171,
   "surfaces": [
     {
@@ -1840,10 +1846,10 @@
       "relativePath": "references/workflow-catalog.md",
       "artifactPath": "zotero-library-agent/skills/zotero-library-agent/references/workflow-catalog.md",
       "sourcePath": "addon/content/host-bridge-skills/zotero-library-agent/references/workflow-catalog.md",
-      "sourceSha256": "28be793d803d7cd9aa4322ec5d8bd6ce5e77163dac32b8f4d29f4240598d5d43",
-      "protectedStructureSha256": "302802cd2585a86acb5095658aa7afc6a8c967c40ca62ced7f6089b0137ba818",
-      "translatedSha256": "dc4d3fde0da8c912d4f41cbef10d270cae08423ba8eb97494637e0c678cb3a3d",
-      "translatedStructureSha256": "302802cd2585a86acb5095658aa7afc6a8c967c40ca62ced7f6089b0137ba818"
+      "sourceSha256": "ebc73012e31f362c18631c344364bce790bb9ddb2a61503e15c31b7a609d5bef",
+      "protectedStructureSha256": "1f49ceeb064c32f1bb718f6d4d7a6c5564005afe32dd0374cd16bbb48a566fbb",
+      "translatedSha256": "349dad3990e98ebb689d30863ed5e36e7618b3c0abec9f090b4c293b51180474",
+      "translatedStructureSha256": "1f49ceeb064c32f1bb718f6d4d7a6c5564005afe32dd0374cd16bbb48a566fbb"
     },
     {
       "ownerSurfaceId": "zotero-library-agent",

@@ -64,7 +64,7 @@ Zotero Agents는 AI 에이전트를 Zotero 안으로 직접 불러와 엔드투�
 | 🔧 | 💬 | 🔬 | 🔌 |
 |:--:|:--:|:--:|:--:|
 | **플러그인형 워크플로** | **어시스턴트 사이드바 및 워크스페이스** | **Synthesis Workbench** | **Host Bridge 에코시스템** |
-| 플러그인 셸과 분리되어 독립적으로 설치되는 워크플로 패키지로, ACP, Skill-Runner, HTTP 및 로컬 단계를 지원합니다 | ACP를 통해 실시간 라이브러리 컨텍스트로 에이전트와 대화하고, 스킬 실행을 모니터링하며, 그룹화된 모델을 전환하고, 쓰기 작업을 승인합니다 | 인용 그래프, 캐노니컬 참고문헌, 개념, 태그, 주제 보고서/슬라이드 및 선택적 벡터 검색을 위한 Rust 기반 네이티브 사이드카 | `zotero-bridge` CLI, MCP 서버, 번들 Library Agent 스킬, 외부 자동화를 위한 Hermes Librarian 프로필 |
+| 플러그인 셸과 분리되어 독립적으로 설치되는 워크플로 패키지로, 내장 Agent, ACP, Skill-Runner, HTTP 및 로컬 단계를 지원합니다 | 내장 Agent 또는 ACP를 통해 실시간 라이브러리 컨텍스트로 에이전트와 대화하고, 스킬 실행을 모니터링하며, 그룹화된 모델을 전환하고, 쓰기 작업을 승인합니다 | 인용 그래프, 캐노니컬 참고문헌, 개념, 태그, 주제 보고서/슬라이드 및 선택적 벡터 검색을 위한 Rust 기반 네이티브 사이드카 | `zotero-bridge` CLI, MCP 서버, 번들 Library Agent 스킬, 외부 자동화를 위한 Hermes Librarian 프로필 |
 
 ---
 
@@ -88,7 +88,8 @@ Zotero Agents는 AI 에이전트를 Zotero 안으로 직접 불러와 엔드투�
 ### 시스템 요구 사항
 
 - [Zotero 7, 9 또는 10](https://www.zotero.org/download/) (`≥ 7.0`)
-- **ACP 백엔드(권장)**: 로컬에 설치된 ACP 호환 에이전트 CLI, 또는 `npx`로 실행되는 프리셋을 위한 Node.js/npm
+- **내장 Agent(권장)**: Zotero 안에서 ChatGPT 요금제 또는 모델 서비스 API 키를 직접 사용하며 로컬 Agent CLI나 별도 백엔드 서비스가 필요 없습니다
+- **ACP 백엔드(선택)**: 로컬에 설치된 ACP 호환 에이전트 CLI, 또는 `npx`로 실행되는 프리셋을 위한 Node.js/npm
 - **Skill-Runner 백엔드(선택)**: 실행 중인 [Skill-Runner](https://github.com/leike0813/Skill-Runner) 인스턴스 (Docker 권장)
 - **MinerU PDF 파싱(선택)**: [MinerU](https://mineru.net) API 토큰 (또는 자체 호스팅 호환 HTTP 엔드포인트)
 
@@ -98,11 +99,12 @@ Zotero Agents는 AI 에이전트를 Zotero 안으로 직접 불러와 엔드투�
 
 | 백엔드 유형 | 권장 | 사용 사례 | 설정 |
 | --- | --- | --- | --- |
-| **ACP** | 🥇 최우선 | **38개 내장 프리셋**(OpenCode, Codex, Claude Code, Gemini CLI, Hermes, Qwen Code, Copilot, Kilo, Cursor 등)을 통해 로컬 에이전트 CLI에 직접 연결하며, 선택적으로 `npx` 관리 캐시와 격리 환경을 사용합니다 | 백엔드 관리자 → ACP → **프리셋에서 추가** |
-| **Skill-Runner (Docker)** | 🥈 권장 | Zotero 수명 주기와 분리된 상주 백그라운드 서비스로, LAN 공유를 지원합니다 | Docker Compose로 배포한 뒤 백엔드 관리자에서 Base URL 추가 |
-| **Skill-Runner (로컬 원클릭)** | 🥉 대안 | Zotero와 함께 시작·종료되며, Zotero를 닫으면 실행 중인 작업이 종료됩니다 | 환경설정에서 원클릭 배포 |
+| **내장 Agent** | 🥇 최우선 | Zotero에서 ChatGPT 요금제 또는 모델 서비스 API 키를 연결해 로컬 CLI 없이 대화와 지원 워크플로에 사용합니다 | `Zotero → 설정 → Zotero Agents` → **내장 Agent 설정 열기**(또는 백엔드 관리자 → Built-in Agent) |
+| **ACP** | 외부 옵션 | **38개 내장 프리셋**(OpenCode, Codex, Claude Code, Gemini CLI, Hermes, Qwen Code, Copilot, Kilo, Cursor 등)을 통해 로컬 에이전트 CLI에 직접 연결하며, 선택적으로 `npx` 관리 캐시와 격리 환경을 사용합니다 | 백엔드 관리자 → ACP → **프리셋에서 추가** |
+| **Skill-Runner (Docker)** | 상주 외부 옵션 | Zotero 수명 주기와 분리된 상주 백그라운드 서비스로, LAN 공유를 지원합니다 | Docker Compose로 배포한 뒤 백엔드 관리자에서 Base URL 추가 |
+| **Skill-Runner (로컬 원클릭)** | 로컬 대안 | Zotero와 함께 시작·종료되며, Zotero를 닫으면 실행 중인 작업이 종료됩니다 | 환경설정에서 원클릭 배포 |
 
-> 설정이 거의 또는 전혀 필요 없는 두 가지 내장 백엔드 유형도 있습니다: **일반 HTTP**(**MinerU** 같은 HTTP API 워크플로에서 사용하며 `MinerU Official` 프리셋 내장)와 **Pass-Through**(노트 내보내기/가져오기, 번들 전송, 태그 감사 같은 순수 로컬 작업).
+> 내장 Agent는 ChatGPT 요금제 또는 모델 서비스 API 키를 사용하므로 각 제공업체의 사용 규칙이 적용됩니다. 설정이 거의 또는 전혀 필요 없는 두 가지 내장 백엔드 유형도 있습니다: **일반 HTTP**(**MinerU** 같은 HTTP API 워크플로에서 사용하며 `MinerU Official` 프리셋 내장)와 **Pass-Through**(노트 내보내기/가져오기, 번들 전송, 태그 감사 같은 순수 로컬 작업).
 
 ---
 
@@ -114,7 +116,7 @@ Zotero Agents는 AI 에이전트를 Zotero 안으로 직접 불러와 엔드투�
 
 ### 2️⃣ 공식 워크플로 패키지 설치
 
-플러그인은 하드코딩된 비즈니스 로직이 없는 실행 셸로 제공됩니다. 설정 직후 공식 워크플로 패키지를 설치하세요:
+플러그인은 하드코딩된 비즈니스 로직이 없는 실행 셸로 제공됩니다. 설정 직후 공식 콘텐츠 패키지를 설치하세요:
 
 - Zotero 항목을 마우스 오른쪽 버튼으로 클릭 → `Zotero Agents` → **공식 워크플로 패키지 설치**
 - 또는 `Zotero → 설정 → Zotero Agents`에서 언제든 설치/업데이트
@@ -123,21 +125,27 @@ Zotero Agents는 AI 에이전트를 Zotero 안으로 직접 불러와 엔드투�
 
 ### 3️⃣ 백엔드 구성
 
-**옵션 A — ACP 에이전트 연결(권장)**
+**옵션 A — 내장 Agent(권장)**
+
+`Zotero → 설정 → Zotero Agents` → **내장 Agent 설정 열기**(또는 `도구 → 백엔드 관리자 → Built-in Agent`)를 엽니다. **ChatGPT 요금제 사용**을 선택해 브라우저 로그인과 요금제 확인을 마치거나, **모델 서비스 API 키 사용**을 선택해 서비스와 API 키를 저장합니다. 필요하면 모델을 추가하고 대화 및 Skill Run 기본 모델을 선택한 뒤 설정을 닫습니다. 로컬 Agent CLI는 필요 없습니다.
+
+**옵션 B — 외부 ACP 에이전트 연결**
 
 `도구` → `백엔드 관리자` → **ACP** 탭 → **프리셋에서 추가** → 에이전트 선택(예: OpenCode, Codex, Claude Code, Gemini CLI, Kilo Code) → 원하면 `Use npx` 또는 `Isolated environment` 토글 → **저장**.
 
-**옵션 B — MinerU를 PDF → Markdown으로 구성(선택, 권장)**
+**옵션 C — MinerU를 PDF → Markdown으로 구성(선택, 권장)**
 
 [mineru.net](https://mineru.net)에서 가입해 API 토큰 발급 → `도구` → `백엔드 관리자` → **일반 HTTP** 탭 → **프리셋에서 Generic HTTP Profile 추가** → `MinerU Official` 선택 → 토큰 붙여넣기 → **저장**.
 
-**옵션 C — Docker Skill-Runner(백그라운드 상주 실행용)**
+**옵션 D — Docker Skill-Runner(백그라운드 상주 실행용)**
 
 [Docker 상주 배포 가이드](https://leike0813.github.io/zotero-agents/backends/skill-runner#recommended-docker-persistent-deployment)를 따른 뒤, 백엔드 관리자의 **SkillRunner** 탭에서 인스턴스 Base URL을 추가하세요.
 
-### 4️⃣ 마우스 오른쪽 버튼으로 실행
+### 4️⃣ 첫 대화와 워크플로 시작
 
-논문(또는 해당 Markdown 첨부 파일)을 마우스 오른쪽 버튼으로 클릭 → `Zotero Agents` → **문헌 분석**. 실행이 끝나면 항목 아래에 네 개의 구조화된 노트가 나타납니다: **요약**, **참고문헌**, **인용 분석**, **논문 점수**.
+도구 모음 또는 `도구 → 사이드바 열기`에서 사이드바를 열고 **대화** 레인에서 **Zotero Agent**에게 현재 항목이나 라이브러리에 대해 질문하세요. 사용 가능한 모델이 없으면 **설정**을 클릭해 내장 Agent 설정을 엽니다.
+
+그다음 논문(또는 Markdown 첨부 파일)을 마우스 오른쪽 버튼으로 클릭 → `Zotero Agents` → **문헌 분석**을 실행하세요. 제출 전에 실행 설정에서 백엔드와 모델을 확인하세요. 백엔드를 명시적으로 선택하지 않은 경우 내장 Agent를 지원하는 워크플로는 사용 가능한 모델이 있으면 이를 우선 사용하며, 저장되었거나 명시적으로 선택한 외부 백엔드도 계속 사용할 수 있습니다. 사용 가능한 모델이 없으면 워크플로 안에서 설정을 열고 구성한 뒤 돌아와도 저장하지 않은 초안이 유지됩니다. 실행이 끝나면 항목 아래에 네 개의 구조화된 노트가 나타납니다: **요약**, **참고문헌**, **인용 분석**, **논문 점수**.
 
 > 전체 온보딩 안내: [시작 가이드](https://leike0813.github.io/zotero-agents/getting-started).
 
@@ -271,7 +279,7 @@ Dashboard → 주제 플래너 (선택: 라이브러리를 계획 주제 및 주
 <details>
 <summary>공식 워크플로 21개 + Debug Probe 모두 펼치기</summary>
 
-Skill-Runner 계약을 사용하는 모든 워크플로는 **ACP 또는 Skill-Runner 백엔드**에서 실행됩니다. 제출 전에 워크플로 실행 설정에서 백엔드, 모델, 모드를 선택하세요.
+Skill-Runner 계약을 사용하는 워크플로는 **내장 Agent, ACP 또는 Skill-Runner 백엔드**에서 실행할 수 있습니다. 제출 전에 워크플로 실행 설정에서 백엔드, 모델, 모드를 선택하세요. 아래 백엔드 열은 각 워크플로의 외부 옵션을 나열합니다.
 
 ### 문헌 처리
 
@@ -412,7 +420,7 @@ Host Bridge는 계층화된 스킬 아키텍처를 공개하여 외부 에이전
 - **분리된 콘텐츠 패키지**: 플러그인 릴리스를 기다리지 않고 `stable`, `beta`, `dev` 채널로 공식 워크플로를 설치·업데이트
 - **선언적 매니페스트 및 훅**: `workflow.json` + 경량 JS 모듈에 메타데이터, 매개변수, `validateSelection` 규칙, `preflight`, `buildRequest`, `applyResult` 훅 정의
 - **시퀀스 오케스트레이션**: 파일 핸드오프, 워크스페이스 격리, 복구를 포함한 여러 스킬 연결
-- **다중 백엔드 라우팅**: 동일한 Skill-Runner 계약 워크플로를 ACP 또는 Skill-Runner에서 실행하고, 일반 HTTP 및 Pass-Through 워크플로와 함께 사용
+- **다중 백엔드 라우팅**: 동일한 Skill-Runner 계약 워크플로를 내장 Agent, ACP 또는 Skill-Runner에서 실행하고, 일반 HTTP 및 Pass-Through 워크플로와 함께 사용
 - **11개 언어 현지화**: 내장 UI와 공식 워크플로 패키지는 `en-US`, `zh-CN`, `zh-TW`, `fr-FR`, `ja-JP`, `de`, `es-ES`, `pt-BR`, `ko-KR`, `it-IT`, `ru-RU`로 제공
 
 > 사용자 정의 워크플로 가이드: [사용자 정의 워크플로 문서](https://leike0813.github.io/zotero-agents/workflows/custom/).
@@ -443,7 +451,7 @@ Zotero에서 **`.md` 첨부 파일을 더블클릭**하면 외부 편집기로 �
 
 ## AI 엔진 및 비용
 
-Zotero Agents는 특정 모델 벤더에 묶이지 않습니다. 보유한 에이전트 구독, Coding Plan, 무료 티어, API 키를 직접 연결하세요. **중간상도, 토큰 마크업도 없습니다**. 백엔드 관리자에는 주요 Coding Agent와 CLI를 아우르는 **38개 내장 ACP 프리셋**이 포함되어 있습니다.
+Zotero Agents는 특정 모델 벤더에 묶이지 않습니다. 내장 Agent에서 ChatGPT 요금제 또는 모델 서비스 API 키를 Zotero 안에서 직접 사용하거나, 보유한 에이전트 구독·Coding Plan·무료 티어·API 키를 외부 백엔드로 연결하세요. **중간상도, 토큰 마크업도 없습니다**. 백엔드 관리자에는 주요 Coding Agent와 CLI를 아우르는 **38개 내장 ACP 프리셋**이 포함되어 있습니다.
 
 ### 토큰 비용이 걱정되시나요?
 
@@ -499,7 +507,7 @@ flowchart TD
 
     subgraph Metadata [분리된 콘텐츠 패키지]
         Manifest[workflow.json + 훅 스크립트]
-        Config[백엔드 라우팅: ACP · Skill-Runner · HTTP · Pass-Through]
+        Config[백엔드 라우팅: 내장 Agent · ACP · Skill-Runner · HTTP · Pass-Through]
     end
 
     Engine --> Manifest
@@ -598,7 +606,7 @@ npm run build             # 신선도 검사 + 도움말 문서 + 플러그인/X
 
 전체 사용 매뉴얼은 [https://leike0813.github.io/zotero-agents/](https://leike0813.github.io/zotero-agents/)에 호스팅되어 있습니다 (9개 언어 제공).
 
-설치, 공식 워크플로 패키지, ACP / Skill-Runner / 일반 HTTP 백엔드 설정, 백엔드 관리자, 모든 공식 워크플로, Dashboard, 어시스턴트 사이드바, Synthesis Workbench, 벡터 검색, WebDAV 동기화, Host Bridge / MCP / Hermes Librarian, 환경설정, 사용자 정의 워크플로 개발을 다룹니다.
+설치, 공식 콘텐츠 패키지, 내장 Agent / ACP / Skill-Runner / 일반 HTTP 백엔드 설정, 백엔드 관리자, 모든 공식 워크플로, Dashboard, 어시스턴트 사이드바, Synthesis Workbench, 벡터 검색, WebDAV 동기화, Host Bridge / MCP / Hermes Librarian, 환경설정, 사용자 정의 워크플로 개발을 다룹니다.
 
 ---
 

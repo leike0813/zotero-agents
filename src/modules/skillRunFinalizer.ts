@@ -1,4 +1,5 @@
 import { sha256PrefixedHex } from "../utils/sha256";
+import { readRuntimeTextFileStrict } from "./runtimePersistence";
 import { validateAcpSkillFinalPayload } from "./acp/skillRun/acpSkillOutputValidator";
 import { writeAcpSkillRunnerResultEnvelope } from "./acp/skillRun/acpSkillOutputConvergence";
 import type { PreparedSkillRun } from "./skillRunPreparation";
@@ -76,6 +77,7 @@ export type SkillRunResponseEnvelope = {
 
 export type SkillRunSubmissionValidation = {
   ok: boolean;
+  artifactFailure?: string;
   resultJson?: Record<string, unknown>;
   errors: string[];
   schemaPath?: string;
@@ -133,6 +135,7 @@ export async function validateSkillRunSubmission(args: {
   workspaceDir?: string;
   outputSchema?: unknown;
   outputSchemaPath?: string;
+  resolveArtifactFile?: (path: string) => Promise<string>;
   readArtifactText?: (path: string) => Promise<string> | string;
   /** When given, all contract inputs come from the frozen snapshot. */
   prepared?: PreparedSkillRun;
@@ -153,6 +156,7 @@ export async function validateSkillRunSubmission(args: {
       artifactRefs: [],
     };
   }
+  const resolveFile = args.resolveArtifactFile;
   const validation = await validateAcpSkillFinalPayload({
     payload: args.payload,
     runnerJson: prepared?.runnerJson || args.runnerJson || {},
@@ -160,16 +164,35 @@ export async function validateSkillRunSubmission(args: {
     workspaceDir: prepared?.workspace.workspaceDir || args.workspaceDir,
     outputSchema: frozenSchema?.document ?? args.outputSchema,
     outputSchemaPath: frozenSchema?.path ?? args.outputSchemaPath,
-    readArtifactText: args.readArtifactText,
+    readArtifactText: resolveFile
+      ? async (path) => readRuntimeTextFileStrict(await resolveFile(path))
+      : args.readArtifactText,
   });
   const artifactRefs = sanitizeArtifactRefs(validation.artifactPaths || []);
   if (!validation.ok || !isRecord(validation.resultJson)) {
     return {
       ok: false,
       errors: validation.errors,
+      ...(validation.artifactFailure
+        ? { artifactFailure: validation.artifactFailure }
+        : {}),
       ...(validation.schemaPath ? { schemaPath: validation.schemaPath } : {}),
       artifactRefs,
     };
+  }
+  // Check original paths, including absolute references omitted from receipts.
+  if (resolveFile) {
+    try {
+      for (const path of validation.artifactPaths ?? [])
+        await resolveFile(path);
+    } catch {
+      return {
+        ok: false,
+        artifactFailure: "artifact_unavailable",
+        errors: ["Referenced artifact is not a public workspace file."],
+        artifactRefs: [],
+      };
+    }
   }
   return {
     ok: true,
@@ -228,12 +251,14 @@ export async function finalizeSkillRun(args: {
   backend: { id: string; type: string };
   fetchType?: "bundle" | "result";
   repairRounds?: number;
+  resolveArtifactFile?: (path: string) => Promise<string>;
   readArtifactText?: (path: string) => Promise<string> | string;
 }): Promise<SkillRunFinalizationResult> {
   const { prepared } = args;
   const validation = await validateSkillRunSubmission({
     payload: args.payload,
     prepared,
+    resolveArtifactFile: args.resolveArtifactFile,
     readArtifactText: args.readArtifactText,
   });
   if (!validation.ok || !validation.resultJson) {

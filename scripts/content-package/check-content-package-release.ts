@@ -34,7 +34,9 @@ type ContentFeedPackage = {
   artifact: ContentFeedArtifact;
 };
 
-type ContentFeedDocument = {
+export type ContentFeedDocument = {
+  publication_sequence?: number;
+  publication_run?: number;
   schema: string;
   feed_id: string;
   channel: Channel;
@@ -418,7 +420,7 @@ export async function verifyContentPackageRelease(args?: {
       }
       await verifyReleaseAssets({
         fetchImpl,
-        feed: localFeed,
+        feed: args?.checkMirror ? githubFeed : localFeed,
         includeMirrors: args?.checkMirror === true,
       });
     }

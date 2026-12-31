@@ -1,3 +1,4 @@
+import { PiOutboundNetworkError } from "../../src/shared/piOutboundNetworkPolicy";
 import { assert } from "chai";
 import { getPref, setPref } from "../../src/utils/prefs";
 import {
@@ -822,6 +823,28 @@ describe("Pi MCP Tool Sources runtime", function () {
     );
   }
 
+  it("rechecks HTTP access on explicit tests even with a cached catalog", async function () {
+    let blocked = false;
+    const runtime = createPiMcpToolSources({
+      openClient: async () => ({
+        listTools: async () => {
+          if (blocked)
+            throw new PiOutboundNetworkError(
+              "pi_network_fake_ip_approval_required",
+            );
+          return { tools: [] };
+        },
+        callTool: async () => ({}),
+        close: async () => undefined,
+      }),
+    });
+    await save({ id: "proxy" });
+    await runtime.testSource("proxy");
+    blocked = true;
+    const error = await runtime.testSource("proxy").catch((cause) => cause);
+    assert.equal(error.code, "pi_network_fake_ip_approval_required");
+  });
+
   it("never replays a dispatched call and reports an unknown outcome", async function () {
     let calls = 0;
     const controller = new AbortController();
@@ -1024,6 +1047,110 @@ describe("Pi MCP Tool Sources runtime", function () {
     assert.notInclude(JSON.stringify(mixed), "AA==");
   });
 
+  it("keeps safe remote error codes without assuming the effect failed", function () {
+    for (const error_code of ["invalid_library_cursor", "private-token"]) {
+      const result = normalizePiMcpCallResult({
+        isError: true,
+        content: [{ type: "text", text: "private diagnostic" }],
+        structuredContent: { error_code },
+      });
+      assert.equal(result.effectCertainty, "unknown");
+      assert.equal(
+        (result.details as any).reason,
+        error_code === "invalid_library_cursor"
+          ? error_code
+          : "server_reported_error",
+      );
+      assert.notInclude(JSON.stringify(result), "private");
+    }
+    assert.equal(
+      normalizePiMcpCallResult({ isError: true, content: [] }).code,
+      "remote_tool_error",
+    );
+    assert.equal(
+      normalizePiMcpCallResult({ content: false }).effectCertainty,
+      "unknown",
+    );
+    const timeout = normalizePiMcpCallResult({
+      isError: true,
+      content: [],
+      structuredContent: { error_code: "zotero_mcp_tool_timeout" },
+    });
+    assert.equal(timeout.code, "remote_tool_error");
+    assert.equal(timeout.effectCertainty, "unknown");
+    assert.equal(
+      (timeout.details as { reason?: string }).reason,
+      "zotero_mcp_tool_timeout",
+    );
+  });
+
+  it("keeps local denials before dispatch and unknown effects after dispatch", async function () {
+    const tool = {
+      name: "search",
+      description: "Search",
+      inputSchema: { type: "object", properties: {} },
+    };
+    let openError: Error | undefined;
+    const runtime = createPiMcpToolSources({
+      openClient: async () => {
+        if (openError) throw openError;
+        return {
+          listTools: async () => ({ tools: [tool] }),
+          callTool: async () => {
+            throw new PiOutboundNetworkError("pi_network_timeout");
+          },
+          close: async () => undefined,
+        };
+      },
+    });
+    await save({ id: "timed" });
+    const catalog = await runtime.getCatalogForTurn();
+    const signal = new AbortController().signal;
+    await runtime.disconnectSource("timed");
+    openError = new Error("mcp_local_network_denied");
+    const denied = await runtime.callTool(
+      catalog,
+      "timed",
+      "search",
+      {},
+      signal,
+    );
+    assert.equal(denied.code, "mcp_local_network_denied");
+    assert.equal(denied.effectCertainty, "confirmed_none");
+    openError = new Error("mcp_credential_unavailable");
+    const credential = await runtime.callTool(
+      catalog,
+      "timed",
+      "search",
+      {},
+      signal,
+    );
+    assert.equal(credential.code, "mcp_credential_unavailable");
+    assert.property(credential.details, "suggestion");
+    openError = new Error("mcp_private_secret");
+    const guessed = await runtime.callTool(
+      catalog,
+      "timed",
+      "search",
+      {},
+      signal,
+    );
+    assert.equal(guessed.code, "mcp_connection_failed");
+    assert.notInclude(JSON.stringify(guessed), "mcp_private_secret");
+    openError = undefined;
+    await runtime.disconnectSource("timed");
+    const unknown = await runtime.callTool(
+      catalog,
+      "timed",
+      "search",
+      {},
+      signal,
+    );
+    assert.equal(unknown.code, "mcp_outcome_unknown");
+    assert.equal(unknown.effectCertainty, "unknown");
+    await runtime.dispose();
+  });
+
   it("routes the frozen proxy through Gateway evidence and refuses a changed source", async function () {
     let calls = 0;
     const runtime = createPiMcpToolSources({
@@ -1033,7 +1160,10 @@ describe("Pi MCP Tool Sources runtime", function () {
             {
               name: "write",
               description: "Write",
-              inputSchema: { type: "object", properties: {} },
+              inputSchema: {
+                type: "object",
+                properties: { count: { type: "integer" } },
+              },
             },
           ],
         }),
@@ -1068,9 +1198,7 @@ describe("Pi MCP Tool Sources runtime", function () {
           ],
           authorizedEffects: ["bounded-read"],
           authorizedKeys: [],
-          maxCalls: 2,
           maxConcurrent: 1,
-          maxCost: 2,
         },
         hooks: {
           recordStarted: async () => {},
@@ -1125,9 +1253,7 @@ describe("Pi MCP Tool Sources runtime", function () {
           "external-mutation",
         ],
         authorizedKeys: ["mcp:gateway"],
-        maxCalls: 2,
         maxConcurrent: 1,
-        maxCost: 2,
       },
       hooks: {
         recordStarted: async () => {
@@ -1154,6 +1280,24 @@ describe("Pi MCP Tool Sources runtime", function () {
     assert.equal(result.results[0].status, "completed");
     assert.deepEqual(receipts, ["started", "terminal"]);
     assert.equal(calls, 1);
+    for (const [i, args] of [
+      { action: "describe", name: "write" },
+      { action: "call" },
+      { action: "search", arguments: {} },
+      {
+        action: "call",
+        sourceId: "gateway",
+        name: "write",
+        arguments: { count: "private-value" },
+      },
+    ].entries()) {
+      const rejected = await turn.executeBatch([
+        { callId: "bad-" + i, name: "mcp", arguments: args },
+      ]);
+      assert.equal(rejected.results[0].failure?.code, "invalid_request");
+      assert.property(rejected.results[0].failure?.details, "suggestion");
+      assert.notInclude(JSON.stringify(rejected.results), "private-value");
+    }
     const missing = await turn.executeBatch([
       {
         callId: "two",

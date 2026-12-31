@@ -193,6 +193,7 @@ export function normalizeDashboardTabKey(args: {
     requested === "home" ||
     requested === "products" ||
     requested === "workflow-options" ||
+    requested === "pi-operations" ||
     requested === "runtime-logs"
   ) {
     return requested;

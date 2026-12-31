@@ -38,6 +38,15 @@ export type AssistantWorkspaceTranscriptItem =
       inputSummary: string | null;
       resultSummary: string | null;
       summary: string | null;
+      progressTasks?: Array<{
+        id: string;
+        status: string;
+        mode: string;
+        model: string;
+        elapsedMs: number;
+        text?: string;
+        code?: string;
+      }>;
       status: "pending" | "in-progress" | "completed" | "failed";
     })
   | (AssistantWorkspaceTranscriptItemBase & {
@@ -486,6 +495,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
   const createdAt = String(source.createdAt || "");
   const updatedAt = source.updatedAt ? String(source.updatedAt) : null;
   if (!itemId) throw new Error("assistant-workspace-transcript-item-id");
+  const state = source.state ?? source.status;
   if (itemKind === "message") {
     const revisionSource = asRecord(source.revision);
     return {
@@ -498,10 +508,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
           ? source.role
           : "assistant",
       text: String(source.text || ""),
-      status:
-        source.state === "streaming" || source.state === "error"
-          ? source.state
-          : "complete",
+      status: state === "streaming" || state === "error" ? state : "complete",
       revision: revisionSource
         ? {
             count: Math.max(0, Number(revisionSource.count) || 0),
@@ -525,10 +532,7 @@ export function normalizeAssistantWorkspaceTranscriptItem(
       createdAt,
       updatedAt,
       text: String(source.text || ""),
-      status:
-        source.state === "streaming" || source.state === "error"
-          ? source.state
-          : "complete",
+      status: state === "streaming" || state === "error" ? state : "complete",
     };
   }
   if (itemKind === "tool_call" || itemKind === "tool-call") {
@@ -544,6 +548,9 @@ export function normalizeAssistantWorkspaceTranscriptItem(
       inputSummary: source.inputSummary ? String(source.inputSummary) : null,
       resultSummary: source.resultSummary ? String(source.resultSummary) : null,
       summary: source.summary ? String(source.summary) : null,
+      progressTasks: Array.isArray(source.progressTasks)
+        ? source.progressTasks
+        : [],
       status:
         source.state === "in_progress" || source.status === "in-progress"
           ? "in-progress"

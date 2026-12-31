@@ -44,11 +44,12 @@ Aborting an active turn SHALL request cancellation, suppress ordinary late model
 
 ### Requirement: Native runtime details stay inside the module
 
-The runtime SHALL publish only project-owned event, result, and failure data; native Agent, Provider, model-stream event, and state objects SHALL NOT cross its interface. The browser bundle SHALL NOT require a Node.js runtime.
+The runtime SHALL publish only project-owned event, result, and failure data; native Agent, Provider, model-stream event, and state objects SHALL NOT cross its interface. The browser bundle SHALL NOT require a Node.js runtime. The supported Pi core and AI SDK version SHALL be exactly 1.11.0, and this version SHALL not change the project-owned runtime contract.
 
 #### Scenario: Faux turn runs in Zotero
-- **WHEN** a deterministic faux turn runs inside the supported Zotero browser host
-- **THEN** its normalized result matches the Node behavior without loading a Node builtin
+
+- **WHEN** a deterministic faux turn runs inside the supported Zotero browser host with Pi core/ai 1.11.0
+- **THEN** its normalized result matches the Node behavior without loading a Node builtin or exposing native SDK objects
 
 ### Requirement: Trusted model failure codes survive the turn boundary
 
@@ -64,15 +65,27 @@ The runtime SHALL preserve a known project-owned model failure code in its singl
 
 ### Requirement: Whole-run LoopGuard prevents bounded repeated dispatch
 
-Runtime execution SHALL enforce cumulative invocation and actual tool-attempt limits across waits, interruptions and continuation, defaulting to twenty invocations and one hundred tool attempts. It SHALL preflight the whole next batch and stop before exceeding either bound with `agent_loop_limit_exceeded`. Repeated deterministic cycles of length one through five repeated five times SHALL stop before another identical cycle. Trusted owner limits SHALL bound any Workflow override; persisted counters SHALL be committed before dispatch.
+Runtime execution SHALL stop with `agent_loop_limit_exceeded` only when a deterministic tool cycle of length one through five repeats five consecutive times. The Runtime SHALL preserve cycle history across Skill Run waits, interruptions and continuation. Model invocations and tool attempts SHALL have no count limit.
 
 #### Scenario: Resume reaches a previous run limit
-- **WHEN** a resumed run has already consumed its invocation allowance
-- **THEN** it fails structurally without another model invocation
+
+- **WHEN** a recovered run has legacy counters at the former limits and no repeated cycle
+- **THEN** the counters do not prevent further model or tool dispatch
+
+#### Scenario: Repeated cycle survives a wait
+
+- **WHEN** a run repeats a tool sequence four times and repeats it again after continuation
+- **THEN** the Runtime stops before dispatching another model request
 
 #### Scenario: A batch exceeds the remaining tool budget
-- **WHEN** the next batch has more actual tool calls than the remaining allowance
-- **THEN** none of that batch's tools execute
+
+- **WHEN** a valid batch exceeds a legacy tool allowance
+- **THEN** the Runtime submits the batch for normal Gateway admission without reserving attempts
+
+#### Scenario: Cycle history cannot be saved
+
+- **WHEN** the owner fails to persist the executed batch fingerprint
+- **THEN** the turn fails with `persistence_failed` before another model request
 
 ### Requirement: Structured waits have distinct turn results
 
@@ -105,3 +118,36 @@ A completed assistant/tool cycle SHALL NOT schedule another model request while 
 #### Scenario: Normal tool batch continues
 - **WHEN** all admitted tool calls settle normally
 - **THEN** their results enter one subsequent prepared request without an additional forced request
+
+### Requirement: Host clock for Pi streams
+The production plugin scope SHALL provide a window-independent monotonic clock for Pi response streams and tool timing.
+
+#### Scenario: Host clock for Pi streams
+- **WHEN** a stream is created before any UI window is available
+- **THEN** stream creation and terminal timing succeed on supported Zotero hosts
+
+### Requirement: Physical retry evidence isolation
+
+Each physical model attempt SHALL own its invocation identity and sanitized evidence. Starting a retry SHALL clear the previous attempt's evidence before the next request, while the preceding invocation settles with its own evidence. A failed attempt followed by a successful retry SHALL NOT produce a turn failure or canonical `failureId`.
+
+#### Scenario: Retry succeeds after an earlier failure
+
+- **WHEN** the first physical attempt fails with provider evidence and the next attempt completes successfully
+- **THEN** the failed attempt retains its own invocation record
+- **AND** the turn completes without a final failure, user-visible failure summary or new `failureId`
+
+#### Scenario: Retries exhaust with distinct request evidence
+
+- **WHEN** each physical attempt fails with different request identifiers or causes and the final attempt determines terminal failure
+- **THEN** the final failure evidence describes only the final attempt
+- **AND** one committed canonical failure identity is referenced by the terminal and owner projections
+
+### Requirement: Final failure identity
+
+When execution ends in failure, the owner SHALL commit one `failure_observed` core for the final observed failure before the terminal fact and project that `failureId`. Repeated settlement SHALL reuse the identity. A later genuinely distinct failure SHALL receive a new identity.
+
+#### Scenario: A later distinct failure gets a new identity
+
+- **WHEN** an owner later fails for a cause distinct from an earlier committed failure
+- **THEN** the new observation receives a separate `failureId`
+- **AND** the earlier failure identity remains unchanged

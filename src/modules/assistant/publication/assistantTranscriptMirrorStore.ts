@@ -485,6 +485,9 @@ export function appendStreamingTranscriptMirrorText<
     args.channel,
     args.role,
   );
+  if (!continuationId && !String(args.text || "").trim()) {
+    return;
+  }
   completeActiveStreamingMirrorTextItems(state, descriptor, {
     except: continuationId,
     now: args.createdAt,

@@ -5298,6 +5298,22 @@ describe("zotero host broker capability api", function () {
       };
       const broker = createWorkflowHostCapabilityBroker();
       const scope = { ownerId: "stored-replace-owner" };
+      const save = attachment.saveTx.bind(attachment);
+      attachment.saveTx = async () => {
+        attachment.saveTx = save;
+        throw new Error("replacement metadata save failed");
+      };
+      const rolledBack = await executePreparedStoredAttachment(
+        broker,
+        { ...input, operationId: "stored-replace-rollback" },
+        source,
+        scope,
+      );
+      assert.equal(rolledBack.outcome, "failed");
+      assert.equal(
+        new TextDecoder().decode(await readRuntimeBytes(oldMain)),
+        "old managed content",
+      );
       const first = await executePreparedStoredAttachment(
         broker,
         input,

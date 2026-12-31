@@ -17,7 +17,7 @@ Zotero Agent settings SHALL open in its own window with left navigation. Prefere
 
 ### Requirement: Approved page responsibilities remain distinct
 
-The interface SHALL provide onboarding, a model connection/workbench page, separate MCP and search pages, and catalog/maintenance. Defaults SHALL be actions on model cards rather than a separate page. Conversation model picking and configuration-free web fetching SHALL remain outside this interface. Revision 7 SHALL constrain navigation, information hierarchy and action flow.
+The interface SHALL provide onboarding, a model connection/workbench page, separate MCP and search pages, and catalog/maintenance. Defaults SHALL be actions on model cards rather than a separate page. Conversation model picking and configuration-free web fetching SHALL remain outside this interface. Revision 7 SHALL constrain navigation, information hierarchy and action flow while adapting visual surfaces and spacing to the shared design system.
 
 #### Scenario: User configures MCP and search
 
@@ -40,7 +40,7 @@ Onboarding SHALL lead users through connecting a provider/account, adding a mode
 
 ### Requirement: One connection supports separate model cards
 
-A saved connection SHALL reuse one authentication binding for multiple model cards. Cards SHALL expose model options, current availability, general/conversation/Skill Run/title purposes and applicable test results. Missing specialized defaults SHALL inherit the general default; absent title selection SHALL disable provider-based titles. Effects of removal SHALL be shown before confirmation.
+A saved connection SHALL reuse one authentication binding for multiple model cards. Cards SHALL expose model options, current availability, general/conversation/Skill Run/title purposes and applicable test results. Missing specialized defaults SHALL inherit the general default; absent title selection SHALL disable provider-based titles. Effects of removal SHALL be shown before confirmation. Non-ChatGPT connections SHALL support adding and editing custom model cards alongside directory models, marked with a custom badge.
 
 #### Scenario: Two models share a provider key
 
@@ -51,6 +51,11 @@ A saved connection SHALL reuse one authentication binding for multiple model car
 
 - **WHEN** a confirmed removal affects general, specialized or title purposes
 - **THEN** affected general use becomes unset, specialized use returns to general inheritance and title use disables, without selecting an arbitrary replacement
+
+#### Scenario: User adds and edits a custom model under a built-in provider connection
+
+- **WHEN** the user opens Add Model on a built-in API-key or custom connection, switches to the Custom model tab, submits a model ID and explicit capabilities, and later clicks Edit on the saved card
+- **THEN** the settings page dispatches `pi-upsert-model` with `customModel` on creation and with `configurationId` plus updated `customModel` on edit, while keeping ChatGPT connections restricted to account-discovered models
 
 ### Requirement: ChatGPT controls preserve registration semantics
 
@@ -153,3 +158,15 @@ All approved settings pages and necessary runtime behavior SHALL be implemented 
 
 - **WHEN** all pages and required behavior have installed-host verification
 - **THEN** the actual settings entry and candidate are handed to the user for the existing real-account tasks, whose evidence remains separately pending until obtained
+
+### Requirement: Settings chrome aligns with the shared design system and keeps dropdowns in bounds
+
+Settings surfaces, controls, and icons SHALL use the shared `page-chrome.css` 5-tier surface tokens and `icons.css` Material Symbols, with compact spacing and a collapsible primary navigation rail. Self-drawn `Choice` menus SHALL use viewport-clamped `position: fixed` positioning with upward flipping, horizontal clamping, and filtering for long option lists while keeping options inside the `.zs-choice` DOM subtree.
+
+#### Scenario: Compact window uses collapsible navigation without losing layout invariants
+- **WHEN** the user views settings at compact (`760x580`) size or toggles the primary navigation rail
+- **THEN** the single main content scroller, fixed header/nav, purpose summary, and side-by-side workbench columns remain intact
+
+#### Scenario: Choice dropdown opens near viewport edge or inside a scrolled container
+- **WHEN** a user opens a `Choice` menu near the bottom or right edge of the window or inside a scrollable dialog or panel
+- **THEN** the menu flips upward when below-space is insufficient, clamps horizontally within viewport bounds, escapes ancestor `overflow` clipping, and keeps its options queryable inside `.zs-choice`

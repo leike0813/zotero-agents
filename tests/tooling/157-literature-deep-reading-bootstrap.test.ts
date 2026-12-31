@@ -6,6 +6,7 @@ import os from "os";
 import path from "path";
 import { pathToFileURL } from "url";
 import { pythonRuntimeCommand } from "../helpers/pythonRuntime";
+import { compareSkillPackage } from "../../scripts/content-package/check-builtin-skill-contracts";
 import {
   compileSkillJsonSchema,
   type AcpSkillSchemaKey,
@@ -1228,12 +1229,9 @@ describe("Literature deep reading bootstrap skill", function () {
       sourceTemplatesBefore,
     );
 
-    assert.deepEqual(
-      await collectFileMap(skillA),
-      await collectFileMap(skillB),
-    );
+    assert.deepEqual(await compareSkillPackage(skillA, skillB), []);
+    assert.deepEqual(await compareSkillPackage(skillA, skillRoot), []);
     const generated = await collectFileMap(skillA);
-    assert.deepEqual(generated, await collectFileMap(skillRoot));
     assert.notInclude(
       generated["scripts/deep_reading_runtime.py"],
       "skills_src",

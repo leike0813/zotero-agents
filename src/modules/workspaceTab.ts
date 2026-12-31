@@ -23,6 +23,7 @@ import {
   subscribeAcpSkillRunWorkspaceChanges,
 } from "./acp/skillRun/acpSkillRunStore";
 import { countDashboardHumanAttentionTasks } from "./dashboardActiveTasks";
+import { subscribeSkillRunnerBackendHealth } from "./skillRunner/connection/skillRunnerBackendHealthRegistry";
 import {
   listActiveWorkflowTaskSummaries,
   subscribeWorkflowTaskChanges,
@@ -84,6 +85,7 @@ type WorkspaceRuntime = {
   removeMessageListener?: () => void;
   removeAcpSkillRunSubscription?: () => void;
   removeTaskSubscription?: () => void;
+  removeSkillRunnerBackendHealthSubscription?: () => void;
   workspaceSidebarPopoverAnchor?: Element | null;
   handshakeTimer?: ReturnType<typeof setInterval>;
   selectionRestoreTimer?: ReturnType<typeof setTimeout>;
@@ -780,6 +782,7 @@ function cleanupWorkspaceTab() {
     stopWorkspaceSelectionRestore(workspaceTab);
     workspaceTab.removeAcpSkillRunSubscription?.();
     workspaceTab.removeTaskSubscription?.();
+    workspaceTab.removeSkillRunnerBackendHealthSubscription?.();
     uninstallWorkspaceSidebarTaskPopover(workspaceTab);
     cleanupDashboardRuntime(workspaceTab);
     cleanupSynthesisRuntime(workspaceTab);
@@ -922,6 +925,10 @@ export async function openZoteroSkillsWorkspaceTab(
   runtime.removeTaskSubscription = subscribeWorkflowTaskChanges(() => {
     syncWorkspaceSidebarEntry(runtime);
   });
+  runtime.removeSkillRunnerBackendHealthSubscription =
+    subscribeSkillRunnerBackendHealth(() => {
+      syncWorkspaceSidebarEntry(runtime);
+    });
   workspaceTab = runtime;
   attachBridge(runtime);
   setFrameSource(frame, resolveWorkspacePageUrl());

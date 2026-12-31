@@ -22,7 +22,11 @@ import {
   type AssistantWorkspacePublication,
   type AssistantWorkspacePublicationKind,
 } from "../../src/modules/assistant/publication/assistantWorkspacePublication.js";
-import { parseAssistantWorkspaceTranscriptPageRequest } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
+import {
+  parseAssistantWorkspaceTranscriptPageRequest,
+  normalizeAssistantWorkspaceTranscriptItem,
+  createAssistantWorkspaceTranscriptMutation,
+} from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
 import type { AssistantWorkspaceTranscriptRegion } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication.js";
 import { AssistantWorkspacePublicationCoordinator } from "../../src/modules/assistant/publication/assistantWorkspacePublicationCoordinator.js";
 import {
@@ -277,6 +281,40 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     assert.lengthOf(after.composer!.runtimeOptions!.model.options, 1);
   });
 
+  it("toggles ACP Skill Run auto-approve through handleChildAction and publishes updated policy", async function () {
+    const before = await readAcpSkillRunWorkspaceRegions({
+      requestId: "request-1",
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(before["owner-control"]!.permissionPolicy, {
+      autoApprove: false,
+      canSetAutoApprove: true,
+    });
+    const host = {
+      win: {} as _ZoteroTypes.MainWindow,
+      activeTarget: "library" as const,
+      activeTab: "acp-skills" as const,
+      readyTabGenerations: new Map(),
+      tabStates: new Map(),
+      publicationRuntime: null,
+    } as never;
+    await handleChildAction(host, "library", {
+      source: "acp-skills",
+      owner: skillsOwner,
+      action: "set-auto-approve-permissions",
+      actionId: "toggle-auto-approve",
+      payload: { enabled: true },
+    });
+    const after = await readAcpSkillRunWorkspaceRegions({
+      requestId: "request-1",
+      kinds: ["owner-control"],
+    });
+    assert.deepEqual(after["owner-control"]!.permissionPolicy, {
+      autoApprove: true,
+      canSetAutoApprove: true,
+    });
+  });
+
   beforeEach(async function () {
     // Reset sequence mirrors tests/skillrunner/107 beforeEach; the acp-chat side is
     // cleaned by installAcpSessionManagerTestHooks like the 96-* suites.
@@ -467,6 +505,60 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
         ],
       },
     };
+  });
+
+  it("clears tool progress and skips a rejected page without blocking its successor", async function () {
+    const tool = {
+      id: "tool",
+      kind: "tool_call",
+      createdAt: "2026-07-21T00:00:00.000Z",
+    };
+    const item = normalizeAssistantWorkspaceTranscriptItem(tool);
+    assert.deepInclude(
+      createAssistantWorkspaceTranscriptMutation({
+        op: "patch_item",
+        itemId: tool.id,
+        beforeItem: { ...tool, progressTasks: [{ id: "previous" }] },
+        afterItem: tool,
+      }),
+      { patch: { progressTasks: [] } },
+    );
+    const owner = skillrunnerOwner;
+    const posts: string[] = [];
+    let rejectNext = false;
+    const coordinator = new AssistantWorkspacePublicationCoordinator({
+      scopeKey: "rejection",
+      getActiveOwner: () => owner,
+      post(publication) {
+        assertAssistantWorkspacePublication(publication);
+        if (rejectNext) {
+          rejectNext = false;
+          throw new Error("invalid page");
+        }
+        posts.push(publication.publicationId);
+        return true;
+      },
+    });
+    const region = {
+      ...skillrunnerTranscript,
+      page: { ...skillrunnerTranscript.page!, items: [item] },
+    };
+    const send = (cause: "activation" | "page-request") =>
+      coordinator.publishTranscriptSnapshot({ owner, cause, region })!
+        .publicationId;
+    const first = send("activation");
+    rejectNext = true;
+    const rejected = coordinator.waitForPostedPublication(send("page-request"));
+    const last = send("page-request");
+    coordinator.acknowledge({
+      publicationId: first,
+      stage: "render-complete",
+      outcome: "accepted",
+      reason: null,
+      failure: null,
+    });
+    assert.deepEqual(posts, [first, last]);
+    assert.isUndefined(await rejected);
   });
 
   it("defines one exhaustive strict registry for all three sources", function () {
@@ -1832,6 +1924,43 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
       { navigationReads: 1, transcriptReads: 1, regionReads: 1 },
     );
 
+    const switchStart = posts.length;
+    const pendingPage = runtime.requestTranscriptPage({
+      adapter,
+      context: {},
+      owner: skillrunnerOwner,
+      cause: "page-request",
+    });
+    runtime.leaveTab(adapter.source);
+    const returning = runtime.initialize({
+      adapter,
+      context: {},
+      cause: "initialization",
+    });
+    assert.strictEqual(
+      returning,
+      runtime.initialize({ adapter, context: {}, cause: "activation" }),
+    );
+    await returning;
+    assert.isUndefined(await pendingPage);
+    assert.deepEqual(
+      { navigationReads, transcriptReads, regionReads },
+      {
+        navigationReads: 2,
+        transcriptReads: 3,
+        regionReads: 2,
+      },
+    );
+    const statuses = () =>
+      posts
+        .slice(switchStart)
+        .flatMap((post) =>
+          post.publicationKind === "transcript" &&
+          post.publicationForm === "snapshot"
+            ? [post.payload.status]
+            : [],
+        );
+    assert.deepEqual(statuses(), ["ready"]);
     generation = "document-2";
     await runtime.initialize({
       adapter,
@@ -1840,9 +1969,9 @@ describe("Assistant Workspace ACP publication data plane v1", function () {
     });
     assert.deepEqual(
       { navigationReads, transcriptReads, regionReads },
-      { navigationReads: 2, transcriptReads: 2, regionReads: 2 },
+      { navigationReads: 3, transcriptReads: 4, regionReads: 3 },
     );
-    assert.isNotEmpty(posts);
+    assert.deepEqual(statuses(), ["ready", "loading", "ready"]);
   });
 
   it("prevents a superseded owner initialization from publishing stale regions", async function () {

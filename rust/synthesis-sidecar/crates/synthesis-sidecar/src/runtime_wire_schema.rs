@@ -13,6 +13,7 @@ pub(super) fn pattern_matches(pattern: &str, text: &str) -> bool {
     match pattern {
         "\\S" => text.chars().any(|ch| !ch.is_whitespace()),
         "^[0-9]+$" => !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()),
+        "^[0-9]{0,15}$" => text.len() <= 15 && text.bytes().all(|byte| byte.is_ascii_digit()),
         "^(0|[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|250)$" => text
             .parse::<u16>()
             .is_ok_and(|value| value <= 250 && value.to_string() == text),

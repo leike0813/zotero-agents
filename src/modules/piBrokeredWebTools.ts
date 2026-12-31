@@ -1,6 +1,7 @@
 import { getPref, setPref } from "../utils/prefs";
 import {
   defaultPiWebSources,
+  PI_EXA_ORIGIN,
   piWebSourceTestBinding,
   PI_WEB_SOURCE_CATALOG,
   BRAVE_MCP_PACKAGE_VERSION,
@@ -26,6 +27,7 @@ import {
 } from "./piCredentialStore";
 import { sha256PrefixedHex } from "../utils/sha256";
 import {
+  PI_BROKERED_WEB_OPERATION_PROFILES,
   requestPiBrokeredWebOperation,
   type PiBrokeredWebOperation,
   type PiBrokeredWebHttpResponse,
@@ -33,7 +35,7 @@ import {
 import {
   classifyPiOutboundUrl,
   PiOutboundNetworkError,
-} from "./piOutboundNetworkPolicy";
+} from "../shared/piOutboundNetworkPolicy";
 import type { PiCredentialMaterial } from "../shared/piProviderContract";
 import type {
   PiGatewayToolDefinition,
@@ -228,6 +230,32 @@ function safeUrl(raw: unknown): string {
   } catch {
     fail("web_contract_invalid", true);
   }
+}
+/** Model-callable input validation: one absolute anonymous HTTP(S) URL. */
+function validateCallUrl(raw: string): string {
+  return classifyPiOutboundUrl(raw).url;
+}
+function webFailureSuggestion(code: string): string {
+  if (
+    /^pi_network_(?:invalid_url|scheme_denied|userinfo_denied|url_too_long)$/.test(
+      code,
+    )
+  )
+    return "Use an absolute HTTP or HTTPS URL without credentials, fragment, or more than 8 KiB.";
+  if (/^pi_network_/.test(code))
+    return "Use an approved public HTTPS destination, or configure local-network access in settings before retrying.";
+  if (code === "source_rate_limited")
+    return "Retry later or choose another source.";
+  if (code === "pi_network_timeout" || code === "pi_network_failed")
+    return "Check the network state and prior result before trying again.";
+  if (code === "web_http_error") return "Retry later or choose another source.";
+  if (code === "web_content_type_unsupported")
+    return "Fetch HTML, plain text, or JSON instead.";
+  if (code === "web_output_too_large" || code === "web_contract_invalid")
+    return "Request a smaller or simpler resource.";
+  if (code === "policy_denied")
+    return "Use an allowed URL or request the required network approval.";
+  return "Retry later or choose another source.";
 }
 function normalizeRaw(
   raw: unknown,
@@ -512,6 +540,8 @@ function readableHtml(document: Document, base: string) {
   };
 }
 
+const DEEPSEEK_SEARCH = PI_BROKERED_WEB_OPERATION_PROFILES["deepseek-search"];
+const MAX_SOURCES = 32;
 const KINDS = Object.values(PI_WEB_SOURCE_CATALOG).map((s) => s.kind);
 const OPENAI_SEARCH_MODEL = /^(?:gpt-(?:4(?:[.]1|o)|[5-9])|o[34])(?:[.-]|$)/;
 const ANTHROPIC_SEARCH_MODEL =
@@ -573,7 +603,7 @@ export type PiWebTurn = {
 };
 
 function normalizeSources(value: unknown): PiWebSource[] {
-  if (!Array.isArray(value) || value.length > 32)
+  if (!Array.isArray(value) || value.length > MAX_SOURCES)
     throw new Error("web_source_invalid");
   const seen = new Set<string>();
   return value.map((raw) => {
@@ -632,10 +662,15 @@ function normalizeSources(value: unknown): PiWebSource[] {
         throw new Error("web_cleartext_credential_denied");
       raw = { ...raw, endpoint: facts.url };
     }
+    // Discard the old Exa-only grant without invalidating the saved registry.
+    if (
+      raw.kind === "exa-mcp" &&
+      raw.localNetworkApprovedOrigin === PI_EXA_ORIGIN
+    )
+      raw = { ...raw, localNetworkApprovedOrigin: undefined };
     if (
       raw.localNetworkApprovedOrigin !== undefined &&
-      (typeof raw.localNetworkApprovedOrigin !== "string" ||
-        !raw.endpoint ||
+      (!raw.endpoint ||
         new URL(raw.endpoint).origin !== raw.localNetworkApprovedOrigin)
     )
       throw new Error("web_source_invalid");
@@ -651,14 +686,14 @@ export function createPiBrokeredWebTools(options: Options = {}) {
   const resolveChatGPTSelection =
     options.resolveChatGPTSelection ||
     (async (target: PiWebNativeTarget, modelId: string) => {
-      const [{ loadPiModelCatalog }, { resolvePiModelSelection }] =
+      const [{ loadPiSelectionCatalog }, { resolvePiModelSelection }] =
         await Promise.all([
           import("./piModelCatalog"),
           import("./piProviderConfiguration"),
         ]);
       return resolvePiModelSelection({
         kind: "conversation",
-        catalog: await loadPiModelCatalog(),
+        catalog: await loadPiSelectionCatalog(),
         credentials: listPiCredentials(),
         explicit: { configurationId: target.configurationId, modelId },
       });
@@ -687,7 +722,21 @@ export function createPiBrokeredWebTools(options: Options = {}) {
   };
   function listSources(): PiWebSource[] {
     const raw = String(getPref("piWebSourcesJson") || "");
-    return raw ? normalizeSources(JSON.parse(raw)) : defaultPiWebSources();
+    if (!raw) return defaultPiWebSources();
+    const saved = normalizeSources(JSON.parse(raw));
+    // Existing preferences contain the full catalog at the time of saving.
+    const kind = "deepseek-native";
+    if (
+      saved.length < MAX_SOURCES &&
+      !saved.some((s) => s.kind === kind || s.id === kind)
+    )
+      saved.push({
+        id: kind,
+        kind,
+        label: PI_WEB_SOURCE_CATALOG[kind].label,
+        enabled: false,
+      });
+    return saved;
   }
   function saveSources(sources: PiWebSource[]) {
     const normalized = normalizeSources(sources);
@@ -733,7 +782,8 @@ export function createPiBrokeredWebTools(options: Options = {}) {
     );
     const match = sources.findIndex(
       (s) =>
-        ["openai-native", "anthropic-native"].includes(s.source.kind) &&
+        PI_WEB_SOURCE_CATALOG[s.source.kind]?.provider &&
+        model?.configurationId &&
         s.source.modelConfigurationId === model?.configurationId,
     );
     if (match > 0) sources.unshift(...sources.splice(match, 1));
@@ -763,7 +813,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
   ): PiWebNativeTarget | undefined {
     if (
       !state ||
-      !["openai-native", "anthropic-native"].includes(source.kind) ||
+      !PI_WEB_SOURCE_CATALOG[source.kind]?.provider ||
       !source.modelConfigurationId
     )
       return undefined;
@@ -775,11 +825,21 @@ export function createPiBrokeredWebTools(options: Options = {}) {
       (entry) => entry.id === configuration?.connectionId,
     );
     if (!configuration || !connection) return undefined;
+    if (
+      source.kind === "deepseek-native" &&
+      [connection.baseUrl, connection.binding?.baseUrl].some(
+        (url) => url && new URL(url).origin !== DEEPSEEK_SEARCH.origin,
+      )
+    )
+      return undefined;
     return {
       configurationId: configuration.id,
       connectionId: connection.id,
       provider: connection.provider,
-      modelId: source.searchModelId || configuration.modelId,
+      modelId:
+        source.kind === "deepseek-native"
+          ? configuration.modelId
+          : source.searchModelId || configuration.modelId,
       authVariant: connection.authVariant,
       ...(connection.credentialRef
         ? { credentialRef: connection.credentialRef }
@@ -863,17 +923,18 @@ export function createPiBrokeredWebTools(options: Options = {}) {
     native: PiWebNativeTarget | undefined,
   ): string[] {
     const missing: string[] = [];
+    const provider = PI_WEB_SOURCE_CATALOG[source.kind]?.provider;
+    if (provider && !native) return ["connection"];
     if (native) {
       if (!native.connection) missing.push("connection");
       if (!native.credentialRef) missing.push("credential");
-      if (native.authVariant === "none") missing.push("authentication");
-      if (!native.enabled) missing.push("disabled_connection");
       if (
-        !(source.kind === "openai-native"
-          ? native.provider === "openai"
-          : native.provider === "anthropic")
+        native.authVariant === "none" ||
+        (provider === "deepseek" && native.authVariant !== "api-key")
       )
-        missing.push("provider");
+        missing.push("authentication");
+      if (!native.enabled) missing.push("disabled_connection");
+      if (native.provider !== provider) missing.push("provider");
       if (
         !searchModelAllowed(
           source.kind,
@@ -1063,7 +1124,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
           : {
               url:
                 source.kind === "exa-mcp"
-                  ? "https://mcp.exa.ai/mcp"
+                  ? PI_EXA_ORIGIN + "/mcp"
                   : "https://mcp.tavily.com/mcp/",
             }),
         enabled: true,
@@ -1087,6 +1148,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
       } catch (error) {
         const code = error instanceof Error ? error.message : "";
         if (signal.aborted) fail("canceled", true);
+        if (error instanceof PiOutboundNetworkError) fail(error.code, true);
         if (/denied|approval_required/.test(code)) fail("policy_denied", true);
         fail("source_unavailable");
       }
@@ -1162,28 +1224,24 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         await client.close().catch(() => {});
       }
     }
-    if (["openai-native", "anthropic-native"].includes(source.kind)) {
+    const provider = PI_WEB_SOURCE_CATALOG[source.kind]?.provider;
+    if (provider) {
       const config = frozen.native;
       const openai = source.kind === "openai-native";
       const chatGPT = openai && config?.authVariant === "chatgpt";
-      const expected = openai ? ["openai"] : ["anthropic"];
+
       if (
         !config?.enabled ||
-        !expected.includes(config.provider) ||
+        config.provider !== provider ||
         !config.credentialRef ||
         config.authVariant === "none"
       )
         fail("source_unavailable");
-      const origin = config.baseUrl
-        ? new URL(config.baseUrl).origin
-        : openai
-          ? "https://api.openai.com"
-          : "https://api.anthropic.com";
-      if (
-        ![
-          openai ? "https://api.openai.com" : "https://api.anthropic.com",
-        ].includes(origin)
-      )
+      const origin =
+        provider === "deepseek"
+          ? DEEPSEEK_SEARCH.origin
+          : PI_BROKERED_WEB_OPERATION_PROFILES[provider].origin;
+      if (config.baseUrl && new URL(config.baseUrl).origin !== origin)
         fail("source_unavailable");
       if (
         chatGPT &&
@@ -1398,6 +1456,21 @@ export function createPiBrokeredWebTools(options: Options = {}) {
 
       if (config.authVariant !== "api-key" || material.kind !== "api-key")
         fail("source_unavailable");
+      if (source.kind === "deepseek-native") {
+        const data = parseJsonResponse(
+          await send({
+            kind: "deepseek-search",
+            url: `${origin}${DEEPSEEK_SEARCH.path}`,
+            headers: {
+              Authorization: `Bearer ${material.secret}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ query, count: max }),
+            signal,
+          }),
+        );
+        return { result: normalizeRaw(data.results, query, source, max) };
+      }
       const operation: PiBrokeredWebOperation = openai
         ? {
             kind: "openai",
@@ -1687,23 +1760,38 @@ export function createPiBrokeredWebTools(options: Options = {}) {
       const known =
         error instanceof WebFailure
           ? error
-          : new WebFailure(
-              error instanceof PiOutboundNetworkError
-                ? error.code
-                : "web_fetch_failed",
-              true,
-              error instanceof Error &&
-                /timeout|aborted|failed/.test(error.message),
-            );
+          : error instanceof PiOutboundNetworkError
+            ? new WebFailure(
+                error.code === "pi_network_aborted" ? "canceled" : error.code,
+                true,
+                error.code === "pi_network_aborted" ||
+                  /timeout|failed/.test(error.code),
+              )
+            : new WebFailure(
+                "web_fetch_failed",
+                true,
+                error instanceof Error &&
+                  /timeout|aborted|failed/.test(error.message),
+              );
+      const canceled = known.code === "canceled";
+      const uncertain = known.uncertain;
       return {
-        status: known.code === "canceled" ? "canceled" : "failed",
-        effectCertainty: known.uncertain ? "unknown" : "confirmed_none",
-        code: known.code,
+        status: canceled ? "canceled" : "failed",
+        effectCertainty: uncertain ? "unknown" : "confirmed_none",
+        ...(canceled ? {} : { code: known.code }),
         retryable: false,
+        ...(canceled
+          ? {}
+          : {
+              details: {
+                suggestion: webFailureSuggestion(known.code),
+              },
+            }),
       };
     };
     return [
       {
+        delegation: "read",
         capabilityId: "web.search",
         name: "web_search",
         description:
@@ -1712,7 +1800,12 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         schema: {
           type: "object",
           properties: {
-            query: { type: "string", minLength: 1, maxLength: 8192 },
+            query: {
+              type: "string",
+              minLength: 1,
+              maxLength: 8192,
+              pattern: "\\S",
+            },
             maxResults: {
               type: "integer",
               minimum: 1,
@@ -1746,7 +1839,8 @@ export function createPiBrokeredWebTools(options: Options = {}) {
           return {
             effects: [...new Set(effects)],
             authorizationKeys: keys,
-            resourceKeys: turn.sources.map((s) => `web:${s.source.id}`),
+            // Read-only searches are independent even when they share a source.
+            resourceKeys: [],
             cost: Math.max(1, turn.sources.length),
             safeRefs: turn.sources.map((s) => `web:${s.source.id}`),
           };
@@ -1770,6 +1864,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         },
       },
       {
+        delegation: "read",
         capabilityId: "web.fetch",
         name: "web_fetch",
         description:
@@ -1777,7 +1872,12 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         schema: {
           type: "object",
           properties: {
-            url: { type: "string", minLength: 1, maxLength: 8192 },
+            url: {
+              type: "string",
+              minLength: 1,
+              maxLength: 8192,
+              pattern: "^[hH][tT][tT][pP][sS]?://",
+            },
           },
           required: ["url"],
           additionalProperties: false,
@@ -1785,7 +1885,7 @@ export function createPiBrokeredWebTools(options: Options = {}) {
         minimumEffects: ["external-egress"],
         maxResultBytes: OUTPUT_BYTES,
         classify: async (args) => {
-          const url = (args as { url: string }).url;
+          const url = validateCallUrl((args as { url: string }).url);
           const facts = await inspect(url);
           return {
             effects: [
@@ -1796,22 +1896,25 @@ export function createPiBrokeredWebTools(options: Options = {}) {
             ],
             authorizationKeys:
               facts.location !== "public" ? [`network:${facts.origin}`] : [],
-            resourceKeys: [`network:${facts.origin}`],
+            // Read-only fetches are independent even when they share an origin.
+            resourceKeys: [],
             cost: 1,
           };
         },
         execute: async (args, context) => {
-          const url = (args as { url: string }).url;
-          const origin = new URL(url).origin;
-          const approval = context.authorizedKeys?.includes(`network:${origin}`)
-            ? origin
-            : undefined;
           try {
+            const url = validateCallUrl((args as { url: string }).url);
+            const origin = new URL(url).origin;
+            const approval = context.authorizedKeys?.includes(
+              `network:${origin}`,
+            )
+              ? origin
+              : undefined;
             return {
               status: "completed",
               effectCertainty: "confirmed_complete",
               value: (await fetchPage(
-                args as { url: string },
+                { url },
                 context.signal,
                 approval,
               )) as unknown as JsonValue,

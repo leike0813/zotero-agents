@@ -9,7 +9,7 @@ use crate::knowledge_checkpoint::KnowledgeCheckpointRepositoryPort;
 use crate::library_snapshot_index::LibrarySnapshotIndexRepositoryPort;
 use crate::reference_matching::ReferenceReviewDecision;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 use synthesis_canonical_store::{
     CanonicalBasis, CanonicalError, CanonicalReceipt, CanonicalStore, CanonicalTopicAsset,
@@ -176,26 +176,7 @@ pub trait TopicGraphRepositoryPort: Send + Sync {
     ) -> Result<(TopicGraphReplacement, usize, usize), String> {
         Err("review_page_query_unsupported".into())
     }
-    fn load_window(&self, limit: usize) -> Result<TopicGraphReplacement, String> {
-        let mut snapshot = self.load()?;
-        snapshot.nodes.truncate(limit);
-        let topic_ids = snapshot
-            .nodes
-            .iter()
-            .map(|node| node.topic_id.as_str())
-            .collect::<std::collections::HashSet<_>>();
-        snapshot.edges.retain(|edge| {
-            topic_ids.contains(edge.source_topic_id.as_str())
-                && topic_ids.contains(edge.target_topic_id.as_str())
-        });
-        snapshot.edges.truncate(limit.saturating_mul(4));
-        snapshot.reviews.retain(|review| {
-            topic_ids.contains(review.source_topic_id.as_str())
-                && topic_ids.contains(review.target_topic_id.as_str())
-        });
-        snapshot.reviews.truncate(limit.saturating_mul(2));
-        Ok(snapshot)
-    }
+    fn load_page(&self, offset: usize) -> Result<(TopicGraphReplacement, bool), String>;
     fn replace(
         &self,
         expected_manifest_hash: Option<&str>,
@@ -519,6 +500,13 @@ impl RepositoryPort {
                 .and_then(|value| value.parse::<i64>().ok())
                 .ok_or_else(|| "repository_unavailable".to_owned())
         })
+    }
+
+    pub(crate) fn active_tag_audit_keys(
+        &self,
+        targets: &[(i64, String)],
+    ) -> Result<HashSet<(i64, String)>, String> {
+        self.with_reader(|repository| repository.list_active_tag_audit_keys(targets))
     }
 
     pub(crate) fn reference_operation(
@@ -942,8 +930,8 @@ impl TopicGraphRepositoryPort for RepositoryPort {
         self.with_reader(|repository| repository.load_topic_graph_review_page(query))
     }
 
-    fn load_window(&self, limit: usize) -> Result<TopicGraphReplacement, String> {
-        self.with_reader(|repository| repository.load_topic_graph_window(limit))
+    fn load_page(&self, offset: usize) -> Result<(TopicGraphReplacement, bool), String> {
+        self.with_reader(|repository| repository.load_topic_graph_page(offset))
     }
 
     fn replace(

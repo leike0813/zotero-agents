@@ -1,5 +1,16 @@
 import { resolveRuntimeWindowCandidates } from "./runtimeBridge";
 
+/** Retry-After accepts delay seconds or an HTTP date. */
+export function parseRetryAfterMs(raw?: string | null) {
+  if (!raw?.trim()) return undefined;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.round(seconds * 1000);
+  }
+  const date = Date.parse(raw);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : undefined;
+}
+
 export type PromiseSettlementWatchdog = {
   clear: () => void;
 };

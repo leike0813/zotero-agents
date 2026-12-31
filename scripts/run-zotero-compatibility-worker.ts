@@ -117,6 +117,26 @@ async function main() {
   );
   context.test.watch = false;
   context.test.headless = resolveZoteroTestDisplayMode().needsXvfb;
+  const feedCommit = process.env.ZOTERO_TEST_CONTENT_FEED_COMMIT?.trim();
+  const channel = process.env.ZOTERO_TEST_CONTENT_CHANNEL;
+  if (feedCommit) {
+    if (
+      !/^[a-f0-9]{40}$/.test(feedCommit) ||
+      !channel ||
+      !["stable", "beta", "dev"].includes(channel)
+    )
+      throw new Error("Invalid compatibility content feed identity");
+    const prefix =
+      "extensions.zotero.zotero-skills.content" +
+      channel[0].toUpperCase() +
+      channel.slice(1);
+    const url = `https://raw.githubusercontent.com/leike0813/zotero-agents-workflows/${feedCommit}/${channel}/feed.json`;
+    context.test.prefs = {
+      ...context.test.prefs,
+      [prefix + "FeedUrl"]: url,
+      [prefix + "FeedMirrorUrl"]: url,
+    };
+  }
   context.test.prefs = {
     ...context.test.prefs,
     "extensions.zotero.zotero-skills.compatibilityTestXpiPath": String(

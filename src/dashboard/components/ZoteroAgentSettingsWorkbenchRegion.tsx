@@ -19,6 +19,7 @@ import {
   Button,
   Choice,
   Header,
+  ProviderIcon,
   Switch,
   text,
   type SettingsLabels,
@@ -33,8 +34,15 @@ function ModelCard(props: {
   return (
     <article class="zs-card zs-model-card" data-testid={"card-" + card.id}>
       <div class="zs-row zs-spread">
-        <div>
-          <strong>{card.name}</strong>
+        <div class="zs-model-card-title">
+          <div class="zs-row zs-model-card-heading">
+            <strong>{card.name}</strong>
+            {card.isCustom && (
+              <Badge tone="info">
+                {text(labels, "customModelBadge", "Custom")}
+              </Badge>
+            )}
+          </div>
           <small class="muted">{card.note}</small>
           {card.overlayApplied && (
             <small class="muted" data-testid={"card-overlay-" + card.id}>
@@ -53,6 +61,7 @@ function ModelCard(props: {
               label={card.name + " · " + text(labels, "reasoning", "Reasoning")}
               value={card.reasoning.value}
               options={card.reasoning.options}
+              labels={labels}
               testId={"reasoning-" + card.id}
               onChange={(value) => handlers.setCardReasoning(card.id, value)}
             />
@@ -93,24 +102,59 @@ function ModelCard(props: {
                 ? purpose.label +
                   " · " +
                   text(labels, "purposeFollowsGeneral", "Follows general")
-                : text(
-                    labels,
-                    {
-                      global: "purposeSetGeneral",
-                      conversation: "purposeSetConversation",
-                      skillRun: "purposeSetSkillRun",
-                      auxiliary: "purposeSetTitle",
-                    }[purpose.key],
-                    "Set as " + purpose.label.toLowerCase(),
-                  )}
+                : purpose.key === "subagent"
+                  ? text(
+                      labels,
+                      "subagentInherit",
+                      "Subagent · inherits this turn's main agent",
+                    )
+                  : text(
+                      labels,
+                      {
+                        global: "purposeSetGeneral",
+                        conversation: "purposeSetConversation",
+                        skillRun: "purposeSetSkillRun",
+                        subagent: "purposeSubagent",
+                        auxiliary: "purposeSetTitle",
+                      }[purpose.key],
+                      "Set as " + purpose.label.toLowerCase(),
+                    )}
           </button>
         ))}
       </div>
+      {card.subagentReasoning && (
+        <div class="zs-reasoning" data-testid={"subagent-reasoning-" + card.id}>
+          <span>{text(labels, "subagentReasoning", "Subagent reasoning")}</span>
+          <Choice
+            label={
+              card.name +
+              " · " +
+              text(labels, "subagentReasoning", "Subagent reasoning")
+            }
+            value={card.subagentReasoning.value}
+            options={card.subagentReasoning.options}
+            labels={labels}
+            testId={"reasoning-subagent-" + card.id}
+            onChange={(value) => handlers.setSubagentReasoning(card.id, value)}
+          />
+        </div>
+      )}
       <div class="zs-row zs-spread">
         <Badge tone={card.test ? card.test.tone : "muted"}>
           {card.test ? card.test.label : text(labels, "testNone", "Not tested")}
         </Badge>
         <div class="zs-row">
+          {card.isCustom && (
+            <Button
+              labels={labels}
+              small
+              disabled={!card.canEdit}
+              testId={"edit-model-" + card.id}
+              onClick={() => handlers.openCustomModelEditor(card.id)}
+            >
+              {text(labels, "editModel", "Edit")}
+            </Button>
+          )}
           <Button
             labels={labels}
             small
@@ -136,6 +180,18 @@ function ModelCard(props: {
         <p class="muted" role="status" data-testid={"test-detail-" + card.id}>
           {card.testDetail}
         </p>
+      )}
+      {card.fakeIpRequired && (
+        <div class="zs-row">
+          <Button
+            labels={labels}
+            small
+            testId={"model-fake-ip-" + card.id}
+            onClick={() => handlers.goToFakeIpCompatibility()}
+          >
+            {text(labels, "fakeIpCompatibilityAction", "Open Fake-IP setting")}
+          </Button>
+        </div>
       )}
     </article>
   );
@@ -363,7 +419,11 @@ export const WorkbenchRegion = memo(
                       data-testid={"connection-" + row.id}
                       onClick={() => handlers.selectConnection(row.id)}
                     >
-                      <span class="zs-mark">{row.mark}</span>
+                      <ProviderIcon
+                        kind={row.kind}
+                        provider={row.provider}
+                        label={row.label}
+                      />
                       <span>
                         <strong>{row.label}</strong>
                         <small class="muted">{row.stateLabel}</small>
@@ -383,9 +443,12 @@ export const WorkbenchRegion = memo(
                   >
                     <div class="zs-row zs-spread">
                       <div class="zs-row">
-                        <span class="zs-mark">
-                          {detail.kind === "chatgpt" ? "C" : "API"}
-                        </span>
+                        <ProviderIcon
+                          kind={detail.kind}
+                          provider={detail.provider}
+                          label={detail.label}
+                          size={28}
+                        />
                         <div>
                           <h3>{detail.label}</h3>
                           <small class="muted">

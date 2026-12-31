@@ -3310,40 +3310,45 @@ describe("System E2E Host Bridge owner restart", function () {
           previousApprovalSetting,
         } satisfies HostBridgeRestartState),
       );
-      setPref("hostBridgeDisableWriteApproval", true);
-      await IOUtils.writeUTF8(
-        hostBridgeAdmissionCheckpointPath("armed.json"),
-        JSON.stringify({ operationId }),
-      );
-      const bridge = await ensureHostBridgeServer();
-      assert.equal(bridge.status, "running");
-      await emitZoteroTestDebug({
-        kind: "system-e2e-owner-restart-request",
-        caseId: "HB-03",
-        operationId,
-        processId,
-      });
-
-      const unexpected = await runHostBridgeCli([
-        "mutation",
-        "note",
-        "create",
-        "--item",
-        `${parent.libraryID}:${parent.key}`,
-        "--input",
-        JSON.stringify({ content: facts.html }),
-        "--operation-id",
-        operationId,
-      ]);
-      setPref("hostBridgeDisableWriteApproval", previousApprovalSetting);
-      await removeHostBridgeAdmissionCheckpoint();
-      await eraseItems([parent]);
-      await IOUtils.remove(hostBridgeRestartStatePath(), {
-        ignoreAbsent: true,
-      });
-      throw new Error(
-        `system_e2e_owner_restart_not_performed:${unexpected.exitCode}`,
-      );
+      try {
+        setPref("hostBridgeDisableWriteApproval", true);
+        await IOUtils.writeUTF8(
+          hostBridgeAdmissionCheckpointPath("armed.json"),
+          JSON.stringify({ operationId }),
+        );
+        const bridge = await ensureHostBridgeServer();
+        assert.equal(bridge.status, "running");
+        // The runner waits for this mutation's admission before killing the host.
+        const [, unexpected] = await Promise.all([
+          emitZoteroTestDebug({
+            kind: "system-e2e-owner-restart-request",
+            caseId: "HB-03",
+            operationId,
+            processId,
+          }),
+          runHostBridgeCli([
+            "mutation",
+            "note",
+            "create",
+            "--item",
+            `${parent.libraryID}:${parent.key}`,
+            "--input",
+            JSON.stringify({ content: facts.html }),
+            "--operation-id",
+            operationId,
+          ]),
+        ]);
+        throw new Error(
+          `system_e2e_owner_restart_not_performed:${unexpected.exitCode}`,
+        );
+      } finally {
+        setPref("hostBridgeDisableWriteApproval", previousApprovalSetting);
+        await removeHostBridgeAdmissionCheckpoint();
+        await eraseItems([parent]);
+        await IOUtils.remove(hostBridgeRestartStatePath(), {
+          ignoreAbsent: true,
+        });
+      }
     }
 
     const state = await readHostBridgeRestartState();

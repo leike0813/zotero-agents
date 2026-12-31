@@ -144,6 +144,12 @@ export function piOwnerPersistenceSharedTests(getRoot: () => string) {
       assert.equal(created.metadata.selection, "config-1");
       assert.equal(created.metadata.title, "");
       assert.equal(created.metadata.generation, 1);
+      assert.isFalse(created.metadata.autoApprove);
+      const autoApprove = updatePiConversationMetadata(conversationId, {
+        autoApprove: true,
+      });
+      assert.isTrue(autoApprove.autoApprove);
+      assert.isTrue(getPiConversationMetadata(conversationId)?.autoApprove);
 
       const agent = updatePiConversationMetadata(
         conversationId,
@@ -190,6 +196,9 @@ export function piOwnerPersistenceSharedTests(getRoot: () => string) {
       );
       assert.equal(restored.conversationId, conversationId);
       assert.equal(restored.title, "Archived title");
+      assert.isTrue(restored.autoApprove);
+      updatePiConversationMetadata(conversationId, { autoApprove: false });
+      assert.isFalse(getPiConversationMetadata(conversationId)?.autoApprove);
 
       assert.throws(
         () => markPiConversationDeleting(conversationId),
@@ -518,6 +527,14 @@ export function piOwnerPersistenceSharedTests(getRoot: () => string) {
       await appendPiConversationFact(
         ref,
         {
+          kind: "skill_run_apply_receipt",
+          payload: { status: "failed", code: "workflow_apply_failed" },
+        },
+        root,
+      );
+      await appendPiConversationFact(
+        ref,
+        {
           kind: "skill_run_archive",
           payload: { archivedAt: new Date().toISOString() },
         },
@@ -536,6 +553,8 @@ export function piOwnerPersistenceSharedTests(getRoot: () => string) {
       );
       assert.equal(rebuilt?.taskName, "Demo Task");
       assert.equal(rebuilt?.status, "succeeded");
+      assert.equal(rebuilt?.applyState, "failed");
+      assert.equal(rebuilt?.applyError, "workflow_apply_failed");
       assert.isTrue(rebuilt?.archived);
       assert.deepEqual(rebuilt?.counts, {
         user: 1,

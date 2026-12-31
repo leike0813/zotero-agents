@@ -1,6 +1,9 @@
 import { sha256PrefixedHex } from "../utils/sha256";
 import { getBaseName, joinPath } from "../utils/path";
-import type { AcpSkillRunRequestV1 } from "../providers/contracts";
+import type {
+  AcpSkillRunRequestV1,
+  SkillRunnerJobRequestV1,
+} from "../providers/contracts";
 import type {
   PluginSkillRegistryEntry,
   PluginSkillRegistrySnapshot,
@@ -383,10 +386,18 @@ export async function prepareSkillRun(args: {
   const primarySkillDir =
     normalizeString(args.materialization.primarySkillDir) ||
     args.skillEntry.sourceDir;
-  // The ACP helper is typed against the remapped ACP request but only reads
-  // input/parameter, so the neutral job request passes through unchanged.
+  // Validate upload fields against their local sources before staging them.
+  const validationRequest =
+    args.request.kind === "skillrunner.job.v1" &&
+    args.request.upload_files?.length
+      ? (
+          await import("./acp/skillRun/acpSkillRunRequestAdapter")
+        ).adaptSkillRunnerJobToAcpSkillRun(
+          args.request as SkillRunnerJobRequestV1,
+        )
+      : (args.request as AcpSkillRunRequestV1);
   const requestValidation = await validateAcpSkillRunRequestAgainstSchemas({
-    request: args.request as AcpSkillRunRequestV1,
+    request: validationRequest,
     runnerJson,
     skillDir: primarySkillDir,
     workspaceDir: args.workspace.workspaceDir,
@@ -605,7 +616,10 @@ export async function prepareSkillRunJob(args: {
   }
   const registry = args.registry || (await scanPluginSkillRegistry());
   const skillEntry = registry.entriesById[skillId];
-  if (!skillEntry) {
+  if (
+    !skillEntry ||
+    (args.backendId === "builtin-pi" && skillEntry.sourceKind === "xpi-bundled")
+  ) {
     throw new SkillRunPreparationError(
       "configuration",
       "skill_run_skill_not_found",
@@ -624,17 +638,18 @@ export async function prepareSkillRunJob(args: {
       jobId: args.jobId,
       rootDir: args.root,
     }));
-  const materialization = await (
-    args.materialize || defaultSkillRunMaterialize
-  )({
-    request: args.request,
-    workspace,
-    registry,
-    skillEntry,
-    runnerJson,
-    executionMode,
-    catalogRootDir: args.catalogRootDir,
-  });
+  const materialization =
+    args.backendId === "builtin-pi" && !args.materialize
+      ? { primarySkillDir: skillEntry.sourceDir }
+      : await (args.materialize ?? defaultSkillRunMaterialize)({
+          request: args.request,
+          workspace,
+          registry,
+          skillEntry,
+          runnerJson,
+          executionMode,
+          catalogRootDir: args.catalogRootDir,
+        });
   const prepared = await prepareSkillRun({
     request: args.request,
     workspace,

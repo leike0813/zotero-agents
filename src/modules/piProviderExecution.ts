@@ -7,6 +7,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import {
   createAssistantMessageEventStream,
+  getCurrentTools,
   normalizeContext,
 } from "@earendil-works/pi-ai";
 import { streamSimple as streamOpenAIResponses } from "@earendil-works/pi-ai/api/openai-responses";
@@ -40,6 +41,11 @@ import {
   type PiChatGPTCompletedResponse,
 } from "./piChatGPTProvider";
 import {
+  chatGPTAuthFailureEvidence,
+  classifyPiNetworkFailure,
+  inspectPiHttpFailure,
+} from "./piProviderFailure";
+import {
   PiModelStreamFailure,
   type PiModelFailureCode,
   type PiRuntimeModelInput,
@@ -54,6 +60,8 @@ import {
 } from "./piRuntimeAudit";
 
 type Admission = {
+  testToolSchema?: boolean;
+  onHttpFailure?: (detail: string) => void;
   fetch?: typeof fetch;
   authorizeLocalNetwork?: (endpoint: string) => Promise<boolean>;
   chatGPTAuth?: {
@@ -431,25 +439,6 @@ type ProviderStreamHandle = {
   ) => import("../shared/piUsageContract").PiUsageMeasurement | undefined;
 };
 
-async function subscriptionQuotaFailure(response: Response): Promise<boolean> {
-  const declared = Number(response.headers.get("content-length") || 0);
-  if (declared > 16_384) return false;
-  try {
-    const text = await response.clone().text();
-    if (new TextEncoder().encode(text).length > 16_384) return false;
-    const body = JSON.parse(text) as {
-      error?: { code?: unknown };
-      code?: unknown;
-    };
-    return (
-      body.error?.code === "subscription_sharing_usage_limit_exceeded" ||
-      body.code === "subscription_sharing_usage_limit_exceeded"
-    );
-  } catch {
-    return false;
-  }
-}
-
 function chatGPTAuthFailureCode(error: unknown): PiModelFailureCode {
   if (typeof error !== "object" || !error || !("code" in error))
     return "provider_chatgpt_auth_failed";
@@ -512,6 +501,7 @@ async function openPiProviderStream(
   context: Context,
   signal: AbortSignal,
   callbacks: {
+    onFailureEvidence?: import("./piRuntime").PiRuntimeProviderRequest["onFailureEvidence"];
     onProviderTerminal?: (
       terminal: import("./piRuntime").PiProviderTerminal,
     ) => void;
@@ -599,6 +589,8 @@ async function openPiProviderStream(
         identityRevision: chatGPTIdentityRevision,
       });
     } catch (error) {
+      const evidence = chatGPTAuthFailureEvidence(error);
+      if (evidence) callbacks.onFailureEvidence?.(evidence);
       throw new PiModelStreamFailure(chatGPTAuthFailureCode(error));
     }
   } else {
@@ -651,39 +643,54 @@ async function openPiProviderStream(
           );
         } catch (error) {
           failureCode = chatGPTAuthFailureCode(error);
+          const evidence = chatGPTAuthFailureEvidence(error);
+          if (evidence) callbacks.onFailureEvidence?.(evidence);
           throw new PiModelStreamFailure(failureCode);
         }
       }
       const response = await (admission.fetch || globalThis.fetch)(clean);
-      if (
-        selection.authVariant === "chatgpt" &&
-        response.status === 429 &&
-        (await subscriptionQuotaFailure(response))
-      ) {
-        failureCode = "provider_plan_quota_exceeded";
-        try {
-          await (
-            admission.chatGPTAuth?.pausePiChatGPTInference ||
-            pausePiChatGPTInference
-          )(selection.credentialRef!, chatGPTIdentityRevision!);
-        } catch {
-          // A pause persistence issue cannot expose response data or replace the provider failure.
+      if (!response.ok) {
+        const inspection = await inspectPiHttpFailure(response);
+        callbacks.onFailureEvidence?.(inspection.evidence);
+        if (
+          selection.authVariant === "chatgpt" &&
+          response.status === 429 &&
+          inspection.quotaExceeded
+        ) {
+          failureCode = "provider_plan_quota_exceeded";
+          try {
+            await (
+              admission.chatGPTAuth?.pausePiChatGPTInference ||
+              pausePiChatGPTInference
+            )(selection.credentialRef!, chatGPTIdentityRevision!);
+          } catch {
+            // A pause persistence issue cannot expose response data or replace the provider failure.
+          }
+        } else if (selection.authVariant !== "chatgpt") {
+          failureCode =
+            response.status === 401 || response.status === 403
+              ? "provider_auth_failed"
+              : response.status === 429
+                ? "provider_rate_limited"
+                : response.status >= 500
+                  ? "provider_unavailable"
+                  : "provider_http_error";
+          if (admission.onHttpFailure) {
+            try {
+              admission.onHttpFailure(inspection.detail);
+            } catch {
+              // A diagnostic observer must not change the transport outcome.
+            }
+          }
         }
       }
-      if (!response.ok && selection.authVariant !== "chatgpt")
-        failureCode =
-          response.status === 401 || response.status === 403
-            ? "provider_auth_failed"
-            : response.status === 429
-              ? "provider_rate_limited"
-              : response.status >= 500
-                ? "provider_unavailable"
-                : "provider_http_error";
       finish(response.status);
       return response;
     } catch (error) {
       if (error instanceof PiModelStreamFailure) throw error;
       failureCode = signal.aborted ? "aborted" : "provider_network_error";
+      const evidence = classifyPiNetworkFailure(error);
+      if (evidence) callbacks.onFailureEvidence?.(evidence);
       finish(undefined);
       throw new PiModelStreamFailure(failureCode);
     }
@@ -716,6 +723,7 @@ async function openPiProviderStream(
             ? { onRetry: callbacks.onProviderRetry }
             : {}),
         onTerminal: callbacks.onProviderTerminal,
+        onFailureEvidence: callbacks.onFailureEvidence,
         onCompletedResponse: admission.onChatGPTCompletedResponse,
         forceWebSearch: admission.forceChatGPTWebSearch,
         onProviderStreamEvent: admission.onChatGPTProviderStreamEvent,
@@ -750,7 +758,26 @@ async function openPiProviderStream(
                 selection.policy.maxTokens,
               ),
             )
-        : undefined,
+        : selection.api === "anthropic-messages" &&
+            selection.provider === "minimax-cn"
+          ? (value) => {
+              // The SDK's legacy projection drops $defs but retains nested $refs.
+              const payload = value as {
+                tools?: { name: string; input_schema: unknown }[];
+              };
+              const schemas = new Map(
+                getCurrentTools(transcript.messages).map((tool) => [
+                  tool.name,
+                  tool.parameters,
+                ]),
+              );
+              for (const tool of payload.tools ?? []) {
+                const schema = schemas.get(tool.name);
+                if (schema) tool.input_schema = schema;
+              }
+              return payload;
+            }
+          : undefined,
     reasoning: selection.reasoning === "off" ? undefined : selection.reasoning,
     ...(selection.api === "google-generative-ai"
       ? {}
@@ -799,6 +826,7 @@ export function createPiProviderSource(
       signal,
       {
         onProviderTerminal: request.onProviderTerminal,
+        onFailureEvidence: request.onFailureEvidence,
         onProviderRetry: request.onProviderRetry,
       },
     );
@@ -846,6 +874,8 @@ export function createPiProviderSource(
             break;
           }
           if (event.type === "error") {
+            if (!handle.failure())
+              request.onFailureEvidence?.({ stage: "response" });
             output.push({
               type: "error",
               reason: event.reason,
@@ -856,7 +886,12 @@ export function createPiProviderSource(
           }
           output.push(event);
         }
-      } catch {
+      } catch (error) {
+        if (!handle.failure())
+          request.onFailureEvidence?.({
+            stage: "response",
+            exceptionType: error instanceof Error ? error.name : undefined,
+          });
         output.push({
           type: "error",
           reason: signal.aborted ? "aborted" : "error",
@@ -904,10 +939,25 @@ export function createPiProviderModelSource(
 ): PiRuntimeModelSource {
   return async function* (input) {
     const model = modelOf(selection);
+    const context = contextOf(input, model);
+    if (admission.testToolSchema && selection.policy.supportsTools) {
+      context.tools = [
+        {
+          name: "schema_probe",
+          description: "Schema compatibility probe. Do not call.",
+          parameters: {
+            type: "object",
+            properties: { id: { $ref: "#/$defs/Id" } },
+            required: ["id"],
+            $defs: { Id: { type: "string" } },
+          },
+        },
+      ];
+    }
     const handle = await openPiProviderStream(
       selection,
       admission,
-      contextOf(input, model),
+      context,
       input.signal,
     );
     let completed = false;

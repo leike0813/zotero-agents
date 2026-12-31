@@ -2,7 +2,7 @@
 
 ## 1. Installa i Pacchetti di Workflow Ufficiali
 
-Il plugin stesso non contiene logica di business. Dopo aver installato il plugin, devi prima installare i pacchetti di workflow ufficiali:
+Il plugin stesso non contiene logica di business. Dopo aver installato il plugin, devi prima installare il pacchetto ufficiale di contenuti per i flussi di lavoro:
 
 1. Fai clic destro su qualsiasi elemento Zotero → **Zotero Agents** → **📦 Installa Pacchetti di Workflow Ufficiali**
 2. Attendi il completamento del download e dell'installazione
@@ -10,9 +10,23 @@ Il plugin stesso non contiene logica di business. Dopo aver installato il plugin
 
 Puoi anche installare o aggiornare i pacchetti ufficiali in qualsiasi momento da **Zotero → Impostazioni → Zotero Agents**.
 
+I pacchetti ufficiali di contenuti sono distribuiti in modo indipendente sui canali `stable` / `beta` / `dev` e il plugin controlla gli aggiornamenti all'avvio.
+
 ## 2. Configura un Backend
 
-### Backend ACP (Consigliato)
+### Agente integrato (consigliato)
+
+Non servono una CLI di agenti locale né un servizio backend separato. L’agente integrato si collega direttamente ai servizi di modelli in Zotero, usando il piano ChatGPT o una chiave API.
+
+1. Apri **Zotero → Impostazioni → Zotero Agents** e fai clic su **Apri impostazioni dell’agente integrato** (oppure **Strumenti → Gestore backend → Built-in Agent**)
+2. In **Per iniziare**, scegli **Usa un piano ChatGPT** e completa l’accesso nel browser e la conferma del piano, oppure scegli **Usa una chiave API di un servizio di modelli**, seleziona il servizio e salva la chiave API
+3. Aggiungi un modello se necessario, scegli il modello predefinito per conversazioni e Skill Run, quindi chiudi la finestra delle impostazioni
+
+L’utilizzo del piano ChatGPT e gli addebiti del fornitore del modello si applicano a conversazioni, flussi di lavoro e test di connessione.
+
+I backend esterni restano disponibili nel Gestore backend:
+
+### Backend ACP
 
 Scegli ACP se usi già un agente compatibile. Prima di aggiungerlo nel gestore dei backend, verifica i requisiti di installazione e accesso della preimpostazione.
 
@@ -51,7 +65,17 @@ Se hai bisogno di esecuzione persistente in background o condivisione in LAN, pu
 
 > Per istruzioni operative dettagliate, vedi [Gestione Backend](backends/backend-manager).
 
-## 3. Workflow Completo
+## 3. Prima conversazione e flusso di lavoro
+
+### Inizia la prima conversazione
+
+Apri la barra laterale dalla barra degli strumenti o **Strumenti → Apri barra laterale**. In **Conversazioni**, seleziona **Zotero Agent**, scegli un modello predefinito nella barra degli strumenti se necessario, seleziona un elemento e fai una domanda. Se non è configurato un modello utilizzabile, fai clic su **Configura** per aprire le impostazioni dell’agente integrato.
+
+### Esegui il primo flusso di lavoro
+
+Fai clic destro su un articolo (o sul suo allegato `.md`) → **Zotero Agents → Analisi della letteratura**. Prima dell’invio, controlla backend e modello nelle impostazioni di esecuzione. Se non è stato scelto esplicitamente un backend, i flussi di lavoro compatibili con l’agente integrato lo preferiscono quando è disponibile un modello utilizzabile; i backend esterni salvati o scelti esplicitamente restano disponibili. In assenza di un modello utilizzabile, apri le impostazioni dal flusso di lavoro e torna senza perdere la bozza. Un’analisi completa crea o aggiorna quattro note: **Digest**, **Riferimenti**, **Analisi delle citazioni** e **Punteggio della letteratura**.
+
+## 4. Workflow Completo
 
 Di seguito è riportato un workflow completo end-to-end. Si consiglia di provare ogni passo in ordine. Per prima cosa, seleziona un articolo con un allegato PDF dalla tua biblioteca.
 
@@ -69,7 +93,7 @@ Trova il nuovo file `.md` generato nell'elenco degli allegati di Zotero e **dopp
 
 ### Passo 3: Esegui l'Analisi della Letteratura
 
-Nelle impostazioni di esecuzione scegli il backend Skill-Runner o ACP, il modello e la modalità prima di avviare il workflow.
+Nelle impostazioni di esecuzione scegli il backend Agente integrato, ACP o Skill-Runner, il modello e la modalità prima di avviare il workflow.
 
 Fai clic destro su questo articolo (o direttamente sull'allegato `.md`) e seleziona **Zotero Agents → Analisi Letteratura**. Un’analisi completa crea o aggiorna quattro note sotto l’elemento padre.
 

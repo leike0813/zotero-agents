@@ -4224,6 +4224,30 @@ async function createMetadataPaperItem(
   return item;
 }
 
+function attachmentExecutionFailure(
+  status: "failed" | "unknown" | "repair_required",
+  ref: ReturnType<typeof canonicalItemRef>,
+  message: string,
+) {
+  const phase = status === "repair_required" ? "cleanup" : "commit";
+  const recovery =
+    status === "repair_required"
+      ? "manual_repair"
+      : status === "failed"
+        ? "retry_same_operation"
+        : "reconcile";
+  return new MutationAuthorityExecutionError(
+    status,
+    "execution_failed",
+    phase,
+    recovery,
+    { phase, recovery },
+    message,
+    [{ kind: "item", ref }],
+    status === "repair_required" ? [{ kind: "item", ref }] : [],
+  );
+}
+
 function optionalEnrichmentFailure(
   item: Zotero.Item,
   code: string,
@@ -4236,19 +4260,10 @@ function optionalEnrichmentFailure(
       : nativeMutations.attachmentFailureStatus(error);
   if (status === "unknown" || status === "repair_required") {
     if (error instanceof MutationAuthorityExecutionError) throw error;
-    const itemRef = canonicalItemRef(item);
-    throw new MutationAuthorityExecutionError(
+    throw attachmentExecutionFailure(
       status,
-      "execution_failed",
-      status === "repair_required" ? "cleanup" : "commit",
-      status === "repair_required" ? "manual_repair" : "reconcile",
-      {
-        phase: status === "repair_required" ? "cleanup" : "commit",
-        recovery: status === "repair_required" ? "manual_repair" : "reconcile",
-      },
+      canonicalItemRef(item),
       error instanceof Error ? error.message : fallbackMessage,
-      [{ kind: "item", ref: itemRef }],
-      status === "repair_required" ? [{ kind: "item", ref: itemRef }] : [],
     );
   }
   return {
@@ -11798,9 +11813,11 @@ async function executeManagedParentSetMutation(
                 )
               ) {
                 const marker = `<div data-zs-block="representative-image" data-zs-version="1" data-zs-representative_image_status="pending"><figure data-zs-block="representative-image-figure"><img data-zotero-agents-image-slot="representative" alt="${escapeAttribute(input.imageAltText || "Representative image")}"></figure></div>`;
-                plannedContent = /<\/div>\s*$/iu.test(plannedContent)
-                  ? plannedContent.replace(/<\/div>\s*$/iu, `${marker}</div>`)
-                  : `${plannedContent}${marker}`;
+                const anchor =
+                  /<\/h1>/iu.exec(plannedContent) ??
+                  /<div\b[^>]*data-zs-view\b[^>]*>/iu.exec(plannedContent);
+                const at = anchor ? anchor.index + anchor[0].length : 0;
+                plannedContent = `${plannedContent.slice(0, at)}${marker}${plannedContent.slice(at)}`;
               }
               if (input.sourceRef && artifactKind === "digest") {
                 const marker = `<span data-zs-block="meta" data-zs-meta="source-attachment" data-zs-source_attachment_item_key="${escapeAttribute(input.sourceRef.key)}" data-zs-source_attachment_library_id="${input.sourceRef.libraryId}"></span>`;
@@ -14645,16 +14662,12 @@ async function executeAttachmentMutation(
               );
             } catch (error) {
               if (error instanceof MutationAuthorityExecutionError) throw error;
-              throw new MutationAuthorityExecutionError(
-                "unknown",
-                "execution_failed",
-                "commit",
-                "reconcile",
-                { phase: "commit", recovery: "reconcile" },
+              throw attachmentExecutionFailure(
+                nativeMutations.attachmentFailureStatus(error) ?? "unknown",
+                attachmentRef,
                 error instanceof Error
                   ? error.message
                   : "attachment replacement failed",
-                [{ kind: "item", ref: attachmentRef }],
               );
             }
             return withZoteroHostSlice(control, async () => {

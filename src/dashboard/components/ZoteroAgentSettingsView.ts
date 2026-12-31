@@ -36,6 +36,7 @@ export type SettingsPage =
 export type NavSelection = {
   labels: ZoteroAgentSettingsLabels;
   page: SettingsPage;
+  collapsed: boolean;
   groups: {
     label: string;
     items: { id: SettingsPage; label: string; badge?: string }[];
@@ -48,6 +49,12 @@ export type StatusSelection = { text: string; tone: Tone } | null;
 
 export type OverviewSelection = {
   labels: ZoteroAgentSettingsLabels;
+  fakeIpCompatibility: {
+    enabled: boolean;
+    pending: boolean;
+    failure: string | null;
+    focused: boolean;
+  };
   hero: { title: string; description: string };
   steps: {
     id: string;
@@ -68,7 +75,12 @@ export type OverviewSelection = {
 
 // Model workbench ----------------------------------------------------------
 
-export type PurposeKey = "global" | "conversation" | "skillRun" | "auxiliary";
+export type PurposeKey =
+  | "global"
+  | "conversation"
+  | "skillRun"
+  | "subagent"
+  | "auxiliary";
 
 export type PurposeSummaryItem = {
   key: PurposeKey;
@@ -84,6 +96,7 @@ export type ConnectionRow = {
   id: string;
   label: string;
   kind: string;
+  provider: string;
   mark: string;
   stateLabel: string;
   stateTone: Tone;
@@ -96,8 +109,14 @@ export type ModelCardView = {
   name: string;
   note: string;
   overlayApplied: boolean;
+  isCustom: boolean;
+  canEdit: boolean;
   availability: { label: string; tone: Tone };
   reasoning: {
+    value: string;
+    options: { value: string; label: string }[];
+  } | null;
+  subagentReasoning: {
     value: string;
     options: { value: string; label: string }[];
   } | null;
@@ -110,6 +129,7 @@ export type ModelCardView = {
   }[];
   test: { label: string; tone: Tone } | null;
   testDetail: string | null;
+  fakeIpRequired: boolean;
   canTest: boolean;
   testLabel: string;
   testPending: boolean;
@@ -150,6 +170,7 @@ export type ConnectionDetailView = {
   id: string;
   label: string;
   kind: string;
+  provider: string;
   stateLabel: string;
   stateTone: Tone;
   account: AccountView | null;
@@ -193,6 +214,7 @@ export type McpSourceCardView = {
   admission: { tone: Tone; text: string };
   test: { label: string; tone: Tone } | null;
   testDetail: string | null;
+  fakeIpRequired: boolean;
   canTest: boolean;
   testPending: boolean;
   editLabel: string;
@@ -226,6 +248,7 @@ export type WebSourceRowView = {
   testPending: boolean;
   test: { label: string; tone: Tone } | null;
   testDetail: string | null;
+  fakeIpRequired: boolean;
 };
 
 export type SearchSelection = {
@@ -517,10 +540,48 @@ export type LeaveSelection = {
   failure: string | null;
 };
 
+export type CustomModelDraftFields = {
+  modelId: string;
+  name: string;
+  contextWindow: string;
+  maxTokens: string;
+  supportsImage: boolean;
+  supportsTools: boolean;
+  supportsReasoning: boolean;
+  reasoningLevels: PiReasoningLevel[];
+};
+
+export type CustomModelFormSelection = {
+  editing: boolean;
+  modelId: string;
+  name: string;
+  contextWindow: string;
+  maxTokens: string;
+  supportsImage: boolean;
+  supportsTools: boolean;
+  supportsReasoning: boolean;
+  reasoningLevels: readonly PiReasoningLevel[];
+  problem: string | null;
+  canSave: boolean;
+  saveLabel: string;
+};
+
+export type CustomModelEditorSelection = {
+  title: string;
+  connectionId: string;
+  configurationId: string;
+  form: CustomModelFormSelection;
+  cancelLabel: string;
+  pending: boolean;
+  failure: string | null;
+};
+
 export type ModelPickerSelection = {
   title: string;
   providerLabel: string;
   connectionId: string;
+  mode: "directory" | "custom";
+  allowCustom: boolean;
   query: string;
   counts: string;
   models: CatalogModelRow[];
@@ -531,6 +592,7 @@ export type ModelPickerSelection = {
     page: number;
     pageCount: number;
   };
+  custom: CustomModelFormSelection | null;
   closeLabel: string;
   pending: boolean;
   /** Feedback for an add that has not settled yet. */
@@ -552,6 +614,7 @@ export type DialogSelection =
   | { kind: "confirm"; value: ConfirmSelection }
   | { kind: "test"; value: TestConfirmSelection }
   | { kind: "model-picker"; value: ModelPickerSelection }
+  | { kind: "custom-model-editor"; value: CustomModelEditorSelection }
   | null;
 
 /**
@@ -666,6 +729,9 @@ export type McpEntryOperation =
 
 export type ZoteroAgentSettingsHandlers = {
   navigate(page: SettingsPage): void;
+  toggleNavCollapsed(): void;
+  toggleFakeIpCompatibility(enabled: boolean): void;
+  consumeFakeIpFocus(): void;
   openConnectionMethods(): void;
   startAddConnection(kind: "chatgpt" | "api-key" | "custom"): void;
   selectConnection(id: string): void;
@@ -686,9 +752,18 @@ export type ZoteroAgentSettingsHandlers = {
   acceptWelcome(registrationId: string): void;
   openUsage(registrationId: string): void;
   openModelPicker(connectionId: string): void;
+  setModelPickerMode(
+    mode: "directory" | "custom",
+    prefillModelId?: string,
+  ): void;
   setModelPickerQuery(query: string): void;
   addModelFromPicker(modelId: string): void;
+  openCustomModelEditor(cardId: string): void;
+  patchCustomModelDraft(patch: Partial<CustomModelDraftFields>): void;
+  toggleCustomModelReasoningLevel(level: PiReasoningLevel): void;
+  saveCustomModelDraft(): void;
   assignPurpose(cardId: string, key: PurposeKey, value?: string): void;
+  setSubagentReasoning(cardId: string, reasoning: string): void;
   setCardReasoning(cardId: string, reasoning: string): void;
   requestModelTest(cardId: string): void;
   requestRemoveModel(cardId: string): void;
@@ -716,6 +791,7 @@ export type ZoteroAgentSettingsHandlers = {
   toggleWebSourceEnabled(id: string, enabled: boolean): void;
   moveWebSource(id: string, offset: number): void;
   requestTestWebSource(id: string): void;
+  goToFakeIpCompatibility(): void;
   setCatalogProvider(provider: string): void;
   setCatalogQuery(query: string): void;
   moveCatalogPage(delta: number): void;

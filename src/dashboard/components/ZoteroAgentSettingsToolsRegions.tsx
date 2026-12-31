@@ -168,7 +168,7 @@ export const McpRegion = memo(
                     </div>
                     <Switch
                       checked={source.enabled}
-                      ariaLabel={source.label + " enabled"}
+                      ariaLabel={`${source.label} · ${text(labels, "enabled", "Enabled")}`}
                       onChange={(enabled) =>
                         handlers.toggleMcpSourceEnabled(source.id, enabled)
                       }
@@ -222,6 +222,22 @@ export const McpRegion = memo(
                       {source.testDetail}
                     </p>
                   )}
+                  {source.fakeIpRequired && (
+                    <div class="zs-row">
+                      <Button
+                        labels={selection.labels}
+                        small
+                        testId={"mcp-fake-ip-" + source.id}
+                        onClick={() => handlers.goToFakeIpCompatibility()}
+                      >
+                        {text(
+                          labels,
+                          "fakeIpCompatibilityAction",
+                          "Open Fake-IP setting",
+                        )}
+                      </Button>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>
@@ -258,7 +274,7 @@ export const SearchRegion = memo(
                   <Switch
                     checked={row.enabled}
                     disabled={row.enabledDisabled}
-                    ariaLabel={row.label + " enabled"}
+                    ariaLabel={`${row.label} · ${text(labels, "enabled", "Enabled")}`}
                     onChange={(enabled) =>
                       handlers.toggleWebSourceEnabled(row.id, enabled)
                     }
@@ -283,6 +299,22 @@ export const SearchRegion = memo(
                     <small class="muted" role="status">
                       {row.testDetail}
                     </small>
+                  )}
+                  {row.fakeIpRequired && (
+                    <div class="zs-row">
+                      <Button
+                        labels={selection.labels}
+                        small
+                        testId={"search-fake-ip-" + row.id}
+                        onClick={() => handlers.goToFakeIpCompatibility()}
+                      >
+                        {text(
+                          labels,
+                          "fakeIpCompatibilityAction",
+                          "Open Fake-IP setting",
+                        )}
+                      </Button>
+                    </div>
                   )}
                 </div>
                 <div class="zs-row">

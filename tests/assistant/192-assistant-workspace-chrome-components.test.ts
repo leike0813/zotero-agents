@@ -28,6 +28,7 @@ import {
 } from "../../src/modules/assistant/publication/assistantWorkspacePublication";
 import {
   createAssistantWorkspaceTranscriptPage,
+  normalizeAssistantWorkspaceTranscriptItem,
   transcriptPageMetadata,
 } from "../../src/modules/assistant/publication/assistantWorkspaceTranscriptPublication";
 import { MessageCountsRegion } from "../../src/sidebar/components/MessageCountsRegion";
@@ -991,7 +992,7 @@ describe("Assistant Workspace chrome components", function () {
       );
     }
 
-    it("opens the source picker from the banner without changing other actions", function () {
+    it("opens the backend menu only when new-conversation specifies opensMenu and dispatches directly otherwise", function () {
       const mount = environment.document.createElement("div");
       const calls: unknown[] = [];
       renderBannerRegion(
@@ -1002,6 +1003,7 @@ describe("Assistant Workspace chrome components", function () {
               {
                 action: "new-conversation",
                 label: "New",
+                opensMenu: true,
                 payload: { groupId: "old" },
               },
               {
@@ -1014,17 +1016,42 @@ describe("Assistant Workspace chrome components", function () {
         }),
         (action, payload) => calls.push([action, payload]),
       );
-      (
-        mount.querySelector(
-          ".assistant-panel-action-new-conversation",
-        ) as HTMLElement
-      ).click();
+      const menuBtn = mount.querySelector(
+        ".assistant-panel-action-new-conversation",
+      ) as HTMLElement;
+      assert.equal(menuBtn.getAttribute("aria-haspopup"), "menu");
+      menuBtn.click();
       (
         mount.querySelector(".assistant-panel-action-connect") as HTMLElement
       ).click();
       assert.deepEqual(calls, [
         ["open-conversation-menu", {}],
         ["connect", { groupId: "old" }],
+      ]);
+
+      calls.length = 0;
+      renderBannerRegion(
+        mount,
+        bannerProps({
+          context: {
+            actions: [
+              {
+                action: "new-conversation",
+                label: "New",
+                payload: { groupId: "pi-conversations" },
+              },
+            ],
+          },
+        }),
+        (action, payload) => calls.push([action, payload]),
+      );
+      const directBtn = mount.querySelector(
+        ".assistant-panel-action-new-conversation",
+      ) as HTMLElement;
+      assert.isNull(directBtn.getAttribute("aria-haspopup"));
+      directBtn.click();
+      assert.deepEqual(calls, [
+        ["new-conversation", { groupId: "pi-conversations" }],
       ]);
     });
 
@@ -1316,6 +1343,224 @@ describe("Assistant Workspace chrome components", function () {
       assert.equal(
         (emitted[1].payload as Record<string, unknown>).value,
         "__show-more__",
+      );
+      render(null, mount as never);
+    });
+
+    it("renders single-column session picker without extra metadata for Pi Conversations", async function () {
+      const mount = environment.document.createElement("div");
+      environment.document.body.appendChild(mount);
+      const entries = Array.from({ length: 10 }, (_, index) => ({
+        owner: {
+          source: "pi-conversations",
+          ownerKey: `conv-${index + 1}`,
+          conversationId: `conv-${index + 1}`,
+        },
+        groupId: "pi-conversations",
+        label: `Session ${index + 1}`,
+        subtitle: null,
+        description: null,
+        groupLabel: "Zotero Agent",
+        status: "idle",
+        backendStatus: null,
+        applyState: null,
+        attention: null,
+        updatedAt: null,
+        messageCount: 1,
+        canArchive: true,
+        submission: null,
+        resumptionPending: false,
+      }));
+      const selected = entries[9].owner;
+      const projected = projectAssistantWorkspacePanel(
+        {
+          source: "pi-conversations",
+          navigation: {
+            selectedOwner: selected,
+            selectedGroupId: "pi-conversations",
+            groups: [
+              {
+                groupId: "pi-conversations",
+                label: "Zotero Agent",
+                status: "ready",
+                disabledReason: null,
+              },
+            ],
+            entries,
+            archivedEntries: [],
+            queuedEntries: [],
+            canCreateOwner: true,
+            notice: null,
+          },
+          selection: {
+            owner: selected,
+            control: {
+              status: "idle",
+              busy: false,
+              hint: { kind: "hidden", message: null },
+              connection: {
+                status: "local",
+                sessionAvailable: true,
+                connected: false,
+                canConnect: false,
+                canDisconnect: false,
+              },
+              execution: { canCancel: false, canInterrupt: false },
+              authentication: {
+                required: false,
+                canAuthenticate: false,
+                methodId: null,
+              },
+              permissionPolicy: {
+                autoApprove: false,
+                canSetAutoApprove: true,
+              },
+            },
+            presentation: {
+              title: "Session 10",
+              subtitle: "Chat with your Zotero library.",
+              description: null,
+              notice: null,
+              metadata: [
+                { fieldId: "runtime", value: "Zotero Agent" },
+                { fieldId: "workspace", value: "conv-10" },
+              ],
+              usage: null,
+            },
+            composer: { reply: { status: "enabled" }, runtimeOptions: {} },
+            permission: { request: null },
+            plan: { items: [] },
+          },
+          services: { items: [] },
+        },
+        {},
+        {},
+      );
+      assert.lengthOf(projected.context.selectors, 1);
+      assert.equal(projected.context.selectors[0].id, "owner");
+      assert.equal(projected.context.selectors[0].value, "conv-10");
+      assert.isTrue(
+        projected.context.selectors[0].options.some(
+          (entry: Record<string, unknown>) => entry.sentinel === "show-more",
+        ),
+      );
+      assert.isTrue(
+        projected.context.selectors[0].options.some(
+          (entry: Record<string, unknown>) => entry.value === "conv-10",
+        ),
+      );
+
+      const emitted: Array<{ action: unknown; payload: unknown }> = [];
+      renderBannerRegion(
+        mount,
+        {
+          context: projected.context,
+          lifecycle: projected.lifecycle,
+        },
+        (action, payload) => emitted.push({ action, payload }),
+      );
+      const collapsed = mount.querySelector('[data-banner-view="collapsed"]')!;
+      const expanded = mount.querySelector('[data-banner-view="expanded"]')!;
+      assert.isNull(
+        collapsed.querySelector('[data-assistant-banner-popover="backend"]'),
+      );
+      assert.isOk(
+        collapsed.querySelector('[data-assistant-banner-popover="session"]'),
+      );
+      assert.isOk(
+        expanded.querySelector(
+          ".assistant-banner-expanded-selectors.is-single",
+        ),
+      );
+      assert.isNull(expanded.querySelector(".assistant-panel-banner-meta"));
+      assert.isNull(expanded.querySelector(".assistant-panel-banner-subtitle"));
+      render(null, mount as never);
+    });
+
+    it("projects cancel-run and auto-approve controls for Pi Skill Runs", function () {
+      const owner = {
+        source: "pi-skill-runs",
+        ownerKey: "pi-skill-1",
+        requestId: "pi-skill-1",
+      };
+      const projected = projectAssistantWorkspacePanel(
+        {
+          source: "pi-skill-runs",
+          navigation: {
+            selectedOwner: owner,
+            selectedGroupId: "pi-skill-runs",
+            groups: [],
+            entries: [],
+            queuedEntries: [],
+            canCreateOwner: false,
+            notice: null,
+          },
+          selection: {
+            owner,
+            control: {
+              status: "running",
+              busy: true,
+              hint: { kind: "running", message: null },
+              connection: {
+                status: "local",
+                sessionAvailable: true,
+                connected: false,
+                canConnect: false,
+                canDisconnect: false,
+              },
+              execution: { canCancel: true, canInterrupt: true },
+              authentication: {
+                required: false,
+                canAuthenticate: false,
+                methodId: null,
+              },
+              permissionPolicy: {
+                autoApprove: true,
+                canSetAutoApprove: true,
+              },
+            },
+            presentation: {
+              title: "Literature Digest",
+              subtitle: "literature-digest · pi-skill-1",
+              description: null,
+              notice: null,
+              metadata: [
+                { fieldId: "runtime", value: "Zotero Agent" },
+                { fieldId: "workspace", value: "workspace-1" },
+              ],
+              usage: null,
+            },
+            composer: { reply: { status: "busy" }, runtimeOptions: {} },
+            permission: { request: null },
+            plan: { items: [] },
+          },
+          services: { items: [] },
+        },
+        {},
+        {},
+      );
+      assert.deepEqual(
+        projected.context.actions.map((entry: Record<string, unknown>) => [
+          entry.action,
+          entry.enabled,
+        ]),
+        [
+          ["set-auto-approve-permissions", true],
+          ["cancel-run", true],
+        ],
+      );
+      const mount = environment.document.createElement("div");
+      environment.document.body.appendChild(mount);
+      renderBannerRegion(mount, {
+        context: projected.context,
+        lifecycle: projected.lifecycle,
+      });
+      const expanded = mount.querySelector('[data-banner-view="expanded"]')!;
+      assert.isOk(expanded.querySelector(".assistant-panel-action-cancel-run"));
+      assert.isOk(
+        expanded.querySelector(
+          '.assistant-panel-action-set-auto-approve-permissions[data-assistant-switch-state="on"]',
+        ),
       );
       render(null, mount as never);
     });
@@ -2267,6 +2512,106 @@ describe("Assistant Workspace chrome components", function () {
       render(null, container as never);
     });
 
+    it("renders the attach-resource paperclip popover button before the model picker", async function () {
+      const container = environment.document.createElement("div");
+      const emitted: Array<{ action: unknown; payload: unknown }> = [];
+      const panel = replyPanel();
+      panel.reply = {
+        ...panel.reply,
+        resourceMenu: {
+          selectionAction: "add-resource",
+          filesAction: "add-resource",
+          selectionLabel: "Current selection",
+          filesLabel: "Files...",
+          addLabel: "Add resources",
+          full: false,
+          fullLabel: "Resource limit reached",
+        },
+        controls: [
+          {
+            id: "model",
+            label: "Model",
+            value: "m1",
+            action: "set-model",
+            payloadKey: "modelId",
+            options: [{ value: "m1", label: "Model One" }],
+          },
+        ],
+      };
+      renderReplyRegion(container, panel, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      assert.isNull(
+        container.querySelector(".assistant-panel-reply-resources"),
+      );
+      const controlsEl = container.querySelector(
+        ".assistant-panel-reply-controls",
+      )!;
+      const attachButton = controlsEl.querySelector<HTMLButtonElement>(
+        ".assistant-panel-reply-resource-add",
+      )!;
+      const modelPicker = controlsEl.querySelector(".assistant-model-picker")!;
+      assert.isOk(attachButton);
+      assert.isOk(modelPicker);
+      assert.isTrue(
+        Boolean(
+          attachButton.compareDocumentPosition(modelPicker) &
+          environment.window.Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+        "attach button must appear to the left of the model picker",
+      );
+      assert.isOk(attachButton.querySelector(".zs-icon-attach-file"));
+      assert.equal(attachButton.textContent?.trim(), "");
+      assert.equal(attachButton.getAttribute("aria-label"), "Add resources");
+      assert.equal(attachButton.getAttribute("title"), "Add resources");
+
+      attachButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const menuItems = Array.from(
+        environment.document.body.querySelectorAll<HTMLButtonElement>(
+          '.assistant-panel-reply-resource-options [role="menuitem"]',
+        ),
+      );
+      assert.lengthOf(menuItems, 2);
+      menuItems[0].click();
+      assert.deepEqual(emitted, [
+        { action: "add-resource", payload: { kind: "selection" } },
+      ]);
+
+      attachButton.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const secondMenuItems = Array.from(
+        environment.document.body.querySelectorAll<HTMLButtonElement>(
+          '.assistant-panel-reply-resource-options [role="menuitem"]',
+        ),
+      );
+      secondMenuItems[1].click();
+      assert.deepEqual(emitted[1], {
+        action: "add-resource",
+        payload: { kind: "files" },
+      });
+
+      const fullPanel = {
+        ...panel,
+        reply: {
+          ...panel.reply,
+          resourceMenu: {
+            ...(panel.reply.resourceMenu as Record<string, unknown>),
+            full: true,
+          },
+        },
+      };
+      renderReplyRegion(container, fullPanel, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      const fullButton = container.querySelector<HTMLButtonElement>(
+        ".assistant-panel-reply-resource-add",
+      )!;
+      assert.isTrue(fullButton.disabled);
+      assert.equal(fullButton.getAttribute("title"), "Resource limit reached");
+      render(null, container as never);
+    });
+
     it("keeps the subtree identical for equal reply input", function () {
       const container = environment.document.createElement("div");
       renderReplyRegion(container, replyPanel());
@@ -2565,7 +2910,7 @@ describe("Assistant Workspace chrome components", function () {
       });
     });
 
-    it("honors collapsed: true sections and copies path/json fields via delegated handler", async function () {
+    it("honors collapsed: true sections and copies path/json/code fields via delegated handler", async function () {
       const copied: string[] = [];
       const origClipboard = Object.getOwnPropertyDescriptor(
         environment.window.navigator,
@@ -2613,6 +2958,19 @@ describe("Assistant Workspace chrome components", function () {
                   },
                 ],
               },
+              {
+                id: "diagnostics",
+                title: "Diagnostics",
+                collapsed: false,
+                entries: [
+                  {
+                    id: "diagnostics",
+                    label: "Recent diagnostics",
+                    value: "Error code · provider_http_error\nHTTP 400",
+                    kind: "code",
+                  },
+                ],
+              },
             ],
           }),
         );
@@ -2624,7 +2982,7 @@ describe("Assistant Workspace chrome components", function () {
         const copyButtons = mount.querySelectorAll<HTMLButtonElement>(
           '[data-assistant-details-copy="true"]',
         );
-        assert.lengthOf(copyButtons, 2);
+        assert.lengthOf(copyButtons, 3);
         copyButtons[0].click();
         await new Promise((resolve) => setTimeout(resolve, 10));
         assert.deepEqual(copied, ["/tmp/zotero-run-42"]);
@@ -2632,6 +2990,12 @@ describe("Assistant Workspace chrome components", function () {
           copyButtons[0].getAttribute("data-assistant-copy-state"),
           "copied",
         );
+        copyButtons[2].click();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.deepEqual(copied, [
+          "/tmp/zotero-run-42",
+          "Error code · provider_http_error\nHTTP 400",
+        ]);
       } finally {
         if (origClipboard) {
           Object.defineProperty(
@@ -2684,14 +3048,19 @@ describe("Assistant Workspace chrome components", function () {
       });
     });
 
-    it("emits the task restart consent action without replacing the drawer", function () {
+    it("emits the task restart consent action without replacing the drawer", async function () {
+      const { buildAssistantPanelLabels } =
+        await import("../../src/modules/assistant/workspace/assistantPanelLabels");
+      const { actions } = buildAssistantPanelLabels();
+      assert.isNotEmpty(actions.enableUnattendedRestart);
+      assert.isNotEmpty(actions.disableUnattendedRestart);
       const mount = environment.document.createElement("div");
       const emitted: Array<{ action: string; payload: unknown }> = [];
       const selection = detailsSelection({
         actions: [
           {
             action: "enable-pi-skill-run-restart",
-            label: "Allow unattended restart",
+            label: actions.enableUnattendedRestart,
           },
         ],
       });
@@ -2715,6 +3084,93 @@ describe("Assistant Workspace chrome components", function () {
       after.forEach((node, index) => {
         assert.strictEqual(node, before[index], `node #${index} rebuilt`);
       });
+    });
+
+    it("shows copied feedback for quick-action copy buttons without rebuilding the drawer", async function () {
+      const mount = environment.document.createElement("div");
+      const emitted: Array<{ action: string; payload: unknown }> = [];
+      const selection = detailsSelection({
+        actions: [
+          { action: "copy-request-id", label: "Copy ID" },
+          { action: "copy-diagnostics", label: "Copy Diagnostics" },
+        ],
+        labels: {
+          close: "Close",
+          empty: "No details.",
+          noEntries: "No entries.",
+          title: "Details",
+          copy: "Copy",
+          copied: "Copied",
+          copyFailed: "Copy failed",
+        },
+      });
+      renderDetailsDrawerRegion(mount, selection, (action, payload) =>
+        emitted.push({ action, payload }),
+      );
+      const before = subtreeNodes(mount);
+      const copyIdBtn = mount.querySelector(
+        ".assistant-panel-action-copy-request-id",
+      ) as HTMLButtonElement;
+      const copyDiagBtn = mount.querySelector(
+        ".assistant-panel-action-copy-diagnostics",
+      ) as HTMLButtonElement;
+
+      copyIdBtn.click();
+      copyDiagBtn.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(
+        copyIdBtn.getAttribute("data-assistant-copy-state"),
+        "copied",
+      );
+      assert.include(copyIdBtn.textContent || "", "Copied");
+      assert.equal(copyIdBtn.getAttribute("aria-label"), "Copied");
+
+      assert.equal(
+        copyDiagBtn.getAttribute("data-assistant-copy-state"),
+        "copied",
+      );
+      assert.include(copyDiagBtn.textContent || "", "Copied");
+
+      assert.includeDeepMembers(emitted, [
+        { action: "copy-request-id", payload: {} },
+        { action: "copy-diagnostics", payload: {} },
+      ]);
+      const after = subtreeNodes(mount);
+      assert.equal(after.length, before.length);
+      after.forEach((node, index) => {
+        assert.strictEqual(node, before[index], `node #${index} rebuilt`);
+      });
+    });
+
+    it("shows copy failed feedback when a quick-action copy handler throws", async function () {
+      const mount = environment.document.createElement("div");
+      const selection = detailsSelection({
+        actions: [{ action: "copy-request-id", label: "Copy ID" }],
+        labels: {
+          close: "Close",
+          empty: "No details.",
+          noEntries: "No entries.",
+          title: "Details",
+          copy: "Copy",
+          copied: "Copied",
+          copyFailed: "Copy failed",
+        },
+      });
+      renderDetailsDrawerRegion(mount, selection, () => {
+        throw new Error("clipboard unavailable");
+      });
+      const copyIdBtn = mount.querySelector(
+        ".assistant-panel-action-copy-request-id",
+      ) as HTMLButtonElement;
+      copyIdBtn.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(
+        copyIdBtn.getAttribute("data-assistant-copy-state"),
+        "failed",
+      );
+      assert.include(copyIdBtn.textContent || "", "Copy failed");
     });
   });
 
@@ -4073,7 +4529,7 @@ describe("Assistant Workspace chrome components", function () {
       },
     ];
 
-    it("preserves plain (ungrouped tools, expanded thought) vs bubble (grouped tools, collapsed thought) divergence", function () {
+    it("groups tools only in bubble mode and collapses thoughts by default in both modes", function () {
       const container = environment.document.createElement("section");
       environment.document.body.appendChild(container);
       const expandedIds = new Set<string>();
@@ -4151,6 +4607,57 @@ describe("Assistant Workspace chrome components", function () {
         container
           .querySelector('[data-assistant-item-kind="thought"]')!
           .classList.contains("is-thought-collapsed"),
+      );
+    });
+
+    it("updates expandable subagent details without replacing the transcript row", function () {
+      const container = environment.document.createElement("section");
+      const item: any = {
+        itemId: "pi-subagent:turn\ncall",
+        itemKind: "tool-call",
+        toolKind: "subagent",
+        toolName: "subagent",
+        status: "in-progress",
+        progressTasks: [
+          { id: "task", status: "running", model: "m", text: "working" },
+        ],
+      };
+      const render = () =>
+        renderAssistantTranscript({
+          container,
+          items: [item],
+          mode: "plain",
+          labels: {
+            subagent: "Subagent",
+            taskRunning: "running",
+            taskDetails: "Task details",
+          },
+        });
+      render();
+      const row = container.querySelector(
+        '[data-assistant-item-kind="tool-call"]',
+      );
+      assert.isOk(row);
+      const detail = container.querySelector(
+        ".assistant-transcript-subagent-task",
+      ) as HTMLDetailsElement;
+      assert.isOk(detail);
+      detail.open = true;
+      detail.dispatchEvent(new environment.window.Event("toggle"));
+      item.progressTasks[0].text = "finished";
+      item.progressTasks[0].status = "completed";
+      render();
+      assert.strictEqual(
+        container.querySelector('[data-assistant-item-kind="tool-call"]'),
+        row,
+      );
+      assert.include(container.textContent || "", "finished");
+      assert.isTrue(
+        (
+          container.querySelector(
+            ".assistant-transcript-subagent-task",
+          ) as HTMLDetailsElement
+        ).open,
       );
     });
 
@@ -4469,6 +4976,252 @@ describe("Assistant Workspace chrome components", function () {
       assert.equal(currentScrollTop, 800);
       assert.isTrue(scrollButton.classList.contains("hidden"));
     });
+
+    it("hides empty non-streaming assistant messages and empty thoughts without leaving virtual spacers", function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      Object.defineProperty(container, "clientHeight", {
+        configurable: true,
+        value: 400,
+      });
+      const items = [
+        {
+          itemId: "u-1",
+          itemKind: "message",
+          role: "user",
+          status: "complete",
+          text: "Check paper",
+          createdAt: "2026-07-16T09:00:00.000Z",
+        },
+        {
+          itemId: "a-empty",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "   \n",
+          createdAt: "2026-07-16T09:00:01.000Z",
+        },
+        {
+          itemId: "th-empty",
+          itemKind: "thought",
+          status: "complete",
+          text: "  ",
+          createdAt: "2026-07-16T09:00:01.500Z",
+        },
+        {
+          itemId: "th-real",
+          itemKind: "thought",
+          status: "complete",
+          text: "Inspecting abstract first.",
+          createdAt: "2026-07-16T09:00:02.000Z",
+        },
+        {
+          itemId: "tc-1",
+          itemKind: "tool-call",
+          toolName: "read_file",
+          summary: "abstract.md",
+          status: "completed",
+          createdAt: "2026-07-16T09:00:03.000Z",
+        },
+        {
+          itemId: "a-final",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Summary ready.",
+          createdAt: "2026-07-16T09:00:04.000Z",
+        },
+      ];
+      renderAssistantTranscript({
+        container,
+        ownerKey: "owner-empty-filter",
+        virtualized: true,
+        page: {
+          ownerKey: "owner-empty-filter",
+          pageKey: "owner-empty-filter\ntail:6",
+          startCursor: 0,
+          totalVisibleItemCount: items.length,
+          sourceEventSeq: 1,
+          items,
+        },
+        items,
+        mode: "plain",
+        labels: {
+          user: "User",
+          assistant: "Assistant",
+          thinking: "Thought",
+          tool: "Tool",
+          copy: "Copy",
+          copyMessage: "Copy message",
+        },
+      });
+      assert.isNull(
+        container.querySelector('[data-assistant-item-id="a-empty"]'),
+      );
+      assert.isNull(
+        container.querySelector('[data-assistant-item-id="th-empty"]'),
+      );
+      assert.lengthOf(
+        container.querySelectorAll(
+          '[data-assistant-virtual-spacer-kind="inter-page"]',
+        ),
+        0,
+        "hidden empty rows must not leave inter-page spacers in virtual scroll",
+      );
+      const finalRow = container.querySelector(
+        '[data-assistant-item-id="a-final"]',
+      )!;
+      assert.isOk(finalRow);
+      assert.isFalse(finalRow.classList.contains("is-assistant-continuation"));
+      assert.isOk(finalRow.querySelector(".assistant-transcript-role"));
+    });
+
+    it("suppresses repeated assistant role headers within one turn while keeping copy and revision controls", function () {
+      const container = environment.document.createElement("section");
+      environment.document.body.appendChild(container);
+      const items = [
+        {
+          itemId: "u-1",
+          itemKind: "message",
+          role: "user",
+          status: "complete",
+          text: "Turn 1",
+          createdAt: "2026-07-16T09:00:00.000Z",
+        },
+        {
+          itemId: "a-1",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Let me inspect the files first.",
+          createdAt: "2026-07-16T09:00:01.000Z",
+        },
+        {
+          itemId: "tc-1",
+          itemKind: "tool-call",
+          toolName: "read_file",
+          summary: "a.ts",
+          status: "completed",
+          createdAt: "2026-07-16T09:00:02.000Z",
+        },
+        {
+          itemId: "th-1",
+          itemKind: "thought",
+          status: "complete",
+          text: "Now I can summarize.",
+          createdAt: "2026-07-16T09:00:03.000Z",
+        },
+        {
+          itemId: "a-2",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Final answer for turn 1.",
+          createdAt: "2026-07-16T09:00:04.000Z",
+        },
+        {
+          itemId: "a-3",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Revised follow-up.",
+          revision: { count: 1, status: "replaced", repairRound: 1 },
+          createdAt: "2026-07-16T09:00:05.000Z",
+        },
+        {
+          itemId: "u-2",
+          itemKind: "message",
+          role: "user",
+          status: "complete",
+          text: "Turn 2",
+          createdAt: "2026-07-16T09:01:00.000Z",
+        },
+        {
+          itemId: "a-4",
+          itemKind: "message",
+          role: "assistant",
+          status: "complete",
+          text: "Answer for turn 2.",
+          createdAt: "2026-07-16T09:01:01.000Z",
+        },
+      ];
+      const render = (mode: "plain" | "bubble") =>
+        renderAssistantTranscript({
+          container,
+          items,
+          mode,
+          labels: {
+            user: "User",
+            assistant: "Assistant",
+            thinking: "Thought",
+            tool: "Tool",
+            revised: "Revised",
+            latestRevision: "Latest revision",
+            copy: "Copy",
+            copyMessage: "Copy message",
+          },
+        });
+
+      render("plain");
+      const firstAssistant = container.querySelector(
+        '[data-assistant-item-id="a-1"]',
+      )!;
+      const contAssistant = container.querySelector(
+        '[data-assistant-item-id="a-2"]',
+      )!;
+      const revisedCont = container.querySelector(
+        '[data-assistant-item-id="a-3"]',
+      )!;
+      const nextTurnAssistant = container.querySelector(
+        '[data-assistant-item-id="a-4"]',
+      )!;
+
+      assert.isFalse(
+        firstAssistant.classList.contains("is-assistant-continuation"),
+      );
+      assert.isOk(firstAssistant.querySelector(".assistant-transcript-role"));
+      assert.isTrue(
+        contAssistant.classList.contains("is-assistant-continuation"),
+      );
+      assert.isFalse(contAssistant.classList.contains("has-revision"));
+      assert.isNull(contAssistant.querySelector(".assistant-transcript-role"));
+      assert.isNull(contAssistant.querySelector(".assistant-transcript-time"));
+      assert.isOk(
+        contAssistant.querySelector('[data-assistant-copy-message="true"]'),
+        "continuation message keeps its copy handle",
+      );
+      assert.isTrue(
+        revisedCont.classList.contains("is-assistant-continuation"),
+      );
+      assert.isTrue(revisedCont.classList.contains("has-revision"));
+      assert.isNull(revisedCont.querySelector(".assistant-transcript-role"));
+      assert.isOk(
+        revisedCont.querySelector(".assistant-transcript-revision-badge"),
+      );
+      assert.isFalse(
+        nextTurnAssistant.classList.contains("is-assistant-continuation"),
+      );
+      assert.isOk(
+        nextTurnAssistant.querySelector(".assistant-transcript-role"),
+      );
+
+      // Re-rendering in same mode preserves existing row DOM identity.
+      render("plain");
+      assert.strictEqual(
+        container.querySelector('[data-assistant-item-id="a-2"]'),
+        contAssistant,
+      );
+
+      render("bubble");
+      const bubbleCont = container.querySelector(
+        '[data-assistant-item-id="a-2"]',
+      )!;
+      assert.isTrue(bubbleCont.classList.contains("is-assistant-continuation"));
+      assert.isNull(bubbleCont.querySelector(".assistant-transcript-role"));
+      assert.isOk(
+        bubbleCont.querySelector('[data-assistant-copy-message="true"]'),
+      );
+    });
   });
 });
 
@@ -4561,7 +5314,7 @@ describe("Pi Conversation managed chrome identity", function () {
         canAuthenticate: false,
         methodId: null,
       },
-      permissionPolicy: { autoApprove: false, canSetAutoApprove: false },
+      permissionPolicy: { autoApprove: false, canSetAutoApprove: true },
       badges: null,
     };
   }
@@ -4608,6 +5361,15 @@ describe("Pi Conversation managed chrome identity", function () {
     assert.isFalse(
       panel.context.actions.some((entry: any) => /connect/.test(entry.action)),
     );
+    assert.isTrue(
+      panel.context.actions.some(
+        (entry: any) =>
+          entry.action === "set-auto-approve-permissions" &&
+          entry.kind === "switch" &&
+          entry.checked === false &&
+          entry.enabled === true,
+      ),
+    );
     const tasks = panel.drawers.sections.flatMap((section: any) =>
       section.groups.flatMap((group: any) => [
         ...group.activeTasks,
@@ -4640,18 +5402,36 @@ describe("Pi Conversation managed chrome identity", function () {
         /connect|new-conversation/.test(entry.action),
       ),
     );
-    for (const source of ["pi-conversations", "acp-chat"]) {
-      const empty = projectAssistantWorkspacePanel(
-        { source, navigation: { entries: [], groups: [] }, selection: {} },
-        {},
-        {},
-      );
-      assert.isTrue(
-        empty.context.actions.find(
-          (entry: any) => entry.action === "new-conversation",
-        )?.enabled,
-      );
-    }
+    const piEmpty = projectAssistantWorkspacePanel(
+      {
+        source: "pi-conversations",
+        navigation: { entries: [], groups: [] },
+        selection: {},
+      },
+      {},
+      {},
+    );
+    const piEmptyNew = piEmpty.context.actions.find(
+      (entry: any) => entry.action === "new-conversation",
+    );
+    assert.isTrue(piEmptyNew?.enabled);
+    assert.isUndefined(piEmptyNew?.opensMenu);
+    assert.deepEqual(piEmptyNew?.payload, { groupId: "pi-conversations" });
+
+    const acpEmpty = projectAssistantWorkspacePanel(
+      {
+        source: "acp-chat",
+        navigation: { entries: [], groups: [] },
+        selection: {},
+      },
+      {},
+      {},
+    );
+    const acpEmptyNew = acpEmpty.context.actions.find(
+      (entry: any) => entry.action === "new-conversation",
+    );
+    assert.isFalse(acpEmptyNew?.enabled);
+    assert.isTrue(acpEmptyNew?.opensMenu);
   });
 
   it("projects a visible Pi concurrency warning that transcript updates preserve", async function () {
@@ -4789,7 +5569,7 @@ describe("Pi Conversation managed chrome identity", function () {
     const page = createAssistantWorkspaceTranscriptPage({
       owner: piOwner,
       anchor: "tail",
-      cursor: 2,
+      cursor: 0,
       limit: 80,
       totalVisibleItemCount: 2,
       sourceEventSeq: revision,
@@ -4828,8 +5608,8 @@ describe("Pi Conversation managed chrome identity", function () {
       title: "zotero_open_item",
       toolKind: null,
       toolName: "zotero_open_item",
-      inputSummary: '{"ref":"1:KEY"}',
-      resultSummary: "ok",
+      inputSummary: null,
+      resultSummary: "Opened item",
       summary: null,
       status: "completed",
     };
@@ -4865,21 +5645,31 @@ describe("Pi Conversation managed chrome identity", function () {
       transcriptRevision: revision,
       mutations: [
         { op: "append_text", itemId: "assistant-1", text },
-        { op: "upsert_item", item: navigationReceipt },
+        {
+          op: "upsert_item",
+          item: normalizeAssistantWorkspaceTranscriptItem(navigationReceipt),
+        },
       ],
     };
   }
 
-  it("preserves non-transcript regions across a transcript stream and loading stream", function () {
+  type PiPublication = {
+    owner: unknown;
+    kind: string;
+    payload: unknown;
+    form?: "snapshot" | "delta";
+  };
+
+  function withPiChild(
+    run: (
+      child: ReturnType<typeof createPiChildHarness>,
+      publish: (args: PiPublication) => void,
+    ) => void,
+  ) {
     const child = createPiChildHarness();
     try {
       let sequence = 0;
-      const publish = (args: {
-        owner: unknown;
-        kind: string;
-        payload: unknown;
-        form?: "snapshot" | "delta";
-      }) => {
+      const publish = (args: PiPublication) => {
         sequence += 1;
         child.runtime.applyPublication(
           assistantWorkspaceTestPublication({
@@ -4909,6 +5699,62 @@ describe("Pi Conversation managed chrome identity", function () {
         payload: messageCountsPayload(1),
       });
       publish({ owner: piOwner, kind: "composer", payload: composerPayload() });
+      run(child, publish);
+    } finally {
+      child.dispose();
+    }
+  }
+
+  it("merges a Pi echo by identity and allows the same question again", function () {
+    withPiChild((child, publish) => {
+      function send() {
+        const input = child.replyInput() as HTMLTextAreaElement;
+        input.value = "First question";
+        input.dispatchEvent(
+          new child.document.defaultView!.Event("input", { bubbles: true }),
+        );
+        (child.replyButton() as HTMLButtonElement).click();
+      }
+      send();
+      const actions = () =>
+        child.actions.filter((entry) => entry.action === "send-prompt");
+      assert.lengthOf(actions(), 1);
+      const transcript = child.document.querySelector(
+        '[data-role="transcript"]',
+      )!;
+      const questions = () =>
+        transcript.textContent!.split("First question").length - 1;
+      assert.equal(questions(), 1);
+      publish({
+        owner: piOwner,
+        kind: "owner-control",
+        payload: {
+          ...ownerControlPayload(),
+          replySubmission: {
+            actionId: actions()[0].actionId,
+            phase: "accepted",
+            transcriptItemId: "user-1",
+            error: null,
+            displayText: null,
+          },
+        },
+      });
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: readyTranscript(1, "Answer"),
+        form: "snapshot",
+      });
+      assert.equal(questions(), 1);
+      assert.match(transcript.textContent!, /First question[\s\S]*Answer/);
+      send();
+      assert.lengthOf(actions(), 2);
+      assert.equal(questions(), 2);
+    });
+  });
+
+  it("preserves non-transcript regions across a transcript stream and loading stream", function () {
+    withPiChild((child, publish) => {
       publish({
         owner: piOwner,
         kind: "owner-presentation",
@@ -4975,6 +5821,10 @@ describe("Pi Conversation managed chrome identity", function () {
         payload: streamingDelta(1, 2, " more"),
         form: "delta",
       });
+      assert.notInclude(
+        child.document.body.textContent!,
+        "call-zotero_open_item",
+      );
       assertRegionSubtreesPreserved(regions, baseline);
 
       // An owner/page-first loading stream repaints only the transcript region
@@ -4992,9 +5842,152 @@ describe("Pi Conversation managed chrome identity", function () {
         form: "snapshot",
       });
       assertRegionSubtreesPreserved(regions, baseline);
-    } finally {
-      child.dispose();
-    }
+    });
+  });
+
+  it("projects failure diagnostics and failureId into the details drawer action", async function () {
+    const { projectAssistantWorkspacePanel } =
+      await import("../../src/sidebar/assistantPanelModel.js");
+    const summary =
+      "The model does not support this parameter\nCheck the request parameters and model compatibility";
+    const technical = "Error code · provider_http_error\nHTTP 400";
+    const project = (failureId?: string) =>
+      projectAssistantWorkspacePanel(
+        {
+          source: "pi-conversations",
+          navigation: navigationPayload(),
+          selection: {
+            owner: piOwner,
+            control: ownerControlPayload(),
+            composer: composerPayload(),
+            presentation: {
+              ...presentationPayload(),
+              notice: { tone: "danger", text: summary },
+            },
+            details: {
+              ...detailsPayload(),
+              actions: [...detailsPayload().actions, "open-diagnostics"],
+              ...(failureId ? { failureId } : {}),
+              sections: [
+                ...detailsPayload().sections,
+                {
+                  sectionId: "diagnostics",
+                  collapsed: true,
+                  items: [
+                    {
+                      fieldId: "diagnostics",
+                      value: technical,
+                      format: "code",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {},
+        { composerPlaceholder: "Ask Zotero Agent" },
+      );
+    const panel = project("failure-conv-1");
+    assert.deepEqual(panel.context.notice, { tone: "danger", text: summary });
+    const diagnostics = panel.drawers.details.find(
+      (section: any) => section.id === "diagnostics",
+    );
+    assert.isOk(diagnostics);
+    assert.isTrue(diagnostics.collapsible);
+    assert.deepEqual(
+      diagnostics.entries.map((entry: any) => [
+        entry.id,
+        entry.kind,
+        entry.value,
+      ]),
+      [["diagnostics", "code", technical]],
+    );
+    assert.deepEqual(
+      panel.actions.details.find(
+        (item: any) => item.action === "open-diagnostics",
+      )?.payload,
+      { failureId: "failure-conv-1" },
+    );
+    assert.deepEqual(
+      project().actions.details.find(
+        (item: any) => item.action === "open-diagnostics",
+      )?.payload,
+      {},
+    );
+  });
+
+  it("renders failure diagnostics and preserves managed regions across transcript streams", function () {
+    withPiChild((child, publish) => {
+      const summary =
+        "The model does not support this parameter\nCheck the request parameters and model compatibility";
+      const technical = "Error code · provider_http_error\nHTTP 400";
+      publish({
+        owner: piOwner,
+        kind: "owner-presentation",
+        payload: {
+          ...presentationPayload(),
+          notice: { tone: "danger", text: summary },
+        },
+      });
+      publish({
+        owner: piOwner,
+        kind: "owner-details",
+        payload: {
+          ...detailsPayload(),
+          failureId: "failure-conv-1",
+          sections: [
+            ...detailsPayload().sections,
+            {
+              sectionId: "diagnostics",
+              collapsed: true,
+              items: [
+                { fieldId: "diagnostics", value: technical, format: "code" },
+              ],
+            },
+          ],
+        },
+      });
+      publish({ owner: piOwner, kind: "plan", payload: { items: [] } });
+      publish({
+        owner: piOwner,
+        kind: "permission",
+        payload: { request: null },
+      });
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: readyTranscript(1, "Answer"),
+        form: "snapshot",
+      });
+
+      const banner = child.document.querySelector('[data-role="banner"]')!;
+      assert.include(banner.textContent || "", summary);
+      const details = child.document.querySelector(
+        '[data-role="details-drawer"]',
+      )!;
+      assert.include(details.textContent || "", "provider_http_error");
+      const diagnosticsSection = details.querySelector<HTMLDetailsElement>(
+        'details[data-assistant-details-kind="diagnostics"]',
+      );
+      assert.isOk(diagnosticsSection);
+      assert.isFalse(diagnosticsSection!.open);
+      diagnosticsSection!.open = true;
+      assert.isTrue(diagnosticsSection!.open);
+      assert.isOk(
+        details.querySelector('[data-assistant-details-copy="true"]'),
+        "technical failure details reuse the existing copy entry",
+      );
+      const regions = regionElements(child.document);
+      const baseline = captureRegionSubtrees(regions);
+      publish({
+        owner: piOwner,
+        kind: "transcript",
+        payload: streamingDelta(1, 2, " more"),
+        form: "delta",
+      });
+      assertRegionSubtreesPreserved(regions, baseline);
+    });
   });
 });
 

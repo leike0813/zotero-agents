@@ -1,0 +1,247 @@
+{
+  "actions": ["settings"],
+  "locales": {
+    "de": {
+      "title": "Integrierter KI-Assistent direkt in Zotero",
+      "intro": "Ab Version 0.10.0 brauchen Sie keine externen Befehlszeilen-Tools oder lokale Server mehr einzurichten. Sobald ein Modell hinterlegt ist, können Sie direkt in Zotero über Artikel chatten und Analysen oder Lesehilfen starten.",
+      "highlights": [
+        {
+          "title": "Sofort startklar mit Konto oder API-Schlüssel",
+          "body": "Der KI-Assistent ist jetzt fest im Plugin enthalten. Melden Sie sich mit Ihrem bestehenden ChatGPT-Abo an oder tragen Sie den API-Schlüssel eines passenden Modellanbieters ein. Für alltägliche Fragen und automatisierte Aufgaben lassen sich getrennte Standardmodelle festlegen."
+        },
+        {
+          "title": "Komfortable Voreinstellung ohne Verlust bestehender Konfigurationen",
+          "body": "Wenn Sie bei einer unterstützten Aufgabe keinen anderen Dienst ausdrücklich wählen, greift das Plugin automatisch auf den eingerichteten integrierten Assistenten zurück. Bereits angelegte externe Dienste und gewählte Modelle bleiben unverändert. Fehlt beim Start noch ein Modell, können Sie es direkt in den Einstellungen ergänzen und kehren anschließend zu Ihren bisherigen Eingaben zurück."
+        },
+        {
+          "title": "Einzelprüfung unterbrochener Aufgaben nach einem Neustart",
+          "body": "Wird Zotero während laufender Aufgaben geschlossen oder neu gestartet, prüft das Plugin beim nächsten Start jede unterbrochene Aufgabe einzeln. Fortsetzbare Läufe behalten ihren bisherigen Stand und fertige Teilergebnisse. Lässt sich etwas nicht wiederherstellen, wird der Grund klar angezeigt, ohne andere Aufgaben aufzuhalten."
+        },
+        {
+          "title": "Klare Trennung von Modellantwort und Speichern in Zotero",
+          "body": "Die Oberfläche zeigt jetzt getrennt an, wann das Modell fertig ist und wann die Ergebnisse sicher als Notiz in Ihrer Bibliothek gespeichert wurden. Schlägt das Speichern fehl, erhalten Sie einen deutlichen Hinweis. Die Aufgabe wird dann nicht fälschlich als erledigt markiert, und weder das Modell noch der Schreibvorgang werden ungefragt erneut gestartet."
+        }
+      ]
+    },
+    "en-US": {
+      "title": "A built-in AI assistant right inside Zotero",
+      "intro": "Starting with 0.10.0, you no longer need to install separate command-line tools or run a local server. Add your model once, and you can chat about papers or run reading and analysis tasks directly inside Zotero.",
+      "highlights": [
+        {
+          "title": "Ready to use with your account or API key",
+          "body": "The AI assistant is now built directly into the plugin. Sign in with an existing ChatGPT subscription or enter an API key from a compatible model provider. You can also pick separate default models for everyday chat and batch analysis tasks."
+        },
+        {
+          "title": "Sensible defaults that preserve your existing setup and drafts",
+          "body": "When you start a compatible analysis task without manually picking another service, the plugin automatically uses your configured built-in assistant. Any external tools, custom services, or saved models you already set up remain untouched. If you realize no model is configured yet, you can jump to settings, add one, and return without losing the options you already filled in."
+        },
+        {
+          "title": "Interrupted tasks checked individually after a restart",
+          "body": "If Zotero closes or restarts while tasks are running, the plugin inspects each interrupted task one by one when you reopen it. Tasks that can continue keep their progress and completed outputs, while anything that cannot recover explains why without blocking the rest."
+        },
+        {
+          "title": "Model generation and saving to your library shown separately",
+          "body": "You can now see whether the model has finished generating separately from whether the results have been saved into your Zotero notes. If saving fails, you get a clear notice, the task is not mistakenly marked done, and the plugin will not automatically re-run the model and spend extra quota."
+        }
+      ]
+    },
+    "es-ES": {
+      "title": "Asistente de IA integrado directamente en Zotero",
+      "intro": "A partir de la versión 0.10.0 ya no hace falta instalar herramientas externas de línea de comandos ni levantar un servidor local. Configura tu modelo una vez y podrás conversar sobre artículos o lanzar tareas de análisis sin salir de Zotero.",
+      "highlights": [
+        {
+          "title": "Listo con tu cuenta o una clave API",
+          "body": "El asistente de IA ahora forma parte del propio complemento. Inicia sesión con tu suscripción de ChatGPT o introduce la clave API de un proveedor compatible. Además, puedes elegir un modelo predeterminado para las conversaciones diarias y otro distinto para las tareas de análisis."
+        },
+        {
+          "title": "Selección automática sin perder tu configuración ni tus borradores",
+          "body": "Al ejecutar una tarea compatible sin elegir manualmente otro servicio, el complemento usará el asistente integrado que ya tengas configurado. Tus herramientas externas, servicios personalizados y modelos guardados se conservan tal cual. Si te das cuenta de que aún falta un modelo, puedes ir a los ajustes, añadirlo y volver sin perder los datos que estabas rellenando."
+        },
+        {
+          "title": "Revisión individual de tareas interrumpidas tras reiniciar",
+          "body": "Si Zotero se cierra o se reinicia a mitad de una tarea, al volver a abrirlo se comprueba cada tarea interrumpida por separado. Las que pueden seguir conservan el avance y los resultados obtenidos; las que no se pueden recuperar muestran el motivo sin frenar a las demás."
+        },
+        {
+          "title": "Generación del modelo y guardado en tu biblioteca por separado",
+          "body": "Ahora se distingue con claridad cuándo terminó de responder el modelo y cuándo se guardó el resultado en tus notas de Zotero. Si falla el guardado, se avisa con claridad, la tarea no se marca como terminada por error y el modelo no vuelve a ejecutarse automáticamente gastando saldo extra."
+        }
+      ]
+    },
+    "fr-FR": {
+      "title": "Un assistant IA intégré directement dans Zotero",
+      "intro": "À partir de la version 0.10.0, plus besoin d’installer d’outil externe en ligne de commande ni de déployer un serveur local. Configurez un modèle une fois, puis discutez de vos articles ou lancez vos analyses directement dans Zotero.",
+      "highlights": [
+        {
+          "title": "Prêt à l’emploi avec votre compte ou une clé API",
+          "body": "L’assistant IA est désormais intégré au plugin. Connectez-vous avec votre abonnement ChatGPT ou renseignez la clé API d’un fournisseur compatible. Vous pouvez aussi définir un modèle par défaut différent pour les échanges quotidiens et pour les analyses automatisées."
+        },
+        {
+          "title": "Choix automatique respectant vos réglages et vos brouillons",
+          "body": "Lorsque vous lancez une tâche compatible sans choisir manuellement un autre service, le plugin utilise automatiquement votre assistant intégré. Les outils externes, services personnalisés et modèles déjà configurés sont conservés intacts. S’il manque encore un modèle au moment de lancer une tâche, ouvrez les réglages pour l’ajouter puis revenez retrouver vos champs tels quels."
+        },
+        {
+          "title": "Vérification au cas par cas des tâches interrompues au redémarrage",
+          "body": "Si Zotero se ferme ou redémarre en cours de traitement, chaque tâche interrompue est examinée séparément à la réouverture. Celles qui peuvent reprendre gardent leur avancement et leurs résultats déjà produits ; celles qui ne le peuvent pas indiquent la raison sans bloquer les autres."
+        },
+        {
+          "title": "Génération du modèle et enregistrement dans Zotero bien distincts",
+          "body": "L’interface sépare désormais la fin de la réponse du modèle de l’écriture effective dans vos notes Zotero. En cas d’échec à l’enregistrement, le problème est clairement signalé : la tâche n’est pas marquée à tort comme terminée et le modèle n’est jamais relancé automatiquement à votre insu."
+        }
+      ]
+    },
+    "it-IT": {
+      "title": "Un assistente IA integrato direttamente in Zotero",
+      "intro": "Dalla versione 0.10.0 non devi più installare strumenti esterni da riga di comando né avviare un server locale. Imposta un modello una volta sola per discutere degli articoli e avviare analisi o letture approfondite direttamente in Zotero.",
+      "highlights": [
+        {
+          "title": "Subito pronto con il tuo account o una chiave API",
+          "body": "L’assistente IA è ora integrato nel plugin. Accedi con il tuo abbonamento ChatGPT oppure inserisci la chiave API di un fornitore compatibile. Puoi anche impostare modelli predefiniti diversi per la chat quotidiana e per le analisi automatiche."
+        },
+        {
+          "title": "Scelta automatica che conserva impostazioni e bozze",
+          "body": "Quando avvii un’attività compatibile senza selezionare manualmente un altro servizio, il plugin usa in automatico l’assistente integrato già configurato. Gli strumenti esterni, i servizi personalizzati e i modelli salvati restano invariati. Se prima dell’invio manca ancora un modello, puoi aggiungerlo nelle impostazioni e tornare senza perdere i campi già compilati."
+        },
+        {
+          "title": "Controllo singolo delle attività interrotte dopo il riavvio",
+          "body": "Se Zotero si chiude o si riavvia mentre ci sono attività in corso, alla riapertura ogni attività interrotta viene verificata singolarmente. Quelle che possono riprendere conservano i progressi e i risultati già ottenuti; le altre spiegano il motivo senza bloccare il resto."
+        },
+        {
+          "title": "Risposta del modello e salvataggio in libreria separati",
+          "body": "Ora l’interfaccia distingue chiaramente il completamento del modello dal salvataggio riuscito nelle note di Zotero. Se il salvataggio fallisce, viene mostrato un avviso chiaro, l’attività non viene segnata per errore come completata e il modello non viene rieseguito automaticamente sprecando credito."
+        }
+      ]
+    },
+    "ja-JP": {
+      "title": "Zotero 内でそのまま使える内蔵 AI アシスタント",
+      "intro": "0.10.0 からは、外部のコマンドラインツールやローカルサーバーを別途用意する必要はありません。モデルを一度設定すれば、Zotero で論文を開いたまま相談したり、文献分析や精読を実行したりできます。",
+      "highlights": [
+        {
+          "title": "アカウントまたは API キーですぐ開始",
+          "body": "AI アシスタントがプラグイン本体に組み込まれました。ご利用中の ChatGPT プランでログインするか、対応するモデルサービスの API キーを入力するだけで始められます。普段の質問用と一括分析用で、既定モデルを分けて指定することも可能です。"
+        },
+        {
+          "title": "自然な既定動作で、既存の設定や入力途中もそのまま",
+          "body": "内蔵アシスタント対応のタスクを実行する際、別のサービスを明示的に選んでいなければ設定済みの内蔵アシスタントが自動で選ばれます。以前から設定していた外部ツールや独自サービス、既定モデルはそのまま残ります。実行前にモデル未設定と気づいても、設定画面で追加して戻れば入力途中の項目は失われません。"
+        },
+        {
+          "title": "再起動後、中断タスクを 1 件ずつ確認",
+          "body": "作業の途中で Zotero を閉じたり再起動したりしても、次回起動時に中断されたタスクを 1 件ずつ点検します。再開できるものは途中の進捗と結果を保ったまま続きから進められ、復旧できないものは理由を表示しつつ他のタスクを妨げません。"
+        },
+        {
+          "title": "モデルの生成完了とライブラリへの保存を分けて表示",
+          "body": "「モデルの生成が終わったか」と「Zotero のノートへ書き込めたか」を区別して表示するようになりました。保存段階で失敗した場合は原因を明確に知らせ、誤って完了扱いになることはありません。モデルが勝手に再実行されて利用枠を消費することもありません。"
+        }
+      ]
+    },
+    "ko-KR": {
+      "title": "Zotero 안에서 바로 쓰는 내장 AI 어시스턴트",
+      "intro": "0.10.0부터는 별도의 명령줄 도구를 설치하거나 로컬 서버를 띄울 필요가 없습니다. 모델만 한 번 연결해 두면 Zotero에서 논문을 보며 바로 질문하고, 문헌 분석과 정독 작업도 한 번에 실행할 수 있습니다.",
+      "highlights": [
+        {
+          "title": "계정 로그인이나 API 키만으로 바로 시작",
+          "body": "AI 어시스턴트가 이제 플러그인 안에 기본으로 포함되어 있습니다. 사용 중인 ChatGPT 요금제로 로그인하거나 호환되는 모델 서비스의 API 키를 입력하면 바로 쓸 수 있으며, 일상 대화용과 분석 작업용 기본 모델을 따로 지정할 수도 있습니다."
+        },
+        {
+          "title": "자연스러운 기본 선택, 기존 설정과 작성 중 초안 보존",
+          "body": "내장 어시스턴트를 지원하는 작업을 실행할 때 다른 서비스를 직접 고르지 않았다면 설정해 둔 내장 어시스턴트를 자동으로 사용합니다. 기존에 맞춰 둔 외부 도구나 사용자 지정 서비스, 기본 모델은 그대로 유지됩니다. 실행 직전 모델이 비어 있어 설정 화면에 다녀와도 입력하던 옵션이 사라지지 않습니다."
+        },
+        {
+          "title": "재시작 후 중단된 작업을 하나씩 점검",
+          "body": "작업 도중 Zotero가 닫히거나 재시작되어도 다시 열었을 때 중단된 작업을 하나씩 확인합니다. 이어서 진행할 수 있는 작업은 기존 진행률과 결과를 유지하고, 복구하기 어려운 작업은 이유를 분명히 안내하며 다른 작업을 막지 않습니다."
+        },
+        {
+          "title": "모델 생성 완료와 라이브러리 저장 상태를 분리 표시",
+          "body": "이제 ‘모델이 답변을 다 만들었는지’와 ‘Zotero 노트에 정상 저장되었는지’를 구분해 보여 줍니다. 저장 단계에서 오류가 나면 원인을 명확히 알리고 완료로 잘못 표시하지 않으며, 모델을 자동으로 다시 호출해 사용량을 낭비하지도 않습니다."
+        }
+      ]
+    },
+    "pt-BR": {
+      "title": "Assistente de IA integrado direto no Zotero",
+      "intro": "A partir da versão 0.10.0, não é mais preciso instalar ferramentas externas de linha de comando nem manter um servidor local. Configure seu modelo uma vez e converse sobre artigos ou execute análises e leituras aprofundadas dentro do próprio Zotero.",
+      "highlights": [
+        {
+          "title": "Pronto para usar com sua conta ou chave de API",
+          "body": "O assistente de IA agora vem integrado ao plugin. Entre com sua assinatura do ChatGPT ou informe a chave de API de um provedor compatível. Você também pode escolher modelos padrão separados para o bate-papo do dia a dia e para tarefas de análise."
+        },
+        {
+          "title": "Escolha automática sem perder ajustes nem rascunhos",
+          "body": "Ao iniciar uma tarefa compatível sem escolher outro serviço manualmente, o plugin passa a usar o assistente integrado já configurado. Ferramentas externas, serviços personalizados e modelos salvos continuam intactos. Se faltar configurar um modelo antes de enviar, você pode ir às configurações, adicioná-lo e voltar sem perder o que já preencheu."
+        },
+        {
+          "title": "Verificação individual das tarefas interrompidas ao reiniciar",
+          "body": "Se o Zotero fechar ou reiniciar durante uma execução, cada tarefa interrompida é verificada separadamente na próxima abertura. As que podem continuar mantêm o progresso e os resultados já gerados; as que não podem ser recuperadas explicam o motivo sem travar as demais."
+        },
+        {
+          "title": "Geração do modelo e salvamento na biblioteca exibidos separadamente",
+          "body": "Agora fica claro quando o modelo terminou de gerar e quando o resultado foi realmente salvo nas suas notas do Zotero. Se houver falha ao salvar, o aviso informa o motivo, a tarefa não aparece como concluída por engano e o modelo não é chamado de novo automaticamente."
+        }
+      ]
+    },
+    "ru-RU": {
+      "title": "Встроенный ИИ-помощник прямо внутри Zotero",
+      "intro": "Начиная с версии 0.10.0 больше не нужно устанавливать отдельные консольные утилиты или поднимать локальный сервер. Настройте модель один раз, и вы сможете обсуждать статьи и запускать анализ литературы прямо в Zotero.",
+      "highlights": [
+        {
+          "title": "Готов к работе с аккаунтом или API-ключом",
+          "body": "ИИ-помощник теперь встроен прямо в плагин. Войдите по действующей подписке ChatGPT или добавьте API-ключ совместимого провайдера. При желании можно выбрать разные модели по умолчанию для обычного диалога и для задач анализа."
+        },
+        {
+          "title": "Удобный выбор по умолчанию с сохранением прежних настроек и черновиков",
+          "body": "Если при запуске совместимой задачи другой сервис не выбран вручную, плагин автоматически использует настроенного встроенного помощника. Все ранее подключённые внешние инструменты, свои сервисы и выбранные модели остаются на месте. Если перед запуском окажется, что модель ещё не добавлена, вы сможете перейти в настройки, добавить её и вернуться к незаполненным до конца параметрам без потерь."
+        },
+        {
+          "title": "Проверка прерванных задач по одной после перезапуска",
+          "body": "Если Zotero закрылся или перезапустился во время работы, при следующем открытии прерванные задачи проверяются по отдельности. Те, что можно продолжить, сохраняют прогресс и уже готовые результаты, а остальные показывают причину и не мешают другим задачам."
+        },
+        {
+          "title": "Ответ модели и запись в библиотеку показываются отдельно",
+          "body": "Теперь видно отдельно, завершил ли работу сам ИИ и успешно ли сохранились результаты в заметки Zotero. При ошибке записи появится понятное уведомление: задача не пометится как выполненная по ошибке, а модель не запустится повторно без вашего ведома."
+        }
+      ]
+    },
+    "zh-CN": {
+      "title": "在 Zotero 里直接用上内置 AI 助手",
+      "intro": "从 0.10.0 开始，不再需要折腾外部命令行工具或单独部署本地服务。安装插件并填好模型后，在 Zotero 里打开论文就能直接对话，也能一键运行文献分析、精读等任务。",
+      "highlights": [
+        {
+          "title": "内置 AI 助手，填好账号或 Key 就能用",
+          "body": "AI 助手现在直接集成在插件里。你可以用已有的 ChatGPT 订阅账号登录，也可以填入常见模型服务的 API Key，还能为日常问答和批量分析任务分别指定默认模型。"
+        },
+        {
+          "title": "自动选用顺手的配置，原有设置与草稿不丢失",
+          "body": "运行支持内置助手的分析任务时，只要没有手动指定其他服务，插件会自动使用已配好的内置助手；你之前配置好的外部工具、自定义服务与默认模型都会原样保留。如果提交前发现还没配好模型，可以直接去设置页添加，回来后填到一半的参数依然都在。"
+        },
+        {
+          "title": "重启后逐条检查中断任务，互不牵连",
+          "body": "如果 Zotero 在任务运行途中关闭或重启，再次打开时会逐一检查未完成的任务。能够继续的任务会保留之前的进度与已有结果；确实无法恢复的会清楚说明原因，不会卡住其他任务。"
+        },
+        {
+          "title": "生成结果与写入文献库分开显示，避免白花额度",
+          "body": "现在界面会把“模型生成完成”和“结果成功写入 Zotero 笔记”分开呈现。如果写入阶段出错，会明确提示原因，不会把任务误标为已完成，也不会擅自重复调用模型或反复写入。"
+        }
+      ]
+    },
+    "zh-TW": {
+      "title": "在 Zotero 裡直接用上內建 AI 助手",
+      "intro": "從 0.10.0 開始，不再需要折騰外部命令列工具或單獨部署本機服務。安裝外掛並填好模型後，在 Zotero 裡打開論文就能直接對話，也能一鍵執行文獻分析、精讀等任務。",
+      "highlights": [
+        {
+          "title": "內建 AI 助手，填好帳號或 Key 就能用",
+          "body": "AI 助手現在直接整合在外掛裡。你可以用現有的 ChatGPT 訂閱帳號登入，也可以填入常見模型服務的 API Key，還能為日常問答與批次分析任務分別指定預設模型。"
+        },
+        {
+          "title": "自動選用順手的設定，原有偏好與草稿不遺失",
+          "body": "執行支援內建助手的分析任務時，只要沒有手動指定其他服務，外掛會自動使用已設好的內建助手；你先前設定好的外部工具、自訂服務與預設模型都會完整保留。送出前若發現還沒設好模型，可以直接前往設定頁新增，回來後填到一半的參數依然都在。"
+        },
+        {
+          "title": "重啟後逐筆檢查中斷任務，互不牽連",
+          "body": "如果 Zotero 在任務執行途中關閉或重新啟動，再次開啟時會逐一檢查未完成的任務。能夠繼續的任務會保留先前的進度與已有結果；確實無法復原的會清楚說明原因，不會卡住其他任務。"
+        },
+        {
+          "title": "生成結果與寫入文獻庫分開顯示，避免多花額度",
+          "body": "現在介面會把「模型生成完成」和「結果成功寫入 Zotero 筆記」分開呈現。如果寫入階段出錯，會明確提示原因，不會把任務誤標為已完成，也不會擅自重複呼叫模型或反覆寫入。"
+        }
+      ]
+    }
+  }
+}

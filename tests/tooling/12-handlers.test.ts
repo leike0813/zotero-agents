@@ -509,38 +509,50 @@ describe("Zotero host native attachment mutations", function () {
     });
   }
 
-  it("rejects an unsafe replacement destination before any native effect", async function () {
-    let effects = 0;
-    let cleaned = 0;
-    const storage = `C:\\${"s".repeat(220)}`;
-    let failure: unknown;
-    try {
-      await nativeMutations.attachments.replaceStoredAttachment({
-        operationId: "path-budget-replacement",
-        attachment: {
-          attachmentLinkMode: 0,
-          getFilePathAsync: async () => `${storage}\\old.pdf`,
-        } as unknown as Zotero.Item,
-        prepared: resolvedPrepared({
-          stagingDirectory: "/stage",
-          mainPath: "/stage/new.pdf",
-          mainFilename: `${"n".repeat(80)}.pdf`,
-          cleanup: async () => {
-            cleaned++;
+  for (const reason of ["path budget", "different drive"]) {
+    it(`rejects replacement before native effects: ${reason}`, async function () {
+      const drive = getRuntimePersistencePaths()
+        .tmpDir.toUpperCase()
+        .startsWith("D:")
+        ? "E:"
+        : "D:";
+      const storage =
+        reason === "path budget"
+          ? `C:\\${"s".repeat(220)}`
+          : `${drive}\\storage\\KEY`;
+      let effects = 0;
+      let cleaned = 0;
+      let failure: unknown;
+      try {
+        await nativeMutations.attachments.replaceStoredAttachment({
+          operationId: "preflight-replacement",
+          attachment: {
+            attachmentLinkMode: 0,
+            getFilePathAsync: async () => `${storage}\\old.pdf`,
+          } as unknown as Zotero.Item,
+          prepared: resolvedPrepared({
+            stagingDirectory: "/stage",
+            mainPath: "/stage/new.pdf",
+            mainFilename: `${"n".repeat(80)}.pdf`,
+            cleanup: async () => {
+              cleaned++;
+            },
+          }),
+          admit: async (work, phase) => {
+            if (phase === "effect") effects++;
+            return work();
           },
-        }),
-        admit: async (work, phase) => {
-          if (phase === "effect") effects++;
-          return work();
-        },
-      });
-    } catch (error) {
-      failure = error;
-    }
-    assert.propertyVal(failure, "code", "resource_limited");
-    assert.equal(effects, 0);
-    assert.equal(cleaned, 1);
-  });
+        });
+      } catch (error) {
+        failure = error;
+      }
+      if (reason === "path budget")
+        assert.propertyVal(failure, "code", "resource_limited");
+      assert.equal(nativeMutations.attachmentFailureStatus(failure), "failed");
+      assert.equal(effects, 0);
+      assert.equal(cleaned, 1);
+    });
+  }
 
   it("imports into the requested library and removes the new attachment when a companion copy fails", async function () {
     await withTemporaryDirectory(async (root) => {
@@ -991,9 +1003,8 @@ describe("Zotero host native attachment mutations", function () {
         attachmentSyncedModificationTime: number;
       };
 
-      await nativeMutations.attachments.replaceStoredAttachment({
-        operationId: "companion-only-replacement",
-        prepared: resolvedPrepared({
+      const prepare = () =>
+        resolvedPrepared({
           stagingDirectory: stage,
           mainPath: path.join(stage, "main.md"),
           mainFilename: "main.md",
@@ -1004,7 +1015,10 @@ describe("Zotero host native attachment mutations", function () {
             },
           ],
           cleanup: () => fs.rm(stage, { recursive: true, force: true }),
-        }),
+        });
+      await nativeMutations.attachments.replaceStoredAttachment({
+        operationId: "companion-only-replacement",
+        prepared: prepare(),
         attachment,
         admit: (work) => Promise.resolve(work()),
       });
@@ -1033,12 +1047,7 @@ describe("Zotero host native attachment mutations", function () {
       try {
         await nativeMutations.attachments.replaceStoredAttachment({
           operationId: "companion-quick-rerun",
-          prepared: resolvedPrepared({
-            stagingDirectory: stage,
-            mainPath: path.join(stage, "main.md"),
-            mainFilename: "main.md",
-            cleanup: () => fs.rm(stage, { recursive: true, force: true }),
-          }),
+          prepared: prepare(),
           attachment,
           admit: (work) => Promise.resolve(work()),
         });
@@ -1052,6 +1061,10 @@ describe("Zotero host native attachment mutations", function () {
         Math.floor(newMtime / 1000),
       );
       assert.equal(attachment.attachmentSyncedHash, "remote-hash");
+      assert.equal(
+        await fs.readFile(path.join(storage, "images", "figure.png"), "utf8"),
+        "third image",
+      );
     });
   });
 
@@ -1159,6 +1172,7 @@ describe("Zotero host native attachment mutations", function () {
         };
       };
       const originalIOUtils = runtime.IOUtils;
+      let movedOldStorageRoot: string | undefined;
       runtime.IOUtils = {
         async exists(candidate) {
           try {
@@ -1169,10 +1183,17 @@ describe("Zotero host native attachment mutations", function () {
           }
         },
         async move(source, target) {
+          if (await pathExists(path.join(source, "old.pdf"))) {
+            movedOldStorageRoot = target;
+          }
           await fs.rename(source, target);
         },
         async remove(candidate: string) {
-          if (await pathExists(path.join(candidate, "old.pdf"))) {
+          if (
+            movedOldStorageRoot &&
+            (candidate === movedOldStorageRoot ||
+              candidate.startsWith(`${movedOldStorageRoot}${path.sep}`))
+          ) {
             throw new Error("backup cleanup failed");
           }
           await fs.rm(candidate, { recursive: true, force: true });

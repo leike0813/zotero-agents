@@ -61,12 +61,10 @@ the review. If the announcement has already closed or has no migration section,
 the existing reminder offers Open migration and Later. Both entry points reuse
 the workspace tab. An empty scan completes without a candidate reminder.
 
-The release announcement has a separate profile preference keyed by announcement
-ID. To publish new copy, update `releaseAnnouncementContent.ts` and the
-corresponding Fluent messages in every bundled `addon.ftl`. Reuse the ID for
-builds that share an announcement. The first available main window shows the
-announcement after startup and records its ID once the body is visible. Debug
-builds show it once per startup and leave the ordinary display history intact.
+Only a pending announcement with the `migration` action can host the inline
+reminder. Its localized notice uses `{dashboard}` and `{migrations}` for the
+actual navigation labels. The migration scan and announcement read history
+are independent. See [release announcements](release-announcements.md).
 
 The Dashboard filters the complete process-local plan by search,
 classification, reason, and disposition before returning 25 candidates per

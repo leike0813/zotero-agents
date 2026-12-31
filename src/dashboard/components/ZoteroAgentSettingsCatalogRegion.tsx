@@ -110,6 +110,7 @@ export const CatalogRegion = memo(
                 label={text(labels, "catalogProvider", "Provider")}
                 value={selection.providerId}
                 options={selection.providerOptions}
+                labels={labels}
                 testId="catalog-provider"
                 onChange={(value) => handlers.setCatalogProvider(value)}
               />

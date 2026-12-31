@@ -17,6 +17,12 @@ import {
   writeDiagnosticsText,
 } from "../../testDiagnosticsOutput";
 import { emitZoteroTestDebug } from "../../diagnosticBridge";
+import {
+  PHASE1_FAMILY_DECLARATIONS,
+  runFamilyLifecycle,
+} from "../../../../scripts/system-e2e/familyLifecycle";
+import { observeSystemE2EHealth } from "../../../../scripts/system-e2e/healthGate";
+import { emitPiCase } from "../../piCaseResult";
 import { systemE2ECase } from "../../systemE2ECases";
 
 const TOOL = "zotero_paper_artifacts_export_filtered";
@@ -39,13 +45,11 @@ async function until<T>(read: () => Promise<T | undefined>) {
  * Imports read durable facts and paths; they never execute a Pi owner.
  */
 describe("Installed Pi Synthesis directory export", function () {
+  // This canary configures the installed plugin on an isolated test profile.
+  if (readDiagnosticsEnv("ZOTERO_PI_SYNTHESIS_TOOLS") !== "1") return;
   this.timeout(180_000);
 
   const piSynthesisExportCase = async function () {
-    // Settings are configured with a deterministic fixture connection. Opt in
-    // only on an isolated test profile, like the synthetic cleanup canary.
-    if (readDiagnosticsEnv("ZOTERO_PI_SYNTHESIS_TOOLS") !== "1") this.skip();
-    if (readDiagnosticsEnv("ZOTERO_SYSTEM_E2E_RESUME_CASE")) this.skip();
     await emitZoteroTestDebug({
       kind: "zotero-compatibility-host-facts",
       version: String(Zotero.version),
@@ -66,8 +70,8 @@ describe("Installed Pi Synthesis directory export", function () {
     const paperRef = `${parent.libraryID}:${parent.key}`;
     let ui: Awaited<ReturnType<typeof openInstalledPiUi>> | undefined;
     let owner: { ownerKey: string; conversationId: string } | undefined;
-    let completed = false;
-    try {
+    let terminalStatus = "";
+    const execute = async () => {
       await until(async () =>
         (
           Zotero as unknown as {
@@ -242,11 +246,12 @@ describe("Installed Pi Synthesis directory export", function () {
           manifestPaperCount: manifest.papers.length,
         }),
       );
-      completed = true;
-    } finally {
+      terminalStatus = result.status;
+    };
+    const cleanup = async () => {
       approval();
       try {
-        if (completed && ui && owner) {
+        if (terminalStatus === "completed" && ui && owner) {
           await ui.action("archive-conversation", {}, owner);
           await ui.action("delete-conversation", {}, owner);
         }
@@ -254,7 +259,22 @@ describe("Installed Pi Synthesis directory export", function () {
         ui?.close();
         await Zotero.Items.trashTx([parent.id]);
       }
-    }
+      return "passed" as const;
+    };
+    const result = await runFamilyLifecycle({
+      declaration: PHASE1_FAMILY_DECLARATIONS.PI,
+      execute,
+      cleanup,
+      healthGate: () => observeSystemE2EHealth(),
+    });
+    await emitPiCase({
+      caseId: "PI-09",
+      result,
+      publicOutcome: "pi_synthesis_paper_exported",
+      kind: "pi-synthesis-export",
+      terminalStatus,
+    });
+    assert.equal(result.result, "passed");
   };
   systemE2ECase(
     "PI-09",

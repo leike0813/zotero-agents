@@ -60,9 +60,7 @@ async function turn(
     systemAllowedEffects: ["bounded-read", "workspace-mutation"],
     authorizedEffects: ["bounded-read", "workspace-mutation"],
     authorizedKeys: [],
-    maxCalls: 8,
     maxConcurrent: 3,
-    maxCost: 8,
     ...overrides.policy,
   };
   return freezePiToolGatewayTurn({
@@ -95,6 +93,77 @@ async function rejects(work: () => Promise<unknown>, code: string) {
 }
 
 describe("Pi Tool Gateway foreground admission", function () {
+  it("binds references to the current schema group and keeps each owner's executor", async () => {
+    const id = "urn:fixture:read-input";
+    const create = async (ownerId: string, type: string) => {
+      const base = fixture({
+        name: "base",
+        capabilityId: "fixture.base",
+        schema: {
+          $id: id,
+          type: "object",
+          required: ["path"],
+          properties: { path: { type } },
+        },
+      });
+      const read = fixture({ schema: { $ref: id } });
+      const gateway = await turn([base.definition, read.definition], {
+        owner: { kind: "conversation", ownerId },
+      });
+      return { ...read, gateway };
+    };
+    const first = await create("one", "string");
+    const second = await create("two", "string");
+    const changed = await create("three", "integer");
+    const results = await Promise.all(
+      [first, second, changed].map(({ gateway }) =>
+        gateway.executeBatch([
+          { callId: "read", name: "fixture_read", arguments: { path: "p" } },
+        ]),
+      ),
+    );
+    assert.deepEqual(
+      results.map(({ results: [r] }) => r.failure?.code ?? r.status),
+      ["completed", "completed", "invalid_request"],
+    );
+    assert.deepEqual(
+      [first, second, changed].map((x) => x.executions()),
+      [1, 1, 0],
+    );
+    await rejects(() => turn([first.definition]), "schema_invalid");
+  });
+
+  for (const mode of ["interactive", "automatic"] as const) {
+    it(`applies live per-owner auto approval within system limits in ${mode} mode`, async function () {
+      let enabled = false;
+      const item = fixture();
+      const gateway = await turn([item.definition], {
+        policy: { mode, authorizedEffects: [], autoApprove: () => enabled },
+      });
+      const run = (callId: string) =>
+        gateway.executeBatch([
+          { callId, name: item.definition.name, arguments: { path: "p" } },
+        ]);
+      const blocked = mode === "interactive" ? "permission_required" : "failed";
+      assert.equal((await run("first")).results[0].status, blocked);
+      enabled = true;
+      assert.equal((await run("second")).results[0].status, "completed");
+      enabled = false;
+      assert.equal((await run("third")).results[0].status, blocked);
+      const denied = await turn([item.definition], {
+        policy: { mode, systemAllowedEffects: [], autoApprove: () => true },
+      });
+      const result = await denied.executeBatch([
+        {
+          callId: "denied",
+          name: item.definition.name,
+          arguments: { path: "p" },
+        },
+      ]);
+      assert.equal(result.results[0].failure?.code, "policy_denied");
+      assert.equal(item.executions(), 1);
+    });
+  }
   it("rejects conflicting single-per-batch calls while preserving independent reads", async function () {
     const navigation = fixture({ batchMode: "single-per-batch" });
     const read = fixture({
@@ -111,6 +180,9 @@ describe("Pi Tool Gateway foreground admission", function () {
       result.results.map((r) => r.failure?.code || r.status),
       ["invalid_request", "completed", "invalid_request"],
     );
+    assert.deepInclude(result.results[0].failure?.details, {
+      reason: "single_call_required",
+    });
     assert.equal(navigation.executions(), 0);
     assert.equal(read.executions(), 1);
   });
@@ -390,7 +462,7 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.notProperty(receipts[0], "details");
   });
 
-  it("rejects invalid or oversized executor failure details", async function () {
+  it("drops invalid or oversized executor failure details while keeping the known code", async function () {
     for (const details of [
       { unsafe: new Error("private cause") },
       { oversized: "x".repeat(2048) },
@@ -411,9 +483,92 @@ describe("Pi Tool Gateway shared behavior", function () {
         ])
       ).results[0];
       assert.equal(result.status, "failed");
-      assert.equal(result.failure?.code, "execution_failed");
+      assert.equal(result.failure?.code, "not_found");
       assert.notProperty(result.failure || {}, "details");
     }
+    const invalidRetryable = await turn([
+      fixture({
+        execute: async () => ({
+          status: "failed",
+          effectCertainty: "confirmed_none",
+          code: "not_found",
+          retryable: "yes" as never,
+          details: { reason: "missing" },
+        }),
+      }).definition,
+    ]);
+    const kept = (
+      await invalidRetryable.executeBatch([
+        { callId: "retry", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(kept.failure?.code, "not_found");
+    assert.equal(kept.failure?.retryable, false);
+    assert.deepEqual(kept.failure?.details, { reason: "missing" });
+  });
+
+  it("preserves known executor and preflight failures instead of execution_failed", async function () {
+    const thrown = await turn([
+      fixture({
+        execute: async () => {
+          throw new Error("pi_path_invalid");
+        },
+      }).definition,
+    ]);
+    const known = (
+      await thrown.executeBatch([
+        { callId: "known", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(known.status, "state_unknown");
+    assert.equal(known.failure?.code, "pi_path_invalid");
+
+    const raw = await turn([
+      fixture({
+        execute: async () => {
+          throw new Error("private path C:\\Users\\owner\\secret.txt");
+        },
+      }).definition,
+    ]);
+    const safe = (
+      await raw.executeBatch([
+        { callId: "raw", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(safe.failure?.code, "execution_failed");
+    assert.notInclude(JSON.stringify(safe), "secret.txt");
+
+    const guessed = await turn([
+      fixture({
+        execute: async () => {
+          throw new Error("pi_private_secret");
+        },
+      }).definition,
+    ]);
+    const rejectedPrefix = (
+      await guessed.executeBatch([
+        { callId: "prefix", name: "fixture_read", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(rejectedPrefix.failure?.code, "execution_failed");
+    assert.notInclude(JSON.stringify(rejectedPrefix), "pi_private_secret");
+
+    const preflight = await turn(
+      [
+        plannedFixture({
+          preflight: async () => {
+            throw new Error("pi_owner_quota_exceeded");
+          },
+        }).definition,
+      ],
+      { policy: { authorizedKeys: ["outside"] } },
+    );
+    const rejected = (
+      await preflight.executeBatch([
+        { callId: "plan", name: "fixture_mutate", arguments: { path: "p" } },
+      ])
+    ).results[0];
+    assert.equal(rejected.failure?.code, "pi_owner_quota_exceeded");
   });
 
   it("invalidates approval when effective execution deadline changes", async function () {
@@ -545,6 +700,11 @@ describe("Pi Tool Gateway shared behavior", function () {
       outcome.results.map((result) => result.failure?.code),
       ["invalid_request", "capability_unavailable"],
     );
+    assert.property(outcome.results[1].failure?.details, "suggestion");
+    assert.deepInclude((outcome.results[0].failure?.details as any).issues[0], {
+      field: "/path",
+      rule: "required",
+    });
     assert.equal(item.executions(), 0);
   });
 
@@ -712,6 +872,103 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.equal(oversized.executions(), 0);
   });
 
+  it("explains workspace denials without disclosing arbitrary classifier errors", async function () {
+    const item = fixture({
+      classify: (args) => {
+        throw new Error((args as { path: string }).path);
+      },
+    });
+    const gateway = await turn([item.definition]);
+    const { results } = await gateway.executeBatch(
+      ["pi_path_outside_workspace", "secret/path"].map((path, index) => ({
+        callId: String(index),
+        name: item.definition.name,
+        arguments: { path },
+      })),
+    );
+    assert.deepEqual(
+      results.map((r) => r.failure?.details),
+      [
+        {
+          reason: "pi_path_outside_workspace",
+          allowedScope: "public_workspace",
+        },
+        { reason: "classification_failed" },
+      ],
+    );
+    assert.equal(item.executions(), 0);
+  });
+
+  it("runs shell calls alone between independent calls even after a shell failure", async function () {
+    const events: string[] = [];
+    const execute: PiGatewayToolDefinition["execute"] = async (_, context) => {
+      const id = context.callId!;
+      events.push(id);
+      await Promise.resolve();
+      events.push(id + "-end");
+      return id === "shell"
+        ? {
+            status: "failed",
+            code: "pi_shell_exit_nonzero",
+            effectCertainty: "confirmed_none",
+          }
+        : { status: "completed", value: {}, effectCertainty: "not_applicable" };
+    };
+    const gateway = await turn([
+      fixture({ execute }).definition,
+      fixture({
+        execute,
+        capabilityId: "fixture.shell",
+        name: "shell",
+        batchMode: "serial",
+      }).definition,
+    ]);
+    const { results } = await gateway.executeBatch(
+      ["before", "shell", "after"].map((callId) => ({
+        callId,
+        name: callId === "shell" ? "shell" : "fixture_read",
+        arguments: { path: "p" },
+      })),
+    );
+    assert.deepEqual(events, [
+      "before",
+      "before-end",
+      "shell",
+      "shell-end",
+      "after",
+      "after-end",
+    ]);
+    assert.deepEqual(
+      results.map((r) => r.status),
+      ["completed", "failed", "completed"],
+    );
+  });
+
+  it("does not start a later call while a shell process remains unaccounted for", async function () {
+    const read = fixture();
+    const shell = fixture({
+      capabilityId: "fixture.shell",
+      name: "shell",
+      batchMode: "serial",
+      execute: async (_, context) => {
+        context.trackPhysical!(Promise.resolve("unknown"));
+        return {
+          status: "failed",
+          code: "execution_timeout",
+          effectCertainty: "unknown",
+        };
+      },
+    });
+    const gateway = await turn([shell.definition, read.definition]);
+    const { results } = await gateway.executeBatch([
+      { callId: "a", name: "shell", arguments: { path: "p" } },
+      { callId: "b", name: "fixture_read", arguments: { path: "p" } },
+    ]);
+    assert.equal(results[0].status, "state_unknown");
+    assert.equal(results[1].effectCertainty, "not_started");
+    assert.equal(read.executions(), 0);
+  });
+
   it("rejects structural batch errors before starting an otherwise eligible call", async function () {
     const item = fixture();
     const gateway = await turn([item.definition]);
@@ -754,6 +1011,10 @@ describe("Pi Tool Gateway shared behavior", function () {
     );
     assert.equal(item.executions(), 0);
     assert.equal(exclusive.executions(), 0);
+    assert.deepInclude(mixed.results[1].failure?.details, {
+      reason: "exclusive_call_required",
+    });
+    assert.property(mixed.results[1].failure?.details, "suggestion");
   });
 
   it("serializes one resource while independent calls run, then returns assistant order", async function () {
@@ -1124,7 +1385,32 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.equal(sameTurn.result.failure?.code, "invalid_request");
   });
 
-  it("books one attempt only for the approved continuation, never for a renewal", async function () {
+  it("requires fresh approval when a command keeps its arguments but its bound Skill changes", async function () {
+    let key = "skill:first";
+    const item = fixture({
+      classify: () => ({
+        effects: ["bounded-read"],
+        authorizationKeys: [key],
+        resourceKeys: [],
+        cost: 1,
+      }),
+    });
+    const first = await turn([item.definition]);
+    const { pending } = await first.executeBatch([
+      {
+        callId: "bound",
+        name: item.definition.name,
+        arguments: { path: "script" },
+      },
+    ]);
+    key = "skill:replacement";
+    const next = await turn([item.definition], { turnId: "turn-next" });
+    const outcome = await next.continueCall(pending[0], "approve");
+    assert.equal(outcome.result.status, "permission_required");
+    assert.equal(item.executions(), 0);
+  });
+
+  it("executes only the approved continuation after denial and renewal", async function () {
     const item = fixture({
       classify: () => ({
         effects: ["bounded-read"],
@@ -1138,27 +1424,20 @@ describe("Pi Tool Gateway shared behavior", function () {
       name: "fixture_read",
       arguments: { path: "p" },
     };
-    const reported: number[] = [];
     const hooks = {
       recordStarted: async () => undefined,
       recordReceipt: async () => undefined,
       recordPermission: async () => undefined,
-      beforeExecuteBatch: async (attempts: number) => {
-        reported.push(attempts);
-      },
     };
     const first = await turn([item.definition], { hooks });
     const pending = (await first.executeBatch([call])).pending[0];
     assert.isOk(pending);
-    // The first batch dispatches nothing, so it books zero attempts.
-    assert.deepEqual(reported, [0]);
 
     const denied = await turn([item.definition], {
       turnId: "turn-deny",
       hooks,
     });
     await denied.continueCall(pending, "deny");
-    assert.deepEqual(reported, [0]);
 
     const renewed = await turn([item.definition], {
       turnId: "turn-renew",
@@ -1170,7 +1449,6 @@ describe("Pi Tool Gateway shared behavior", function () {
     };
     const renewal = await renewed.continueCall(altered, "approve");
     assert.equal(renewal.result.status, "permission_required");
-    assert.deepEqual(reported, [0]);
 
     const approved = await turn([item.definition], {
       turnId: "turn-approve",
@@ -1178,7 +1456,6 @@ describe("Pi Tool Gateway shared behavior", function () {
     });
     const result = (await approved.continueCall(pending, "approve")).result;
     assert.equal(result.status, "completed");
-    assert.deepEqual(reported, [0, 1]);
     assert.equal(item.executions(), 1);
   });
 
@@ -1220,7 +1497,7 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.deepEqual(updates, ["live"]);
   });
 
-  it("keeps one active batch per turn and refuses a stale approval above the new budget", async function () {
+  it("keeps one active batch per turn", async function () {
     let release!: () => void;
     const hold = new Promise<void>((resolve) => {
       release = resolve;
@@ -1257,28 +1534,6 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.equal(overlapping.results[0].failure?.code, "owner_busy");
     release();
     assert.equal((await first).results[0].status, "completed");
-
-    const expensive = fixture({
-      classify: () => ({
-        effects: ["bounded-read"],
-        authorizationKeys: ["outside"],
-        resourceKeys: [],
-        cost: 9,
-      }),
-    });
-    const old = await turn([expensive.definition], { policy: { maxCost: 9 } });
-    const pending = (
-      await old.executeBatch([
-        { callId: "costly", name: "fixture_read", arguments: { path: "p" } },
-      ])
-    ).pending[0];
-    const next = await turn([expensive.definition], {
-      turnId: "next",
-      policy: { maxCost: 8 },
-    });
-    const result = await next.continueCall(pending, "approve");
-    assert.equal(result.result.failure?.code, "resource_limited");
-    assert.equal(expensive.executions(), 0);
   });
 
   it("settles every domain preflight before any executor starts", async function () {
@@ -1696,9 +1951,8 @@ describe("Pi Tool Gateway shared behavior", function () {
     });
   });
 
-  it("reports the dispatched attempt count once, before any effect", async function () {
+  it("starts only eligible calls after preflight", async function () {
     const item = fixture();
-    const reported: number[] = [];
     const started: string[] = [];
     const gateway = await turn([item.definition], {
       hooks: {
@@ -1707,16 +1961,12 @@ describe("Pi Tool Gateway shared behavior", function () {
         },
         recordReceipt: async () => undefined,
         recordPermission: async () => undefined,
-        beforeExecuteBatch: async (attempts) => {
-          reported.push(attempts);
-        },
       },
     });
     const outcome = await gateway.executeBatch([
       { callId: "ok", name: "fixture_read", arguments: { path: "a" } },
       { callId: "bad", name: "fixture_read", arguments: { nope: true } },
     ]);
-    assert.deepEqual(reported, [1]);
     assert.deepEqual(started, ["ok"]);
     assert.equal(item.executions(), 1);
     assert.equal(
@@ -1725,146 +1975,35 @@ describe("Pi Tool Gateway shared behavior", function () {
     );
   });
 
-  it("excludes pending approvals from the dispatched attempt count", async function () {
+  it("runs large batches without a cumulative cost or call cutoff", async function () {
+    let active = 0;
+    let peak = 0;
     const item = fixture({
-      classify: () => ({
-        effects: ["bounded-read"],
-        authorizationKeys: ["grant"],
-        resourceKeys: [],
-        cost: 1,
-      }),
-    });
-    const reported: number[] = [];
-    const gateway = await turn([item.definition], {
-      policy: { authorizedKeys: [] },
-      hooks: {
-        recordStarted: async () => undefined,
-        recordReceipt: async () => undefined,
-        recordPermission: async () => undefined,
-        beforeExecuteBatch: async (attempts) => {
-          reported.push(attempts);
-        },
+      classify: async () => {
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        active--;
+        return {
+          effects: ["bounded-read"],
+          authorizationKeys: [],
+          resourceKeys: [],
+          cost: 1,
+        };
       },
     });
-    const outcome = await gateway.executeBatch([
-      { callId: "p", name: "fixture_read", arguments: { path: "a" } },
-    ]);
-    assert.deepEqual(reported, [0]);
-    assert.lengthOf(outcome.pending, 1);
-    assert.equal(item.executions(), 0);
-  });
-
-  it("refuses the whole batch when the booking hook rejects it", async function () {
-    const item = fixture();
-    const gateway = await turn([item.definition], {
-      hooks: {
-        recordStarted: async () => undefined,
-        recordReceipt: async () => undefined,
-        recordPermission: async () => undefined,
-        beforeExecuteBatch: async () => {
-          throw new Error("agent_loop_limit_exceeded");
-        },
-      },
-    });
-    let caught: unknown;
-    try {
-      await gateway.executeBatch([
-        { callId: "ok", name: "fixture_read", arguments: { path: "a" } },
-      ]);
-    } catch (error) {
-      caught = error;
-    }
-    assert.include(String(caught), "agent_loop_limit_exceeded");
-    assert.equal(item.executions(), 0);
-  });
-
-  it("disposes staged plans when the booking hook refuses the batch", async function () {
-    const item = plannedFixture();
-    const gateway = await turn([item.definition], {
-      policy: { authorizedKeys: ["outside"] },
-      hooks: {
-        recordStarted: async () => undefined,
-        recordReceipt: async () => undefined,
-        recordPermission: async () => undefined,
-        beforeExecuteBatch: async () => {
-          throw new Error("agent_loop_limit_exceeded");
-        },
-      },
-    });
-    let caught: unknown;
-    try {
-      await gateway.executeBatch([
-        { callId: "m", name: "fixture_mutate", arguments: { path: "p" } },
-      ]);
-    } catch (error) {
-      caught = error;
-    }
-    assert.include(String(caught), "agent_loop_limit_exceeded");
-    assert.equal(item.executions(), 0);
-    assert.equal(item.disposals(), 1);
-  });
-
-  it("keeps cleanup pending evidence on the refused batch error", async function () {
-    const item = plannedFixture();
-    item.state.disposeThrows = true;
-    const gateway = await turn([item.definition], {
-      policy: { authorizedKeys: ["outside"] },
-      hooks: {
-        recordStarted: async () => undefined,
-        recordReceipt: async () => undefined,
-        recordPermission: async () => undefined,
-        beforeExecuteBatch: async () => {
-          throw new Error("agent_loop_limit_exceeded");
-        },
-      },
-    });
-    let caught: unknown;
-    try {
-      await gateway.executeBatch([
-        { callId: "m", name: "fixture_mutate", arguments: { path: "p" } },
-      ]);
-    } catch (error) {
-      caught = error;
-    }
-    assert.include(String(caught), "agent_loop_limit_exceeded");
+    const gateway = await turn([item.definition]);
+    const calls = Array.from({ length: 101 }, (_, index) => ({
+      callId: String(index),
+      name: "fixture_read",
+      arguments: { path: String(index) },
+    }));
+    const { results } = await gateway.executeBatch(calls);
+    assert.equal(item.executions(), calls.length);
+    assert.isAtMost(peak, 3);
     assert.deepEqual(
-      (caught as { cleanupPendingCallIds?: string[] }).cleanupPendingCallIds,
-      ["m"],
+      results.map((result) => result.callId),
+      calls.map((call) => call.callId),
     );
-    assert.equal(item.executions(), 0);
-  });
-
-  it("disposes a staged plan when the booking hook refuses an approval", async function () {
-    const item = plannedFixture();
-    const first = await turn([item.definition]);
-    const pending = (
-      await first.executeBatch([
-        { callId: "m", name: "fixture_mutate", arguments: { path: "p" } },
-      ])
-    ).pending[0];
-    assert.isOk(pending);
-    const before = item.disposals();
-
-    const next = await turn([item.definition], {
-      turnId: "turn-two",
-      hooks: {
-        recordStarted: async () => undefined,
-        recordReceipt: async () => undefined,
-        recordPermission: async () => undefined,
-        beforeExecuteBatch: async () => {
-          throw new Error("agent_loop_limit_exceeded");
-        },
-      },
-    });
-    let caught: unknown;
-    try {
-      await next.continueCall(pending, "approve");
-    } catch (error) {
-      caught = error;
-    }
-    assert.include(String(caught), "agent_loop_limit_exceeded");
-    assert.equal(item.executions(), 0);
-    assert.equal(item.disposals(), before + 1);
   });
 
   // Audit evidence is recorded by the gateway, the module that owns the call,

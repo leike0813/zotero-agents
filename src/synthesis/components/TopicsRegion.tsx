@@ -1,10 +1,14 @@
 /** @jsxRuntime automatic */
 /** @jsxImportSource preact */
 import { memo } from "preact/compat";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 
 import { equalBySignature } from "../../shared/regionEquality";
 import type { SynthesisWorkbenchMessageKey } from "../../shared/synthesisWorkbenchWireContract";
+import {
+  SynthesisPagination,
+  type SynthesisPaginationDirection,
+} from "./SynthesisPagination";
 import {
   EMPTY_TOPIC_GRAPH_SELECTION,
   TopicGraphPanel,
@@ -56,6 +60,9 @@ export type SynthesisWorkbenchTopicsSelection = {
   rows: TopicArtifactRowView[];
   deletedCount: number;
   pendingOperationKeys: string[];
+  libraryId?: number;
+  loading?: boolean;
+  incomplete?: boolean;
   // Projected only while the graph view is active; null in list/grid mode so
   // topic-graph changes do not invalidate the region memo.
   graph: SynthesisWorkbenchTopicGraphSelection | null;
@@ -285,7 +292,7 @@ function TopicsGrid(props: RegionBodyProps) {
       ref={windowed.containerRef}
       onScroll={(event) => windowed.onScroll(event)}
       onFocusIn={(event) => windowed.onFocusIn(event)}
-      style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+      style={{ display: "block" }}
     >
       <WindowedGridSpacer height={windowed.topSpacerHeight} />
       {windowed.visibleRows.map(({ item: visualRow, key }, index) => [
@@ -298,6 +305,7 @@ function TopicsGrid(props: RegionBodyProps) {
             display: "grid",
             gridTemplateColumns: `repeat(${windowed.columnCount}, minmax(0, 1fr))`,
             gap: "12px",
+            paddingBottom: "12px",
           }}
         >
           {visualRow.map((row, rowIndex) => (
@@ -546,20 +554,72 @@ function matchesTopicFreshness(
   return true;
 }
 
+const TOPICS_PAGE_SIZE = 50;
+
 export const TopicsRegion = memo(
   function TopicsRegion(props: TopicsRegionProps) {
     const { selection, t, onAction } = props;
     const [freshnessFilter, setFreshnessFilter] = useState<
       "all" | "fresh" | "stale" | "dirty"
     >("all");
+    const pageContext = JSON.stringify([
+      selection.libraryId ?? null,
+      selection.search,
+      selection.sort,
+      freshnessFilter,
+    ]);
+    const [pageState, setPageState] = useState(() => ({
+      page: 1,
+      context: pageContext,
+    }));
     const filteredRows =
       freshnessFilter === "all"
         ? selection.rows
         : selection.rows.filter((row) =>
             matchesTopicFreshness(row, freshnessFilter),
           );
+    const availablePages = Math.ceil(filteredRows.length / TOPICS_PAGE_SIZE);
+    const partial = selection.loading === true || selection.incomplete === true;
+    const totalPages = partial ? null : availablePages;
+    const requestedPage =
+      pageState.context === pageContext ? pageState.page : 1;
+    const displayedPage =
+      availablePages === 0
+        ? 0
+        : Math.min(Math.max(1, requestedPage), availablePages);
+    useEffect(() => {
+      if (
+        pageState.context !== pageContext ||
+        pageState.page !== displayedPage
+      ) {
+        setPageState({ page: displayedPage, context: pageContext });
+      }
+    }, [displayedPage, pageContext, pageState.context, pageState.page]);
+
+    const pageRows =
+      displayedPage === 0
+        ? []
+        : filteredRows.slice(
+            (displayedPage - 1) * TOPICS_PAGE_SIZE,
+            displayedPage * TOPICS_PAGE_SIZE,
+          );
+    const navigateToPage = (target: number) => {
+      if (availablePages === 0) return;
+      const nextPage = Math.min(Math.max(1, target), availablePages);
+      if (nextPage === displayedPage) return;
+      setPageState({ page: nextPage, context: pageContext });
+    };
+    const navigateDirection = (direction: SynthesisPaginationDirection) => {
+      if (direction === "first") {
+        navigateToPage(1);
+      } else if (direction === "previous") {
+        navigateToPage(displayedPage - 1);
+      } else {
+        navigateToPage(displayedPage + 1);
+      }
+    };
     const bodyProps: RegionBodyProps = {
-      rows: filteredRows,
+      rows: pageRows,
       hasAnyTopics: selection.hasAnyTopics,
       pendingOperationKeys: selection.pendingOperationKeys,
       t,
@@ -667,18 +727,63 @@ export const TopicsRegion = memo(
             />
           </div>
         </div>
+        {partial ? (
+          <div
+            class="registry-index-count-status topics-sync-state"
+            role="status"
+          >
+            {selection.loading ? (
+              <>
+                <span class="button-spinner" aria-hidden="true" />
+                <span>{t("synthesis-explorer-loading")}</span>
+              </>
+            ) : null}
+            {selection.incomplete ? (
+              <button
+                type="button"
+                data-synthesis-action="refresh"
+                onClick={() => onAction("refresh", {})}
+              >
+                {t("synthesis-action-retry")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {selection.viewMode === "graph" ? (
           <TopicGraphPanel
             graph={selection.graph || EMPTY_TOPIC_GRAPH_SELECTION}
+            partial={partial}
             pendingOperationKeys={selection.pendingOperationKeys}
             t={t}
             onAction={onAction}
           />
-        ) : selection.viewMode === "grid" ? (
+        ) : partial && !pageRows.length ? null : selection.viewMode ===
+          "grid" ? (
           <TopicsGrid {...bodyProps} />
         ) : (
           <TopicsTable {...bodyProps} />
         )}
+        {selection.viewMode !== "graph" ? (
+          <SynthesisPagination
+            className="registry-index-pagination topics-pagination"
+            ariaLabel={t("synthesis-tab-topics")}
+            count={
+              partial ? null : (
+                <span class="topics-pagination-count">
+                  {t("synthesis-topic-count", { count: filteredRows.length })}
+                </span>
+              )
+            }
+            dataWindow={displayedPage}
+            page={displayedPage}
+            totalPages={totalPages}
+            hasPrevious={displayedPage > 1}
+            hasNext={displayedPage < availablePages}
+            onNavigateDirection={navigateDirection}
+            onNavigatePage={navigateToPage}
+            t={t}
+          />
+        ) : null}
         {selection.deletedCount > 0 ? (
           <p class="muted topics-deleted-notice">
             {t("synthesis-deleted-artifacts-waiting", {

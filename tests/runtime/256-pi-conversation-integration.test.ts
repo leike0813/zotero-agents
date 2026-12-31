@@ -1,16 +1,28 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import {
+  flushRuntimeLogsPersistence,
+  listRuntimeLogs,
+} from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
-import { getCurrentTools } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import { writePiSkill } from "./piSkillFixture";
 import { readOwnerAudit } from "./piOwnerAuditRead";
 import { createPiConversationCoordinator } from "../../src/modules/piConversation";
-import { inspectPiOwner } from "../../src/modules/piOwnerPersistence";
+import { createPiRuntimeLifecycle } from "../../src/modules/piRuntimeLifecycle";
+import {
+  appendPiConversationFact,
+  inspectPiOwner,
+} from "../../src/modules/piOwnerPersistence";
 import { piOwnerPaths } from "../../src/modules/piTranscriptStore";
 import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStore";
 import { installPluginStateNodeSqliteAdapter } from "../helpers/pluginStateNodeSqliteAdapter";
 import type { PiModelSelectionSnapshot } from "../../src/shared/piProviderContract";
-import { createPiTextProviderSource } from "../../src/modules/piRuntime";
+import {
+  PiModelStreamFailure,
+  createPiTextProviderSource,
+} from "../../src/modules/piRuntime";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import {
   createPiConversationWorkspaceSurfaceAdapter,
@@ -54,6 +66,7 @@ describe("Pi Conversation integration", function () {
     installPluginStateNodeSqliteAdapter();
   });
   afterEach(async function () {
+    await flushRuntimeLogsPersistence();
     resetPluginStateStoreForTests();
     if (prior === undefined) delete process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
     else process.env.ZOTERO_SKILLS_RUNTIME_ROOT = prior;
@@ -105,6 +118,222 @@ describe("Pi Conversation integration", function () {
     await restored.dispose();
   });
 
+  it("activates native Skills once and restores instructions without granting a replacement", async function () {
+    this.timeout(60000);
+    const description = "目录原文".repeat(150);
+    await writePiSkill(root, "z-empty", "Other");
+    await writePiSkill(root, "a-demo", "ORIGINAL BODY", description);
+    const prompts: string[] = [];
+    const history: string[] = [];
+    const create = (first: boolean) =>
+      createPiConversationCoordinator({
+        root,
+        skillRoots: { cwd: root },
+        resolveModel: async () => model,
+        execution: () => {
+          const read = {
+            name: "read",
+            arguments: { path: "skill://a-demo/assets/guide.txt" },
+          };
+          const skill = { name: "skill", arguments: { name: "a-demo" } };
+          const source = createPiTextProviderSource({
+            steps: [
+              ...(first
+                ? [
+                    {
+                      toolCalls: [
+                        { ...skill, callId: "activate" },
+                        { ...skill, callId: "duplicate" },
+                        { ...read, callId: "early" },
+                        {
+                          name: "skill",
+                          arguments: { name: "unknown" },
+                          callId: "unknown",
+                        },
+                        {
+                          name: "skill",
+                          arguments: { name: "a-demo", path: root },
+                          callId: "invalid",
+                        },
+                      ],
+                    },
+                    {
+                      toolCalls: [
+                        { ...skill, callId: "again" },
+                        { ...read, callId: "allowed" },
+                      ],
+                    },
+                  ]
+                : [{ toolCalls: [{ ...read, callId: "changed" }] }]),
+              { text: "Done" },
+            ],
+          });
+          return {
+            ...source,
+            source(input) {
+              prompts.push(
+                getCurrentSystemPrompt(input.context.messages) ?? "",
+              );
+              history.push(JSON.stringify(input.context.messages));
+              return source.source(input);
+            },
+          };
+        },
+      });
+    const owner = create(true);
+    await owner.create();
+    const id = owner.selectedId!;
+    const result = await (await owner.send(id, "activate")).result;
+    assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.include(prompts[0], description);
+    assert.isBelow(prompts[0].indexOf("a-demo"), prompts[0].indexOf("z-empty"));
+    for (const hidden of [root, "WRONG RUNNER DESCRIPTION", "ORIGINAL BODY"])
+      assert.notInclude(prompts[0], hidden);
+    assert.notInclude(history[1], "package guide");
+    for (const reason of [
+      "pi_skill_not_active",
+      "pi_skill_unavailable",
+      "invalid_request",
+    ])
+      assert.include(history[1], reason);
+    assert.equal(history[1].split("ORIGINAL BODY").length, 2);
+    assert.include(history[2], "package guide");
+    const entries = (
+      await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
+    ).entries;
+    assert.lengthOf(
+      entries.filter((e) => e.kind === "skill_activation"),
+      1,
+    );
+    await owner.dispose();
+    const compacted = createPiConversationCoordinator({
+      root,
+      skillRoots: { cwd: root },
+      resolveModel: async () => model,
+      modelSource: () =>
+        async function* (input) {
+          if (input.systemPrompt.includes("Summarize")) {
+            const { inputDigest, coveredEntryIds, retainedEntryIds } =
+              JSON.parse(input.messages[0].text);
+            yield JSON.stringify({
+              schemaVersion: 1,
+              inputDigest,
+              coveredEntryIds,
+              retainedEntryIds,
+              goals: ["Condensed"],
+              decisions: [],
+              constraints: [],
+              unfinishedWork: [],
+              artifactRefs: [],
+              effectReceiptRefs: [],
+              unresolved: [],
+              facts: [],
+            });
+          } else {
+            prompts.push(input.systemPrompt);
+            history.push(JSON.stringify(input.messages));
+            yield "answer";
+          }
+        },
+    });
+    await compacted.list();
+    for (const turn of ["before", "between", "after"]) {
+      if (turn !== "before") await compacted.compact(id);
+      assert.equal(
+        (await (await compacted.send(id, turn)).result).status,
+        "completed",
+      );
+    }
+    assert.include(history.at(-1)!, "Condensed");
+    assert.notInclude(history.at(-1)!, "package guide");
+    await compacted.dispose();
+    await writePiSkill(root, "a-demo", "REPLACEMENT BODY");
+    const restored = create(false);
+    await restored.list();
+    const next = await (await restored.send(id, "again")).result;
+    assert.equal(next.status, "completed", JSON.stringify(next));
+    assert.include(history.at(-1)!, "pi_skill_changed");
+    for (const p of prompts.slice(1)) {
+      assert.equal(p.split("ORIGINAL BODY").length, 2);
+      assert.notInclude(p, "REPLACEMENT BODY");
+    }
+    await restored.dispose();
+  });
+
+  it("keeps distinct active packages through a permission continuation and blocks dispatch after a window reduction", async function () {
+    this.timeout(60000);
+    for (const name of ["first", "second"])
+      await writePiSkill(root, name, "SAME INSTRUCTIONS");
+    const prompts: string[] = [];
+    let window = model.policy.contextWindow;
+    let resumed = false;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      skillRoots: { cwd: root },
+      resolveModel: async () => ({
+        ...model,
+        policy: { ...model.policy, contextWindow: window },
+      }),
+      execution: () => {
+        const source = createPiTextProviderSource({
+          steps: resumed
+            ? [{ text: "Done" }]
+            : [
+                {
+                  toolCalls: ["first", "second"].map((name) => ({
+                    callId: name,
+                    name: "skill",
+                    arguments: { name },
+                  })),
+                },
+                {
+                  toolCalls: [
+                    {
+                      callId: "write-after",
+                      name: "write",
+                      arguments: { path: "probe.txt", content: "ok" },
+                    },
+                  ],
+                },
+              ],
+        });
+        return {
+          ...source,
+          source(input) {
+            prompts.push(getCurrentSystemPrompt(input.context.messages) ?? "");
+            return source.source(input);
+          },
+        };
+      },
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    assert.equal(
+      (await (await coordinator.send(id, "load both")).result).status,
+      "waiting_permission",
+    );
+    resumed = true;
+    const next = await coordinator.permission(id, "write-after", "approve");
+    assert.equal((await next?.result)?.status, "completed");
+    for (const prompt of prompts.slice(1)) {
+      assert.equal(prompt.split("SAME INSTRUCTIONS").length, 3);
+      assert.isBelow(
+        prompt.indexOf("skill://first/"),
+        prompt.indexOf("skill://second/"),
+      );
+    }
+    window = 512;
+    const count = prompts.length;
+    const attempt = await coordinator.send(id, "small window");
+    assert.equal((await attempt.result).status, "failed");
+    assert.equal(prompts.length, count);
+    assert.equal(
+      (await coordinator.readModel(id)).failure,
+      "context_budget_exceeded",
+    );
+    await coordinator.dispose();
+  });
+
   it("offers the broker and the independent Synthesis catalog on the default catalog", async function () {
     const toolNames: string[][] = [];
     const coordinator = createPiConversationCoordinator({
@@ -140,6 +369,403 @@ describe("Pi Conversation integration", function () {
       "zotero_paper_artifacts_export_filtered",
       "zotero_citation_graph_update",
     ]);
+    await coordinator.dispose();
+  });
+
+  it("rejects oversized batches, runs at most four workers and cancels the queue", async function () {
+    let started = 0;
+    let open!: () => void;
+    const full = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const batch = (length: number) => ({
+      toolCalls: [
+        {
+          name: "subagent",
+          callId: "batch" + length,
+          arguments: {
+            tasks: Array.from({ length }, (_, i) => ({
+              id: length === 2 ? "duplicate" : "task" + i,
+              prompt: "batch" + length,
+              tools: [],
+            })),
+          },
+        },
+      ],
+    });
+    let parent = true;
+    const prompts: string[] = [];
+    const coordinator = createPiConversationCoordinator({
+      root,
+      lifecycle: createPiRuntimeLifecycle({ capacity: 8 }),
+      resolveModel: async () => model,
+      execution: () => {
+        if (parent) {
+          parent = false;
+          return createPiTextProviderSource({
+            steps: [batch(17), batch(2), batch(16), { text: "done" }],
+          });
+        }
+        const child = createPiTextProviderSource({ steps: [{ text: "done" }] });
+        return {
+          ...child,
+          source: async (input) => {
+            prompts.push(JSON.stringify(input.context.messages));
+            if (++started === 4) open();
+            await gate;
+            return child.source(input);
+          },
+        };
+      },
+    });
+    try {
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      const turn = await coordinator.send(id, "dispatch");
+      await Promise.race([full, turn.result]);
+      coordinator.cancel(id);
+      release();
+      assert.equal((await turn.result).status, "canceled");
+      assert.lengthOf(prompts, 4);
+      for (const prompt of prompts) assert.include(prompt, "batch16");
+    } finally {
+      release();
+      await coordinator.dispose();
+    }
+  });
+
+  it("delegates isolated tasks and merges their ordered results and usage once", async function () {
+    const children: string[][] = [];
+    const usage = {
+      input: 3,
+      output: 2,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 5,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      execution: () => {
+        const source = createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "batch",
+                  name: "subagent",
+                  arguments: {
+                    tasks: [
+                      { id: "one", prompt: "first" },
+                      { id: "two", prompt: "second", tools: [] },
+                    ],
+                  },
+                },
+              ],
+            },
+            { text: "combined" },
+          ],
+        });
+        return {
+          ...source,
+          source: (input) => {
+            const user = input.context.messages.find((m) => m.role === "user");
+            const prompt = JSON.stringify(user?.content);
+            if (prompt.includes("private parent")) return source.source(input);
+            children.push(
+              getCurrentTools(input.context.messages).map((t) => t.name),
+            );
+            return createPiTextProviderSource({
+              steps: [{ text: prompt.includes("first") ? "A" : "B", usage }],
+            }).source(input);
+          },
+        };
+      },
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    try {
+      const result = await (
+        await coordinator.send(id, "private parent")
+      ).result;
+      assert.equal(result.status, "completed", JSON.stringify(result));
+      assert.lengthOf(children, 2);
+      assert.isTrue(children.some((names) => names.length === 0));
+      assert.include(children.flat(), "read");
+      assert.isEmpty(
+        children
+          .flat()
+          .filter((name) =>
+            [
+              "subagent",
+              "write",
+              "bash",
+              "powershell",
+              "zotero_item_create",
+            ].includes(name),
+          ),
+      );
+      const { entries } = await inspectPiOwner(
+        { kind: "conversation", ownerId: id },
+        root,
+      );
+      const results = entries.filter((e) => e.kind === "tool_result");
+      assert.lengthOf(results, 1);
+      const batch = JSON.parse((results[0].payload as { text: string }).text);
+      assert.deepEqual(
+        batch.value.tasks.map((t: { text: string }) => t.text),
+        ["A", "B"],
+      );
+      assert.equal(
+        (await coordinator.readModel(id)).usage.purposeTotals.main.totalTokens,
+        10,
+      );
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
+  it("checks each delegated Zotero mutation against that task's library grant", async function () {
+    const writes: number[] = [];
+    let invocation = 0;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      definitions: async () => [
+        {
+          name: "mutate",
+          capabilityId: "test.mutate",
+          delegation: "zotero",
+          description: "Mutate a single library",
+          schema: {
+            type: "object",
+            properties: { id: { type: "integer" } },
+            required: ["id"],
+          },
+          minimumEffects: ["zotero-mutation"],
+          maxResultBytes: 1024,
+          classify: (value) => ({
+            effects: ["zotero-mutation"],
+            authorizationKeys: [],
+            resourceKeys: ["library:" + (value as { id: number }).id],
+            cost: 1,
+          }),
+          execute: async (value) => {
+            writes.push((value as { id: number }).id);
+            return {
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+            };
+          },
+        },
+      ],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls:
+                invocation++ === 0
+                  ? [
+                      {
+                        callId: "batch",
+                        name: "subagent",
+                        arguments: {
+                          tasks: [1, 2].map((id) => ({
+                            id: "worker" + id,
+                            mode: "write",
+                            prompt: "apply changes",
+                            scope: { libraryIds: [id] },
+                          })),
+                        },
+                      },
+                    ]
+                  : [1, 2].map((id) => ({
+                      name: "mutate",
+                      callId: "change" + id,
+                      arguments: { id },
+                    })),
+            },
+            { text: "done" },
+          ],
+        }),
+    });
+    try {
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      coordinator.setAutoApprovePermissions(id, true);
+      assert.equal(
+        (await (await coordinator.send(id, "mutate")).result).status,
+        "completed",
+      );
+      assert.sameMembers(writes, [1, 2]);
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
+  for (const auto of [false, true]) {
+    it(`scopes subagent writes to the approved batch (auto=${auto})`, async function () {
+      let sent = false;
+      const coordinator = createPiConversationCoordinator({
+        root,
+        resolveModel: async () => model,
+        execution: () => {
+          const parent = createPiTextProviderSource({
+            steps: [{ text: "done" }],
+          });
+          const child = createPiTextProviderSource({
+            steps: [
+              {
+                toolCalls: ["review.txt", "outside.txt"].map((path, index) => ({
+                  name: "write",
+                  callId: "write" + index,
+                  arguments: { path, content: "review" },
+                })),
+              },
+              { text: "reviewed" },
+            ],
+          });
+          return {
+            ...parent,
+            source: (input) => {
+              if (
+                !getCurrentTools(input.context.messages).some(
+                  (t) => t.name === "subagent",
+                )
+              )
+                return child.source(input);
+              if (sent) return parent.source(input);
+              sent = true;
+              return createPiTextProviderSource({
+                steps: [
+                  {
+                    toolCalls: [
+                      {
+                        name: "subagent",
+                        callId: "delegate",
+                        arguments: {
+                          tasks: [
+                            {
+                              id: "review",
+                              mode: "write",
+                              prompt: "write a review",
+                              scope: { paths: ["review.txt"] },
+                              tools: ["write"],
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              }).source(input);
+            },
+          };
+        },
+      });
+      await coordinator.create();
+      const id = coordinator.selectedId!;
+      const owner = { kind: "conversation" as const, ownerId: id };
+      const workspace = path.join(piOwnerPaths(owner, root).dir, "workspace");
+      try {
+        coordinator.setAutoApprovePermissions(id, auto);
+        let result = await (await coordinator.send(id, "review")).result;
+        if (!auto) {
+          assert.equal(
+            result.status,
+            "waiting_permission",
+            JSON.stringify(result),
+          );
+          assert.notInclude(await fs.readdir(workspace), "review.txt");
+          assert.deepInclude(
+            (await coordinator.readModel(id)).pending[0].admissionFacts,
+            { model: "test" },
+          );
+          result = await (await coordinator.permission(
+            id,
+            "delegate",
+            "approve",
+          ))!.result;
+        }
+        assert.equal(result.status, "completed", JSON.stringify(result));
+        assert.equal(
+          await fs.readFile(path.join(workspace, "review.txt"), "utf8"),
+          "review",
+        );
+        assert.notInclude(await fs.readdir(workspace), "outside.txt");
+        const { entries } = await inspectPiOwner(owner, root);
+        assert.lengthOf(
+          entries.filter((e) => e.kind === "permission_pending"),
+          auto ? 0 : 1,
+        );
+        assert.lengthOf(
+          entries.filter((e) => e.kind === "tool_result"),
+          1,
+        );
+      } finally {
+        await coordinator.dispose();
+      }
+    });
+  }
+
+  it("auto-approves only the enabled conversation's authorized effects", async function () {
+    let writes = 0;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              text: "Write",
+              toolCalls: [
+                { callId: "auto-write", name: "write_auto", arguments: {} },
+              ],
+            },
+            { text: "Done" },
+          ],
+        }),
+      definitions: async () => [
+        {
+          capabilityId: "test.auto-write",
+          name: "write_auto",
+          description: "Write after auto approval",
+          schema: { type: "object", additionalProperties: false },
+          minimumEffects: ["workspace-mutation"],
+          maxResultBytes: 1024,
+          classify: () => ({
+            effects: ["workspace-mutation"],
+            authorizationKeys: ["workspace:auto"],
+            resourceKeys: ["workspace:auto"],
+            cost: 1,
+          }),
+          execute: async () => {
+            writes++;
+            return {
+              status: "completed",
+              effectCertainty: "confirmed_complete",
+            };
+          },
+        },
+      ],
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    assert.isFalse((await coordinator.readModel(id)).autoApprove);
+    coordinator.setAutoApprovePermissions(id, true);
+    assert.isTrue((await coordinator.readModel(id)).autoApprove);
+    assert.equal(
+      (await (await coordinator.send(id, "Write")).result).status,
+      "completed",
+    );
+    assert.equal(writes, 1);
+    coordinator.setAutoApprovePermissions(id, false);
+    assert.isFalse((await coordinator.readModel(id)).autoApprove);
     await coordinator.dispose();
   });
 
@@ -284,6 +910,13 @@ describe("Pi Conversation integration", function () {
     assert.lengthOf(failures, 1);
     const failureId = (failures[0].payload as { failureId: string }).failureId;
     assert.isString(failureId);
+    const logs = listRuntimeLogs({
+      conversationId: id,
+      failureId,
+      levels: ["error"],
+    });
+    assert.lengthOf(logs, 1);
+    assert.notInclude(JSON.stringify(logs), "private-provider-canary");
     if (result.status === "failed")
       assert.equal(result.failure.failureId, failureId);
     const terminal = entries.find((entry) => entry.kind === "turn_terminal");
@@ -299,6 +932,164 @@ describe("Pi Conversation integration", function () {
     assert.notInclude(serialized, "private-provider-canary");
     assert.notProperty(failures[0].payload as object, "message");
     await coordinator.dispose();
+  });
+
+  it("links safe failure evidence to the final failure identity live and after reopening", async function () {
+    const evidence = {
+      stage: "http",
+      httpStatus: 400,
+      cause: "unsupported_parameter",
+      parameter: "reasoning_effort",
+      providerErrorType: "invalid_request_error",
+      providerErrorCode: "unsupported_parameter",
+      requestId: "req_0123456789abcdef",
+    };
+    let fail = true;
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      execution: () => {
+        const execution = createPiTextProviderSource({
+          steps: [{ text: "Done" }],
+        });
+        return {
+          model: execution.model,
+          source: (input) => {
+            if (fail)
+              throw new PiModelStreamFailure(
+                "provider_http_error",
+                undefined,
+                evidence,
+              );
+            return execution.source(input);
+          },
+        };
+      },
+      definitions: async () => [],
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    const result = await (await coordinator.send(id, "First")).result;
+    assert.equal(result.status, "failed");
+    const view = await coordinator.readModel(id);
+    assert.equal(view.failure, "provider_http_error");
+    assert.isString(view.failureId);
+    assert.equal(view.failureEvidence?.stage, "http");
+    assert.equal(view.failureEvidence?.httpStatus, 400);
+    assert.equal(view.failureEvidence?.cause, "unsupported_parameter");
+    assert.equal(view.failureEvidence?.parameter, "reasoning_effort");
+    assert.equal(
+      view.failureEvidence?.providerErrorType,
+      "invalid_request_error",
+    );
+    assert.equal(
+      view.failureEvidence?.providerErrorCode,
+      "unsupported_parameter",
+    );
+    assert.equal(view.failureEvidence?.requestId, "req_0123456789abcdef");
+    assert.isUndefined(view.httpFailure);
+    const entries = (
+      await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
+    ).entries;
+    const observed = entries.find((entry) => entry.kind === "failure_observed");
+    assert.deepEqual(
+      (observed?.payload as { evidence?: unknown }).evidence,
+      view.failureEvidence,
+    );
+    const terminal = entries
+      .filter((entry) => entry.kind === "turn_terminal")
+      .at(-1)!;
+    assert.equal(
+      (terminal.payload as { failureId?: string }).failureId,
+      view.failureId,
+    );
+    assert.equal(
+      (terminal.payload as { failure?: string }).failure,
+      view.failure,
+    );
+    assert.deepEqual(
+      (terminal.payload as { failureEvidence?: unknown }).failureEvidence,
+      view.failureEvidence,
+    );
+    assert.notProperty(terminal.payload as object, "httpFailure");
+
+    const restored = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+    });
+    const historical = await restored.readModel(id);
+    assert.equal(historical.status, "failed");
+    assert.equal(historical.failure, view.failure);
+    assert.equal(historical.failureId, view.failureId);
+    assert.deepEqual(historical.failureEvidence, view.failureEvidence);
+    assert.isUndefined(historical.httpFailure);
+
+    fail = false;
+    assert.equal(
+      (await (await coordinator.send(id, "Second")).result).status,
+      "completed",
+    );
+    const after = await coordinator.readModel(id);
+    assert.isUndefined(after.failure);
+    assert.isUndefined(after.failureId);
+    assert.isUndefined(after.failureEvidence);
+    await coordinator.dispose();
+    await restored.dispose();
+  });
+
+  it("keeps reading legacy httpFailure notices without writing them on new records", async function () {
+    const coordinator = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+      execution: () => {
+        const execution = createPiTextProviderSource({
+          steps: [{ text: "Done" }],
+        });
+        return {
+          model: execution.model,
+          source: () => {
+            throw new Error("private-legacy-failure");
+          },
+        };
+      },
+      definitions: async () => [],
+    });
+    await coordinator.create();
+    const id = coordinator.selectedId!;
+    await (
+      await coordinator.send(id, "First")
+    ).result;
+    const entries = (
+      await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
+    ).entries;
+    const terminal = entries
+      .filter((entry) => entry.kind === "turn_terminal")
+      .at(-1)!;
+    assert.notProperty(terminal.payload as object, "httpFailure");
+    await appendPiConversationFact(
+      { kind: "conversation", ownerId: id },
+      {
+        kind: "turn_terminal",
+        payload: {
+          turnId: terminal.turnId || "legacy-turn",
+          status: "failed",
+          failure: "provider_http_error",
+          httpFailure: "HTTP 503 · upstream unavailable",
+        },
+        ...(terminal.turnId ? { turnId: terminal.turnId } : {}),
+      },
+      root,
+    );
+    const restored = createPiConversationCoordinator({
+      root,
+      resolveModel: async () => model,
+    });
+    const view = await restored.readModel(id);
+    assert.equal(view.status, "failed");
+    assert.equal(view.failure, "provider_http_error");
+    assert.equal(view.httpFailure, "HTTP 503 · upstream unavailable");
+    await coordinator.dispose();
+    await restored.dispose();
   });
 
   it("keeps the failure observation out of the next model context", async function () {
@@ -391,6 +1182,11 @@ describe("Pi Conversation integration", function () {
       await coordinator.create();
       const id = coordinator.selectedId!;
 
+      const cardinalities: string[] = [];
+      coordinator.subscribe((change) => {
+        for (const event of change.transcriptEvents || [])
+          cardinalities.push(event.cardinality);
+      });
       assert.equal(
         (await (await coordinator.send(id, "First")).result).status,
         "failed",
@@ -398,6 +1194,7 @@ describe("Pi Conversation integration", function () {
       const entries = (
         await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
       ).entries;
+      assert.deepEqual(cardinalities, ["insert", "insert", "retain", "insert"]);
       const incomplete = entries.find(
         (entry) =>
           entry.kind === "message" &&
@@ -508,6 +1305,11 @@ describe("Pi Conversation integration", function () {
       (gatewayFailures[0].payload as { effectCertainty: string })
         .effectCertainty,
       "unknown",
+    );
+    assert.equal(
+      (gatewayFailures[0].payload as { evidence?: { stage?: string } }).evidence
+        ?.stage,
+      "tool",
     );
     const turnTerminal = entries
       .filter((entry) => entry.kind === "turn_terminal")
@@ -676,7 +1478,15 @@ describe("Pi Conversation integration", function () {
     await (
       await coordinator.send(id, "Second")
     ).result;
+    const compacted: string[] = [];
+    coordinator.subscribe((change) => {
+      for (const { mutation } of change.transcriptEvents || []) {
+        if (mutation.op === "upsert_item")
+          compacted.push(mutation.item.itemKind);
+      }
+    });
     await coordinator.compact(id);
+    assert.deepEqual(compacted, ["status"]);
     assert.isTrue(
       (
         await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
@@ -1023,6 +1833,10 @@ describe("Pi Conversation integration", function () {
 
   it("routes an entire tool batch through the Gateway and prepares the continuation", async function () {
     let effects = 0;
+    let release!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const coordinator = createPiConversationCoordinator({
       root,
       resolveModel: async () => model,
@@ -1033,6 +1847,7 @@ describe("Pi Conversation integration", function () {
               text: "Reading",
               toolCalls: [
                 { callId: "read-1", name: "read_fact", arguments: {} },
+                { callId: "read-2", name: "read_fact", arguments: {} },
               ],
             },
             { text: "Finished" },
@@ -1053,7 +1868,8 @@ describe("Pi Conversation integration", function () {
             cost: 1,
           }),
           execute: async () => {
-            effects++;
+            if (++effects === 2) release();
+            await bothStarted;
             return {
               status: "completed",
               effectCertainty: "not_applicable",
@@ -1069,7 +1885,7 @@ describe("Pi Conversation integration", function () {
       (await (await coordinator.send(id, "Read fact")).result).status,
       "completed",
     );
-    assert.equal(effects, 1);
+    assert.equal(effects, 2);
     const entries = (
       await inspectPiOwner({ kind: "conversation", ownerId: id }, root)
     ).entries;
@@ -1079,11 +1895,11 @@ describe("Pi Conversation integration", function () {
     );
     assert.equal(
       entries.filter((entry) => entry.kind === "tool_result").length,
-      1,
+      2,
     );
     assert.equal(
       entries.filter((entry) => entry.kind === "tool_call_receipt").length,
-      1,
+      2,
     );
     await coordinator.dispose();
   });

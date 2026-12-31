@@ -39,7 +39,7 @@ as deprecated user-facing entries. Internal open functions may remain, but they
 SHALL route to the unified Assistant shell and activate the requested tab.
 
 The shell owns source selection, publication/action forwarding, frame lifecycle
-and the shared conversation creation menu. It reads the invoking banner button
+and the ACP conversation creation menu. It reads the invoking banner button
 only to anchor the menu and restore focus; child regions retain DOM ownership.
 
 ## Panel Layout Model
@@ -215,6 +215,11 @@ details drawer body.
 
 ### Conversation Window
 
+Tool calls without progress use an empty `progressTasks` array in normalized
+pages and updates. Clearing progress removes the previous list. A rejected
+publication must release its waiters and leave the next page and other owners
+able to publish under the same strict wire checks.
+
 Pi Conversation uses `piConversation.ts` to compose the canonical owner,
 Provider, turn preparation and Tool Gateway. Its Zotero catalog retains fourteen
 read tools and adds twenty-three reviewed business writes (eleven default,
@@ -288,14 +293,18 @@ transcript content or consuming a dedicated full-width top row.
 The shared transcript renderer SHALL avoid redundant nested rounded-card chrome
 around rows while strictly preserving the functional divergence between `plain`
 mode (ungrouped single-line borderless tool rows, hidden tool/workspace role
-headers, expanded-by-default thoughts) and `bubble` mode (automatic folding of
-consecutive 2+ `tool-call` items into collapsible `tool-activity-group` items,
-explicit role headers, collapsed-by-default thoughts, directional user/assistant
-bubbles). User and assistant messages expose a keyboard-focusable per-message
-copy handle wired through one container-level delegated click listener reusing
-`copyTextToClipboard`, and scrolling away from the tail reveals a static sibling
-`[data-role="scroll-to-bottom"]` jump button driven directly from existing
-transcript stickiness bookkeeping.
+headers) and `bubble` mode (automatic folding of consecutive 2+ `tool-call`
+items into collapsible `tool-activity-group` items, explicit role headers for
+tool groups, directional user/assistant bubbles). Both modes collapse `thought`
+rows by default with a single-line tail preview toggle, omit empty non-streaming
+assistant/thought rows (including tool-call-only Pi assistant entries), and
+suppress repeated `Assistant` role/time headers on continuation assistant
+messages within the same turn while keeping revision badges and per-message
+copy handles accessible. User and assistant messages expose a keyboard-focusable
+per-message copy handle wired through one container-level delegated click
+listener reusing `copyTextToClipboard`, and scrolling away from the tail reveals
+a static sibling `[data-role="scroll-to-bottom"]` jump button driven directly
+from existing transcript stickiness bookkeeping.
 
 The main grid and conversation region remain mounted when no owner is selected,
 during loading, and while an owner-first switch is in progress. Empty selection
@@ -562,13 +571,17 @@ SHALL show only a bounded recent subset plus `Show more...`. Selecting
 `Show more...` SHALL open the all-session drawer and focus the current backend
 group.
 
-The banner `+` in either conversation source opens the same shell-owned menu:
-Zotero Agent first, then configured External Agent backends. Unavailable entries
-show their reason. A choice switches source and dispatches one canonical
-`new-conversation` action with the chosen group ID. Escape/outside dismissal
-returns focus; source or document changes close the menu. Skill Runs has no
-creation button. Pi exposes Model and Reasoning selectors; no synthetic mode
-or external connect/disconnect control is projected for the local runtime.
+Conversation creation is scoped to the active source tab: the banner `+` in
+Zotero Agent (`pi-conversations`) directly dispatches `new-conversation` for
+Zotero Agent without offering ACP backends; the banner `+` in External Agent
+(`acp-chat`) opens the shell-owned menu listing only configured External Agent
+backends (disabled when none are configured), with unavailable entries showing
+their reason, and dispatches one canonical `new-conversation` action for the
+chosen ACP group ID. Escape/outside dismissal returns focus; source or document
+changes close the menu. Skill Runs has no creation button. Pi exposes an attach
+resource icon button to the left of Model, plus Model and Reasoning selectors;
+no synthetic mode or external connect/disconnect control is projected for the
+local runtime.
 
 ### ACP Skills
 

@@ -226,6 +226,7 @@ async function publishAssistantWorkspaceInitialization<
   serviceStatus?: AssistantWorkspaceServiceStatus;
   hooks?: AssistantWorkspacePublicationRuntimeHooks;
   isCurrent: () => boolean;
+  returning: boolean;
 }) {
   const force = args.cause === "initialization";
   const navigation = await args.adapter.readOwnerNavigation();
@@ -273,14 +274,16 @@ async function publishAssistantWorkspaceInitialization<
     return publicationIds;
   }
   if (!args.isCurrent()) return [];
-  const loadingPublication = args.coordinator.publishTranscriptSnapshot({
-    owner,
-    cause: args.cause,
-    region: createLoadingTranscriptRegion(owner),
-    force,
-  });
-  if (loadingPublication) {
-    publicationIds.push(loadingPublication.publicationId);
+  if (!args.returning) {
+    const loadingPublication = args.coordinator.publishTranscriptSnapshot({
+      owner,
+      cause: args.cause,
+      region: createLoadingTranscriptRegion(owner),
+      force,
+    });
+    if (loadingPublication) {
+      publicationIds.push(loadingPublication.publicationId);
+    }
   }
   if (!args.isCurrent()) return [];
   const transcript = await readProfiledTranscriptPage({
@@ -634,10 +637,11 @@ export class AssistantWorkspacePublicationRuntime {
     );
     const ownerKey = selectedOwner?.ownerKey || "unowned";
     const current = this.initializations.get(args.adapter.source);
+    const sameOwner =
+      current?.generation === generation && current?.ownerKey === ownerKey;
     if (
-      current &&
-      current.generation === generation &&
-      current.ownerKey === ownerKey
+      sameOwner &&
+      current.epoch === this.initializationEpoch.get(args.adapter.source)
     ) {
       return current.promise;
     }
@@ -651,6 +655,7 @@ export class AssistantWorkspacePublicationRuntime {
     const isCurrent = () => {
       const attempt = this.initializations.get(args.adapter.source);
       return (
+        this.initializationEpoch.get(args.adapter.source) === epoch &&
         attempt?.epoch === epoch &&
         attempt.generation === generation &&
         attempt.ownerKey === ownerKey &&
@@ -664,6 +669,7 @@ export class AssistantWorkspacePublicationRuntime {
       ...args,
       coordinator: this.options.coordinator,
       hooks: this.options.hooks,
+      returning: sameOwner,
       isCurrent,
     });
     const attempt: InitializationAttempt = {
@@ -712,6 +718,7 @@ export class AssistantWorkspacePublicationRuntime {
       return undefined;
     }
     this.synchronizeOwner(args.owner);
+    const epoch = this.initializationEpoch.get(args.adapter.source);
     const region = await readProfiledTranscriptPage({
       adapter: args.adapter,
       owner: args.owner,
@@ -727,6 +734,7 @@ export class AssistantWorkspacePublicationRuntime {
       materializationSource: "transcript-page",
     });
     if (
+      this.initializationEpoch.get(args.adapter.source) !== epoch ||
       this.options.activity(args.adapter.source) !== "matching-target" ||
       args.adapter.selectedOwner()?.ownerKey !== args.owner.ownerKey
     ) {
@@ -1000,8 +1008,14 @@ export class AssistantWorkspacePublicationRuntime {
     return true;
   }
 
+  leaveTab(source: AssistantWorkspaceOwner["source"]) {
+    // Keep the document and owner identity so returning does not reset its viewport.
+    this.invalidateInitializations(source, true);
+  }
+
   private invalidateInitializations(
     source?: AssistantWorkspaceOwner["source"],
+    preserveIdentity = false,
   ) {
     const sources = source
       ? [source]
@@ -1009,7 +1023,7 @@ export class AssistantWorkspacePublicationRuntime {
           ASSISTANT_WORKSPACE_SOURCE_REGISTRY,
         ) as AssistantWorkspaceOwner["source"][]);
     for (const currentSource of sources) {
-      this.initializations.delete(currentSource);
+      if (!preserveIdentity) this.initializations.delete(currentSource);
       this.initializationEpoch.set(
         currentSource,
         (this.initializationEpoch.get(currentSource) || 0) + 1,

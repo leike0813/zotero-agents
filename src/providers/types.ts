@@ -68,6 +68,7 @@ export type ProviderOrchestrationContext = {
   sequenceStepId?: string;
   sequenceStepIndex?: number;
   skillId?: string;
+  sequenceWorkspaceMode?: "new" | "reuse";
   finalStepId?: string;
   /**
    * Original Workflow reservation identity of a recovered builtin-pi run, so

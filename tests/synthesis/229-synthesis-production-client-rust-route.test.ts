@@ -1216,10 +1216,12 @@ describe("Synthesis Rust production client route", function () {
       assert.sameMembers(Object.keys(registry), ["rows", "cacheStatus"]);
       assert.equal(registry.cacheStatus.status, "ready");
       assert.isNotEmpty(registry.rows);
+      assert.isFalse(registry.rows[0].needsTagRegulation);
       assert.sameMembers(Object.keys(registry.rows[0]), [
         "paper_ref",
         "library_id",
         "item_key",
+        "needsTagRegulation",
         "title",
         "year",
         "metadata_hash",

@@ -142,6 +142,7 @@ export type AssistantWorkspaceActionPayloadMap = {
   "copy-diagnostics": AssistantWorkspaceEmptyActionPayload;
   // C18: user-selected built-in Agent diagnostic export. The host owns the
   // save target; the action itself carries no path.
+  "open-diagnostics": { failureId?: string };
   "export-diagnostics": AssistantWorkspaceEmptyActionPayload;
   // C19: explicit recovery. The check only observes authoritative evidence
   // and reassesses the owner; the continue resumes a resolved owner. Neither
@@ -278,6 +279,7 @@ export type AcpSharedAction =
   | "load-transcript-page"
   | "resolve-permission"
   | "resolve-elicitation"
+  | "set-auto-approve-permissions"
   | "set-mode"
   | "set-model"
   | "set-model-favorite"
@@ -296,7 +298,6 @@ export type AcpChatOnlyAction =
   | "disconnect"
   | "cancel"
   | "authenticate"
-  | "set-auto-approve-permissions"
   | "send-prompt";
 
 /** Registry actions limited to acp-skills sources. */
@@ -372,6 +373,7 @@ export type PiConversationsSharedAction =
   | "set-execution-display-mode"
   | "load-transcript-page"
   | "resolve-permission"
+  | "set-auto-approve-permissions"
   | "copy-diagnostics"
   | "open-workspace";
 
@@ -390,6 +392,7 @@ export type PiConversationsOnlyAction =
   | "remove-resource"
   | "set-model"
   | "set-reasoning-effort"
+  | "open-diagnostics"
   | "export-diagnostics"
   | "check-owner-recovery";
 
@@ -403,6 +406,7 @@ export type PiSkillRunsOnlyAction =
   | "draft"
   | "submit"
   | "decline"
+  | "open-diagnostics"
   | "export-diagnostics"
   | "check-owner-recovery"
   | "continue-owner-recovery"

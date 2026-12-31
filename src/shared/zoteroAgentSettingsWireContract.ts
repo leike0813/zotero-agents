@@ -37,6 +37,7 @@ import type {
   PiCatalogSourceState,
   PiConnectionRemoval,
   PiCredentialMetadata,
+  PiCustomModelDeclaration,
   PiModelAvailability,
   PiModelConfiguration,
   PiProviderConnection,
@@ -169,6 +170,8 @@ export type ZoteroAgentSettingsModelConfiguration = PiModelConfiguration & {
   availability: PiModelAvailability;
   /** Supplemental limits from an adopted overlay are in effect. */
   overlayApplied?: boolean;
+  /** True when the card carries an explicit user-declared custom model. */
+  isCustom?: boolean;
   /**
    * Identity of the connection target, authentication and card bindings. The
    * page compares it to keep a test result across rename-only edits and drop it
@@ -397,6 +400,7 @@ export type ZoteroAgentSettingsSnapshot = {
    * applicability rule and a credential replacement invalidates the evidence.
    */
   mcpTestIdentity?: Readonly<Record<string, string>>;
+  fakeIpCompatibility: boolean;
   webSources: readonly ZoteroAgentSettingsWebSource[];
   webCredentials: readonly PiCredentialMetadata[];
   catalog: ZoteroAgentSettingsCatalog;
@@ -474,6 +478,7 @@ export type ZoteroAgentSettingsActionName =
   | "pi-mcp-import"
   | "pi-mcp-export"
   // Search
+  | "pi-set-fake-ip-compatibility"
   | "pi-web-save-sources"
   | "pi-web-test-source";
 
@@ -508,6 +513,7 @@ export const ZOTERO_AGENT_SETTINGS_ACTION_NAMES = [
   "pi-mcp-preview-import",
   "pi-mcp-import",
   "pi-mcp-export",
+  "pi-set-fake-ip-compatibility",
   "pi-web-save-sources",
   "pi-web-test-source",
 ] as const satisfies readonly ZoteroAgentSettingsActionName[];
@@ -547,6 +553,8 @@ export type ZoteroAgentSettingsActionPayloadMap = {
     modelId: string;
     reasoning?: PiReasoningLevel;
     enabled?: boolean;
+    /** Explicit custom model declaration for built-in or custom connections. */
+    customModel?: PiCustomModelDeclaration;
     /** Adding: the connection that receives the new card. */
     connectionId?: string;
     /** Editing: the card whose options are saved. */
@@ -562,6 +570,8 @@ export type ZoteroAgentSettingsActionPayloadMap = {
   "pi-set-defaults": ZoteroAgentSettingsActionPayloadShape<{
     purpose: ZoteroAgentSettingsDefaultKey;
     configurationId?: string;
+    /** Independent subagent reasoning; omitted inherits this turn's main agent. */
+    reasoning?: PiReasoningLevel;
   }>;
   /** Explicit shared-key lifecycle, independent of a connection form. */
   "pi-put-credential": ZoteroAgentSettingsActionPayloadShape<{
@@ -657,6 +667,9 @@ export type ZoteroAgentSettingsActionPayloadMap = {
     }[];
   }>;
   "pi-mcp-export": ZoteroAgentSettingsEmptyPayload;
+  "pi-set-fake-ip-compatibility": ZoteroAgentSettingsActionPayloadShape<{
+    enabled: boolean;
+  }>;
   "pi-web-save-sources": ZoteroAgentSettingsActionPayloadShape<{
     sources: ZoteroAgentSettingsWebSourceInput[];
     /** One submitted key; never projected back. */
@@ -767,6 +780,7 @@ export type ZoteroAgentSettingsActionResultPayloadMap = {
     /** Connection structure only; empty authentication slots. */
     document: string;
   };
+  "pi-set-fake-ip-compatibility": ZoteroAgentSettingsEmptyPayload;
   "pi-web-save-sources": ZoteroAgentSettingsEmptyPayload;
   "pi-web-test-source": ZoteroAgentSettingsSourceTestOutcome;
 };

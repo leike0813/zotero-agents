@@ -524,6 +524,7 @@ export type AcpSkillRunWorkspaceReadModel = Readonly<{
   acpModelProvider?: string;
   acpRawModelId?: string;
   acpReasoningEffort?: string;
+  autoApproveAcpPermissions?: boolean;
   activePrompt: boolean;
   pendingPermission: AcpPendingPermissionRequest | null;
   pendingInteraction?: AcpSkillRunPendingInteraction;

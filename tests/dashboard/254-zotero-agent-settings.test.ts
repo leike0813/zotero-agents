@@ -32,6 +32,7 @@ function baseSnapshot(): ZoteroAgentSettingsSnapshot {
     mcpSources: [],
     mcpCredentials: [],
     mcpTestIdentity: {},
+    fakeIpCompatibility: false,
     webSources: [],
     webCredentials: [],
     catalog: {
@@ -340,6 +341,157 @@ describe("zotero agent settings page (src/dashboard)", function () {
       page.actions.filter((entry) => entry.action === "pi-set-defaults").length,
       0,
       "onboarding assigns no default purpose",
+    );
+  });
+
+  it("toggles global Fake-IP compatibility on the overview and keeps a failed change recoverable", function () {
+    const page = createPage(baseSnapshot());
+    const toggle = byTestId(
+      page.root,
+      "fake-ip-compatibility-toggle",
+    ) as HTMLInputElement;
+    assert.ok(toggle, "the overview exposes one global Fake-IP switch");
+    assert.equal(toggle.checked, false, "the switch defaults to off");
+
+    toggle.click();
+    const request = page.actions.find(
+      (entry) => entry.action === "pi-set-fake-ip-compatibility",
+    );
+    assert.ok(request, "changing the switch sends the global action");
+    assert.equal(request!.objectId, "window");
+    assert.deepEqual(request!.payload, { enabled: true });
+
+    page.settle(request!, false, "persistence_failed");
+    assert.ok(byTestId(page.root, "fake-ip-compatibility-failure"));
+    assert.equal(
+      (byTestId(page.root, "fake-ip-compatibility-toggle") as HTMLInputElement)
+        .checked,
+      false,
+      "a failed change returns the visible switch to the saved value",
+    );
+
+    click(page.root, "fake-ip-compatibility-retry");
+    const retry = page.actions
+      .filter((entry) => entry.action === "pi-set-fake-ip-compatibility")
+      .at(-1)!;
+    assert.deepEqual(retry.payload, { enabled: true });
+    page.settle(retry);
+    assert.isNull(byTestId(page.root, "fake-ip-compatibility-failure"));
+    const updated = baseSnapshot();
+    updated.fakeIpCompatibility = true;
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: updated },
+    });
+    assert.equal(
+      (byTestId(page.root, "fake-ip-compatibility-toggle") as HTMLInputElement)
+        .checked,
+      true,
+    );
+    assert.isNull(byTestId(page.root, "fake-ip-compatibility-failure"));
+  });
+
+  it("points Fake-IP approval failures at the global switch, not real private-network approvals", function () {
+    const snapshot = baseSnapshot();
+    snapshot.mcpSources = [
+      {
+        id: "mcp-1",
+        label: "Research tools",
+        transport: "http",
+        url: "https://tools.example.test/mcp",
+        enabled: true,
+        authentication: { kind: "none" },
+        bindings: [],
+      },
+    ];
+    snapshot.webSources = [
+      {
+        id: "exa",
+        kind: "exa-mcp",
+        label: "Exa",
+        enabled: true,
+        billable: false,
+        configured: true,
+      },
+    ];
+    const page = createPage(snapshot);
+    const handlers = page.controller.handlers;
+
+    handlers.navigate("search");
+    handlers.requestTestWebSource("exa");
+    handlers.runModelTest(false);
+    const webTest = page.actions
+      .filter((entry) => entry.action === "pi-web-test-source")
+      .at(-1)!;
+    page.settle(webTest, false, "pi_network_fake_ip_approval_required");
+    assert.include(
+      page.root.textContent,
+      "pi_network_fake_ip_approval_required",
+    );
+    const searchJump = byTestId(page.root, "search-fake-ip-exa");
+    assert.ok(searchJump, "the search test offers the settings jump");
+    const enabled = { ...snapshot, fakeIpCompatibility: true };
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: enabled },
+    });
+    handlers.navigate("search");
+    assert.isNull(
+      byTestId(page.root, "search-fake-ip-exa"),
+      "an enabled snapshot clears the stale Fake-IP guidance",
+    );
+    handlers.navigate("overview");
+    handlers.toggleFakeIpCompatibility(false);
+    const disable = page.actions
+      .filter((entry) => entry.action === "pi-set-fake-ip-compatibility")
+      .at(-1)!;
+    page.settle(disable, false, "persistence_failed");
+    click(page.root, "fake-ip-compatibility-retry");
+    const retry = page.actions.at(-1)!;
+    assert.deepEqual(retry.payload, { enabled: false });
+    page.settle(retry);
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: snapshot },
+    });
+    handlers.navigate("search");
+    handlers.requestTestWebSource("exa");
+    handlers.runModelTest(false);
+    const retest = page.actions
+      .filter((entry) => entry.action === "pi-web-test-source")
+      .at(-1)!;
+    page.settle(retest, false, "pi_network_fake_ip_approval_required");
+    assert.ok(byTestId(page.root, "search-fake-ip-exa"));
+    click(page.root, "search-fake-ip-exa");
+    assert.ok(byTestId(page.root, "settings-page-overview"));
+    assert.equal(
+      document.activeElement,
+      byTestId(page.root, "fake-ip-compatibility-toggle"),
+      "the jump focuses the global switch",
+    );
+
+    handlers.navigate("mcp");
+    handlers.requestTestMcpSource("mcp-1");
+    handlers.runModelTest(false);
+    const mcpTest = page.actions
+      .filter((entry) => entry.action === "pi-mcp-test-source")
+      .at(-1)!;
+    page.settle(mcpTest, false, "pi_network_fake_ip_approval_required");
+    assert.ok(byTestId(page.root, "mcp-fake-ip-mcp-1"));
+
+    handlers.requestTestMcpSource("mcp-1");
+    handlers.runModelTest(false);
+    const privateTest = page.actions
+      .filter((entry) => entry.action === "pi-mcp-test-source")
+      .at(-1)!;
+    page.settle(privateTest, false, "pi_network_local_approval_required");
+    assert.include(page.root.textContent, "pi_network_local_approval_required");
+    assert.isNull(
+      byTestId(page.root, "mcp-fake-ip-mcp-1"),
+      "a real private-network failure does not offer Fake-IP compatibility",
+    );
+
+    handlers.editWebSource("exa");
+    assert.isNull(
+      byTestId(page.root, "web-editor-local"),
+      "Exa does not expose a per-source local-network switch",
     );
   });
 
@@ -679,6 +831,61 @@ describe("zotero agent settings page (src/dashboard)", function () {
       undefined,
       "an assigned purpose is cleared, never replaced",
     );
+  });
+
+  it("assigns and clears the subagent card and its independent reasoning", async function () {
+    const snapshot = withConnection();
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+    const purpose = byTestId(page.root, "purpose-card-1-subagent");
+    assert.ok(purpose, "the model card exposes the subagent purpose");
+    assert.include(
+      purpose!.textContent || "",
+      "inherits this turn's main agent",
+    );
+    click(page.root, "purpose-card-1-subagent");
+    const assign = page.actions
+      .filter((entry) => entry.action === "pi-set-defaults")
+      .at(-1)!;
+    assert.equal(assign.payload.purpose, "subagent");
+    assert.equal(assign.payload.configurationId, "card-1");
+    assert.equal(assign.payload.reasoning, undefined);
+    page.settle(assign);
+    const updated = withConnection();
+    updated.state.defaults.subagent = {
+      configurationId: "card-1",
+      reasoning: "high",
+    };
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: updated },
+    });
+    const reasoning = byTestId(page.root, "reasoning-subagent-card-1");
+    assert.ok(reasoning, "assigned subagent reasoning can be set separately");
+    (reasoning!.querySelector("button") as HTMLButtonElement).click();
+    await flush();
+    click(page.root, "reasoning-subagent-card-1-option-inherit");
+    const choose = page.actions
+      .filter((entry) => entry.action === "pi-set-defaults")
+      .at(-1)!;
+    assert.equal(choose.payload.purpose, "subagent");
+    assert.equal(choose.payload.configurationId, "card-1");
+    assert.equal(choose.payload.reasoning, undefined);
+    page.settle(choose);
+    const reasoningInherited = withConnection();
+    reasoningInherited.state.defaults.subagent = {
+      configurationId: "card-1",
+    };
+    page.controller.handleMessage({
+      data: {
+        type: "zotero-agent-settings:snapshot",
+        payload: reasoningInherited,
+      },
+    });
+    click(page.root, "purpose-card-1-subagent");
+    const clear = page.actions
+      .filter((entry) => entry.action === "pi-set-defaults")
+      .at(-1)!;
+    assert.equal(clear.payload.configurationId, undefined);
   });
 
   it("previews a removal effect before removing a model", function () {
@@ -1248,6 +1455,56 @@ describe("zotero agent settings page (src/dashboard)", function () {
     await flush();
   });
 
+  it("settles an Exa network denial and saves a keyless SearXNG independently", function () {
+    const snapshot = baseSnapshot();
+    snapshot.webSources = [
+      {
+        id: "exa",
+        kind: "exa-mcp",
+        label: "Exa",
+        enabled: true,
+        billable: false,
+        configured: true,
+      },
+      {
+        id: "searxng",
+        kind: "searxng",
+        label: "SearXNG",
+        enabled: false,
+        billable: false,
+        configured: false,
+      },
+    ];
+    const page = createPage(snapshot);
+    const handlers = page.controller.handlers;
+    handlers.navigate("search");
+    handlers.requestTestWebSource("exa");
+    handlers.runModelTest(false);
+    const test = page.actions.find(
+      (entry) => entry.action === "pi-web-test-source",
+    )!;
+    page.settle(test, false, "pi_network_local_approval_required");
+    assert.isFalse(
+      (byTestId(page.root, "search-test-exa") as HTMLButtonElement).disabled,
+    );
+    assert.include(page.root.textContent, "pi_network_local_approval_required");
+    handlers.editWebSource("searxng");
+    typeAndCommit(
+      page.root,
+      "web-editor-endpoint",
+      "https://search.example.org",
+    );
+    click(page.root, "web-editor-save");
+    const save = page.actions.find(
+      (entry) => entry.action === "pi-web-save-sources",
+    )!;
+    assert.equal(save.objectId, "searxng");
+    assert.notProperty(save.payload, "secret");
+    page.settle(save);
+    handlers.editWebSource("exa");
+    assert.isNull(byTestId(page.root, "web-editor-local"));
+  });
+
   it("reorders search sources by saving the whole saved order", function () {
     const snapshot = baseSnapshot();
     snapshot.webSources = [
@@ -1289,6 +1546,44 @@ describe("zotero agent settings page (src/dashboard)", function () {
       true,
       "a move does not change any source's enabled state",
     );
+  });
+
+  it("binds DeepSeek search to a saved official card without a second key", async function () {
+    const snapshot = withConnection();
+    const id = "deepseek-native";
+    Object.assign(snapshot.state.connections[0], {
+      provider: "deepseek",
+      baseUrl: "https://api.deepseek.com",
+    });
+    snapshot.state.configurations[0].provider = "deepseek";
+    snapshot.webSources = [
+      {
+        id,
+        kind: id,
+        label: "DeepSeek",
+        enabled: false,
+        billable: true,
+        configured: false,
+        missing: ["connection"],
+      },
+    ];
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("search");
+    page.controller.handlers.editWebSource(id);
+    assert.isNull(byTestId(page.root, "web-editor-secret"));
+    assert.isNull(byTestId(page.root, "web-editor-model"));
+    const connection = byTestId(page.root, "web-editor-connection")!;
+    connection.querySelector("button")!.click();
+    await flush();
+    assert.isNull(byTestId(page.root, "web-editor-connection-option-card-2"));
+    click(page.root, "web-editor-connection-option-card-1");
+    await flush();
+    click(page.root, "web-editor-save");
+    const save = page.actions.find(
+      (entry) => entry.action === "pi-web-save-sources",
+    )!;
+    assert.equal(save.payload.sources[0].modelConfigurationId, "card-1");
+    assert.notProperty(save.payload, "secret");
   });
 
   it("saves a keyless custom connection without a secret and with the local approval it asked for", async function () {
@@ -1670,6 +1965,295 @@ describe("zotero agent settings page (src/dashboard)", function () {
       adopt!.payload.expectedRevision,
       "rev-7",
       "the revision the preview was prepared against is the concurrency basis",
+    );
+  });
+
+  it("allows adding and editing card-level custom models on non-ChatGPT connections", function () {
+    const snapshot = withConnection();
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+    click(page.root, "add-model-conn-1");
+    assert.ok(byTestId(page.root, "model-picker-tab-custom"));
+    click(page.root, "model-picker-tab-custom");
+    type(page.root, "custom-model-id", "MiniMax-M3.1-Flash");
+    type(page.root, "custom-model-name", "MiniMax M3.1 Flash");
+    type(page.root, "custom-model-context", "1000000");
+    type(page.root, "custom-model-max-tokens", "128000");
+    click(page.root, "model-picker-custom-save");
+
+    const add = page.actions.find(
+      (entry) =>
+        entry.action === "pi-upsert-model" &&
+        entry.payload.modelId === "MiniMax-M3.1-Flash",
+    );
+    assert.ok(add, "custom model submission dispatches pi-upsert-model");
+    assert.equal(add!.payload.connectionId, "conn-1");
+    assert.deepEqual(add!.payload.customModel, {
+      name: "MiniMax M3.1 Flash",
+      contextWindow: 1_000_000,
+      maxTokens: 128_000,
+      input: ["text"],
+      supportsTools: true,
+      reasoning: ["off", "low", "medium", "high"],
+    });
+    page.settle(add!, true);
+    assert.isNull(byTestId(page.root, "model-picker"));
+
+    // Simulate snapshot with the persisted custom card and edit it.
+    const nextSnapshot = withConnection();
+    nextSnapshot.state.configurations.push({
+      id: "card-custom-1",
+      connectionId: "conn-1",
+      provider: "openai",
+      modelId: "MiniMax-M3.1-Flash",
+      name: "MiniMax M3.1 Flash",
+      enabled: true,
+      reasoning: "low",
+      reasoningLevels: ["off", "low", "medium", "high"],
+      availability: { usable: true },
+      isCustom: true,
+      customModel: {
+        name: "MiniMax M3.1 Flash",
+        contextWindow: 1_000_000,
+        maxTokens: 128_000,
+        input: ["text"],
+        supportsTools: true,
+        reasoning: ["off", "low", "medium", "high"],
+      },
+    });
+    page.controller.handleMessage({
+      data: { type: "zotero-agent-settings:snapshot", payload: nextSnapshot },
+    });
+    click(page.root, "edit-model-card-custom-1");
+    assert.ok(byTestId(page.root, "custom-model-editor"));
+    type(page.root, "custom-model-max-tokens", "256000");
+    click(page.root, "custom-model-editor-save");
+
+    const edit = page.actions.find(
+      (entry) =>
+        entry.action === "pi-upsert-model" &&
+        entry.payload.configurationId === "card-custom-1",
+    );
+    assert.ok(
+      edit,
+      "editing a custom card sends configurationId + customModel",
+    );
+    assert.equal(
+      (edit!.payload.customModel as { maxTokens: number }).maxTokens,
+      256_000,
+    );
+    page.settle(edit!, true);
+    assert.isNull(byTestId(page.root, "custom-model-editor"));
+  });
+
+  it("offers all four execution APIs for keyed custom connections and preserves anthropic-messages on edit", async function () {
+    const snapshot = baseSnapshot();
+    snapshot.state.connections = [
+      {
+        id: "conn-custom",
+        kind: "custom",
+        label: "Custom Proxy",
+        provider: "openai",
+        authVariant: "api-key",
+        credentialRef: "cred-custom",
+        enabled: true,
+        baseUrl: "https://proxy.example.test/anthropic",
+        api: "anthropic-messages",
+        availability: { code: "ready", ready: true },
+        discovery: { status: "idle" },
+        modelCount: 0,
+      },
+    ];
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+    click(page.root, "edit-conn-custom");
+    const dialect = byTestId(page.root, "connection-editor-dialect")!;
+    (dialect.querySelector("button") as HTMLButtonElement).click();
+    await flush();
+    const values = Array.from(dialect.querySelectorAll('[role="option"]')).map(
+      (node) => node.getAttribute("data-testid"),
+    );
+    assert.includeMembers(values, [
+      "connection-editor-dialect-option-openai-responses",
+      "connection-editor-dialect-option-openai-completions",
+      "connection-editor-dialect-option-anthropic-messages",
+      "connection-editor-dialect-option-google-generative-ai",
+    ]);
+    assert.equal(
+      dialect
+        .querySelector(
+          '[data-testid="connection-editor-dialect-option-anthropic-messages"]',
+        )
+        ?.getAttribute("aria-selected"),
+      "true",
+      "existing anthropic-messages dialect is preserved when editing",
+    );
+  });
+
+  it("flips Choice dropdowns upward near the viewport bottom and clamps inside bounds", async function () {
+    const snapshot = withConnection();
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+    const reasoning = byTestId(page.root, "reasoning-card-1")!;
+    const trigger = reasoning.querySelector("button") as HTMLButtonElement;
+    const viewportH = window.innerHeight || 768;
+    const viewportW = window.innerWidth || 1024;
+    trigger.getBoundingClientRect = () =>
+      ({
+        top: viewportH - 36,
+        bottom: viewportH - 8,
+        left: viewportW - 70,
+        right: viewportW - 6,
+        width: 64,
+        height: 28,
+        x: viewportW - 70,
+        y: viewportH - 36,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    trigger.click();
+    await flush();
+    const menu = reasoning.querySelector(".zs-choice-menu") as HTMLElement;
+    assert.ok(menu, "choice menu opened");
+    assert.equal(menu.getAttribute("data-placement"), "top");
+    assert.equal(menu.style.position, "fixed");
+    const left = parseFloat(menu.style.left);
+    assert.isAtLeast(left, 8);
+    assert.isAtMost(left, viewportW - 8);
+  });
+
+  it("renders bundled brand SVG icons for ChatGPT and built-in API key providers and letter badges for custom providers", function () {
+    const snapshot = withConnection();
+    snapshot.state.connections = [
+      ...snapshot.state.connections,
+      {
+        id: "conn-anthropic",
+        kind: "api-key",
+        label: "Anthropic",
+        provider: "anthropic",
+        authVariant: "api-key",
+        credentialRef: "cred-1",
+        enabled: true,
+        availability: { code: "ready", ready: true },
+        discovery: { status: "idle" },
+        modelCount: 0,
+      },
+      {
+        id: "conn-custom",
+        kind: "custom",
+        label: "Local vLLM",
+        provider: "openai",
+        authVariant: "none",
+        enabled: true,
+        baseUrl: "http://127.0.0.1:8000/v1",
+        api: "openai-completions",
+        availability: { code: "ready", ready: true },
+        discovery: { status: "idle" },
+        modelCount: 0,
+      },
+    ];
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+
+    const openaiRow = byTestId(page.root, "connection-conn-1")!;
+    assert.equal(
+      openaiRow
+        .querySelector("[data-provider-icon-kind]")
+        ?.getAttribute("data-provider-brand"),
+      "openai",
+    );
+    assert.include(
+      openaiRow.querySelector("img")?.getAttribute("src") || "",
+      "provider-icons/openai.svg",
+    );
+
+    const chatgptRow = byTestId(page.root, "connection-conn-2")!;
+    assert.equal(
+      chatgptRow
+        .querySelector("[data-provider-icon-kind]")
+        ?.getAttribute("data-provider-brand"),
+      "openai",
+    );
+
+    const anthropicRow = byTestId(page.root, "connection-conn-anthropic")!;
+    assert.include(
+      anthropicRow.querySelector("img")?.getAttribute("src") || "",
+      "provider-icons/anthropic.svg",
+    );
+
+    const customRow = byTestId(page.root, "connection-conn-custom")!;
+    const badge = customRow.querySelector('[data-provider-icon-kind="letter"]');
+    assert.ok(badge, "custom provider renders a letter badge");
+    assert.equal(badge?.textContent, "L");
+  });
+
+  it("localizes model test dialogs, search config, reasoning labels, and source test subjects", function () {
+    const snapshot = withConnection();
+    snapshot.webSources = [
+      {
+        id: "exa",
+        kind: "exa-mcp",
+        label: "Exa",
+        enabled: true,
+        billable: false,
+        configured: true,
+      },
+    ];
+    snapshot.labels = {
+      testTitle: "测试此模型",
+      testSourceTitle: "发送一次来源测试",
+      testDescription: "将发送一次短推理请求。",
+      testWebDescription: "仅向此来源发送一次搜索测试。",
+      testUsageWarning: "此次测试可能产生服务商费用。",
+      sendTest: "发送一次测试请求",
+      searchBanner: "已启用的搜索来源按顺序提供检索。",
+      webEditorTitle: "配置 {label}",
+      reasoningLevel_medium: "中",
+      connectionState_ready: "已就绪",
+    };
+    const page = createPage(snapshot);
+    page.controller.handlers.navigate("connections");
+
+    assert.equal(
+      page.root.querySelectorAll(".zs-purpose-summary-item").length,
+      5,
+      "five model role summary blocks render in workbench",
+    );
+    assert.include(
+      byTestId(page.root, "connection-conn-1")?.textContent || "",
+      "已就绪",
+    );
+    assert.include(
+      byTestId(page.root, "reasoning-card-1")?.textContent || "",
+      "中",
+    );
+
+    click(page.root, "test-card-1");
+    const modelDialog = byTestId(page.root, "test-dialog")!;
+    assert.include(modelDialog.textContent || "", "测试此模型");
+    assert.include(modelDialog.textContent || "", "将发送一次短推理请求。");
+    assert.include(modelDialog.textContent || "", "OpenAI · GPT X");
+    click(page.root, "test-cancel");
+
+    page.controller.handlers.navigate("search");
+    assert.include(
+      byTestId(page.root, "search-content")?.textContent || "",
+      "已启用的搜索来源按顺序提供检索。",
+    );
+    click(page.root, "search-configure-exa");
+    assert.include(
+      byTestId(page.root, "web-editor")?.textContent || "",
+      "配置 Exa",
+    );
+    click(page.root, "web-editor-cancel");
+
+    click(page.root, "search-test-exa");
+    const sourceDialog = byTestId(page.root, "test-dialog")!;
+    assert.include(sourceDialog.textContent || "", "发送一次来源测试");
+    assert.include(sourceDialog.textContent || "", "Exa");
+    assert.notInclude(sourceDialog.textContent || "", " · ");
+    assert.include(
+      sourceDialog.textContent || "",
+      "仅向此来源发送一次搜索测试。",
     );
   });
 });

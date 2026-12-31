@@ -39,6 +39,7 @@ export function createZoteroAgentSettingsRenderer(
   function renderView(view: ZoteroAgentSettingsView): void {
     const root = resolveRoot();
     if (!root) return;
+    root.classList.toggle("is-nav-collapsed", view.nav.collapsed);
     const nav = root.querySelector("[data-zs-region='nav']");
     const page = root.querySelector("[data-zs-region='page']");
     const status = root.querySelector("[data-zs-region='status']");

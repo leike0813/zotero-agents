@@ -67,6 +67,7 @@ export async function configurePiLocalProviderProfile(args: {
    */
   overlayPath: string;
   endpoint: string;
+  contextWindow?: number;
   modelId?: string;
   credentialRef?: string;
   secret?: string;
@@ -85,7 +86,7 @@ export async function configurePiLocalProviderProfile(args: {
       `    baseUrl: ${args.endpoint}`,
       "    models:",
       `      - id: ${modelId}`,
-      "        contextWindow: 32000",
+      `        contextWindow: ${args.contextWindow ?? 32000}`,
       "        maxTokens: 2048",
       "        input: [text]",
       "        supportsTools: true",

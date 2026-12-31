@@ -89,6 +89,12 @@ outer runner 在 `artifacts/test-diagnostics/system-e2e/<runId>/run-manifest.jso
 | `CG`  | `CG-01`         | public Citation Graph view/rebuild 与 typed `basis_mismatch`                       |
 | `HB`  | `HB-01`–`HB-03` | Host Bridge CLI mutation、`mutation get-operation` 与 note projection              |
 
+HB-03 并发发起重启请求和 CLI 写入。runner 收到匹配的 admission 检查点并观察到宿主退出后才确认请求。若宿主未退出，测试恢复审批设置并清理本次检查点。无人值守 System E2E 遇到重复工作流输入时按拒绝处理，保留冲突复查和跳过记录。
+
+Windows 上 PI-05 的 PowerShell 测试命令会休眠 60 秒。终止宿主后，runner 等待该宿主的 PowerShell 子进程释放工作目录，最多等待 70 秒，再复制现场并恢复测试。
+
+PI-07 以独立的 `pi-acquisition-loop` 工作流运行交互式采集，避免与 PI-05-safe 的 Auto 恢复请求共用提交身份。PI-09 会在隔离测试配置中设置模型连接，仅在设置 `ZOTERO_PI_SYNTHESIS_TOOLS=1` 时注册。重启后由 runner 按已完成的用例 ID 裁剪，尚未执行的用例继续运行。
+
 sidecar 提供 `reference-after-first-page` 和 `maintenance-after-admission` 两个 test-private checkpoint。`HB-03` 另在 canonical mutation durable admission 后使用一次性、operation-scoped hold；outer runner 命中 hold 后终止准确的 Zotero PID，复制当前 scaffold profile/data，并在同一 invocation 内重启该 case。所有 checkpoint 默认不 armed、等待有界并在使用后清理，不属于 capability、DTO、CLI 或 MCP surface。checkpoint marker 和内部调用顺序不作为通过证据；恢复后只断言 public canonical mutation evidence、note projection、cleanup 与 Suite Health Gate。
 
 `HB-03` 的 `mutation get-operation <id>` 把 `<id>` 作为 canonical evidence 查询目标；它不得隐式成为请求的全局 `--operation-id`，否则观察请求会用同一 ID 创建通用 operation receipt。CLI parser 分离这两个参数的内部身份，公开命令语法与 `operation_id` schema 字段保持一致。E2E 使用当前源码 CLI，七平台发布产物的同步与 freshness 仍需单独核验。
@@ -157,6 +163,8 @@ MinerU token。必需单元不会自动重试，Manifest 未 complete、失败�
 ## Phase 2 ACP 与 SkillRunner catalog
 
 ### Production Workflow happy-path capture
+
+WF-01 离线整例限时 90 分钟。每次执行前，选库与选条目共用 60 秒时限，等待时 `current.json` 标记 `phase: "selection"`。私有 live 取证保留人工等待时间。
 
 `308-builtin-workflow-happy-path.zotero.test.ts` 中的 `WF-01` 验证全部 20 种
 非 debug workflow 的业务正确性。默认使用合成文献、MinerU HTTP peer 和

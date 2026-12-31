@@ -1,3 +1,5 @@
+import { getPref, setPref } from "../../src/utils/prefs";
+import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
 import {
   ASSISTANT_WORKSPACE_ACTION_REGISTRY,
@@ -369,7 +371,7 @@ describe("assistant workspace shell lane memory", function () {
     assert.equal(document.activeElement?.getAttribute("aria-selected"), "true");
   });
 
-  it("opens a shared creation menu and sends one canonical action for the chosen source", async function () {
+  it("scopes the creation menu to ACP backends and never opens it for built-in conversations", async function () {
     const document = environment.document;
     (
       document.getElementById("assistant-lane-conversations") as HTMLElement
@@ -417,20 +419,39 @@ describe("assistant workspace shell lane memory", function () {
         },
       }),
     );
-    const frame = document.getElementById(
+    const piFrame = document.getElementById(
       "assistant-frame-pi-conversations",
     ) as HTMLIFrameElement;
-    frame.dispatchEvent(new environment.window.Event("load"));
-    frame.contentDocument!.body.innerHTML =
+    piFrame.dispatchEvent(new environment.window.Event("load"));
+    piFrame.contentDocument!.body.innerHTML =
       '<button class="assistant-panel-action-new-conversation">+</button>';
-    const opener = frame.contentDocument!.querySelector("button")!;
+    const piBridge = (piFrame.contentWindow as any)[
+      ASSISTANT_WORKSPACE_ACP_CHILD_BRIDGE_KEY
+    ];
+    piBridge.sendAction({
+      source: "pi-conversations",
+      owner: null,
+      action: "open-conversation-menu",
+      actionId: "pi-menu-open",
+      payload: {},
+    });
+    assert.isNull(document.querySelector('[role="menu"]'));
+
+    (document.getElementById("assistant-tab-acp-chat") as HTMLElement).click();
+    const acpFrame = document.getElementById(
+      "assistant-frame-acp-chat",
+    ) as HTMLIFrameElement;
+    acpFrame.dispatchEvent(new environment.window.Event("load"));
+    acpFrame.contentDocument!.body.innerHTML =
+      '<button class="assistant-panel-action-new-conversation">+</button>';
+    const opener = acpFrame.contentDocument!.querySelector("button")!;
     opener.focus();
-    const bridge = (frame.contentWindow as any)[
+    const acpBridge = (acpFrame.contentWindow as any)[
       ASSISTANT_WORKSPACE_ACP_CHILD_BRIDGE_KEY
     ];
     const open = () =>
-      bridge.sendAction({
-        source: "pi-conversations",
+      acpBridge.sendAction({
+        source: "acp-chat",
         owner: null,
         action: "open-conversation-menu",
         actionId: "menu-open",
@@ -442,8 +463,10 @@ describe("assistant workspace shell lane memory", function () {
     const items = Array.from(
       menu!.querySelectorAll('[role="menuitem"]'),
     ) as HTMLButtonElement[];
-    assert.include(items[0].textContent, "Zotero Agent");
-    assert.equal(items[2].getAttribute("aria-disabled"), "true");
+    assert.lengthOf(items, 2);
+    assert.include(items[0].textContent, "External one");
+    assert.notInclude(menu!.textContent || "", "Zotero Agent");
+    assert.equal(items[1].getAttribute("aria-disabled"), "true");
     items[0].dispatchEvent(
       new environment.window.KeyboardEvent("keydown", {
         key: "Escape",
@@ -451,16 +474,9 @@ describe("assistant workspace shell lane memory", function () {
       }),
     );
     assert.isNull(document.querySelector('[role="menu"]'));
-    assert.strictEqual(frame.contentDocument!.activeElement, opener);
+    assert.strictEqual(acpFrame.contentDocument!.activeElement, opener);
     open();
-    const first = document.querySelector('[role="menuitem"]') as HTMLElement;
-    first.dispatchEvent(
-      new environment.window.KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        bubbles: true,
-      }),
-    );
-    const chosen = document.activeElement as HTMLButtonElement;
+    const chosen = document.querySelector('[role="menuitem"]') as HTMLElement;
     assert.include(chosen.textContent, "External one");
     chosen.click();
     chosen.click();
@@ -486,6 +502,7 @@ describe("assistant workspace shell lane memory", function () {
 describe("pi conversation permission routing", function () {
   const decisions: Array<{ requestId: string; decision: string }> = [];
   const renames: Array<{ requestId: string; title: string }> = [];
+  const autoApprovals: Array<{ conversationId: string; enabled: boolean }> = [];
   let promptResult: string | null = null;
   let settingsOpened = 0;
   const coordinator = {
@@ -496,11 +513,16 @@ describe("pi conversation permission routing", function () {
     rename: async (conversationId: string, title: string) => {
       renames.push({ requestId: conversationId, title });
     },
+    setAutoApprovePermissions: (conversationId: string, enabled: boolean) => {
+      autoApprovals.push({ conversationId, enabled });
+    },
     readModel: async () => ({ title: "Old title" }),
   };
   const host = {
     activeTab: "pi-conversations",
     activeTarget: "library",
+    shell: {},
+    streamingRenderPreferenceLocalWriteDepth: 0,
     win: {
       prompt: () => promptResult,
     },
@@ -523,6 +545,29 @@ describe("pi conversation permission routing", function () {
       normalizeTab: (value) => String(value || "pi-conversations") as never,
       resolveCurrentShellWindow: () => null,
     });
+  });
+
+  it("applies execution display changes from either Pi source", async function () {
+    const prior = getPref("assistantExecutionDisplayMode");
+    try {
+      for (const source of ["pi-conversations", "pi-skill-runs"]) {
+        setPref("assistantExecutionDisplayMode", "live");
+        await handleChildAction(
+          host,
+          "library" as never,
+          {
+            source,
+            owner: null,
+            actionId: "mode",
+            action: "set-execution-display-mode",
+            payload: { mode: "boundary" },
+          } as never,
+        );
+        assert.equal(getPref("assistantExecutionDisplayMode"), "boundary");
+      }
+    } finally {
+      setPref("assistantExecutionDisplayMode", prior);
+    }
   });
 
   it("routes both local sources to Agent Settings", async function () {
@@ -574,6 +619,28 @@ describe("pi conversation permission routing", function () {
       ]);
     });
   }
+
+  it("routes the auto-approve switch to the selected conversation", async function () {
+    autoApprovals.length = 0;
+    await handleChildAction(
+      host,
+      "library" as never,
+      {
+        source: "pi-conversations",
+        owner: {
+          source: "pi-conversations",
+          ownerKey: "conv-1",
+          conversationId: "conv-1",
+        },
+        actionId: "auto-approve",
+        action: "set-auto-approve-permissions",
+        payload: { enabled: true },
+      } as never,
+    );
+    assert.deepEqual(autoApprovals, [
+      { conversationId: "conv-1", enabled: true },
+    ]);
+  });
 
   describe("rename", function () {
     const renameEnvelope = (payload: Record<string, unknown>) => ({
@@ -1260,6 +1327,7 @@ describe("pi conversation navigation target binding", function () {
     target: CapturedTarget;
   }> = [];
   let sendFailure: unknown;
+  let startupFailure = false;
   let hostAlive = true;
   let selectedId = "conv-1";
   let shellWindow: Record<string, unknown> | null = { id: "shell-1" };
@@ -1275,8 +1343,11 @@ describe("pi conversation navigation target binding", function () {
       message: string,
       _authorize: unknown,
       target: CapturedTarget,
+      admitted: (itemId: string) => void,
     ) => {
       if (sendFailure) throw sendFailure;
+      admitted("user-1");
+      if (startupFailure) throw new Error("runtime_failed");
       sent.push({ conversationId, message, target });
     },
     setComposerError: () => undefined,
@@ -1335,9 +1406,33 @@ describe("pi conversation navigation target binding", function () {
   beforeEach(function () {
     sent.length = 0;
     sendFailure = undefined;
+    startupFailure = false;
     hostAlive = true;
     selectedId = "conv-1";
     shellWindow = { id: "shell-1" };
+  });
+
+  it("requests details only for the selected Pi conversation", async function () {
+    const requested: string[] = [];
+    const host = {
+      ...createHost({}),
+      publicationRuntime: {
+        requestOwnerDetails: ({ owner }: { owner: { ownerKey: string } }) =>
+          requested.push(owner.ownerKey),
+      },
+    };
+    for (const id of ["conv-2", "conv-1"]) {
+      await handleChildAction(
+        host as never,
+        "library" as never,
+        {
+          ...sendEnvelope(id),
+          action: "request-owner-details",
+          payload: {},
+        } as never,
+      );
+    }
+    assert.deepEqual(requested, ["conv-1"]);
   });
 
   it("passes a non-serializable fourth target returning only the source window", async function () {
@@ -1356,9 +1451,26 @@ describe("pi conversation navigation target binding", function () {
     assert.equal(JSON.stringify(target), "{}");
     assert.strictEqual(target.resolveAndValidate(), win);
     assert.equal(
+      getAssistantReplySubmission(piOwnerOf("conv-1"))?.transcriptItemId,
+      "user-1",
+    );
+    assert.equal(
       getAssistantReplySubmission(piOwnerOf("conv-1"))?.phase,
       "accepted",
     );
+  });
+
+  it("keeps an admitted prompt accepted if runtime startup fails", async function () {
+    startupFailure = true;
+    await handleChildAction(
+      createHost({}) as never,
+      "library" as never,
+      sendEnvelope() as never,
+    );
+    assert.include(getAssistantReplySubmission(piOwnerOf("conv-1")), {
+      phase: "accepted",
+      transcriptItemId: "user-1",
+    });
   });
 
   it("settles a failed Pi send with its stable action error", async function () {
@@ -1366,9 +1478,16 @@ describe("pi conversation navigation target binding", function () {
     await handleChildAction(
       createHost({ id: "win-a" }) as never,
       "library" as never,
-      sendEnvelope() as never,
+      { ...sendEnvelope(), actionId: "failed-send" } as never,
     );
     const submission = getAssistantReplySubmission(piOwnerOf("conv-1"));
+    const logs = listRuntimeLogs({
+      component: "pi-conversation",
+      operation: "send-prompt",
+      requestId: "failed-send",
+    });
+    assert.lengthOf(logs, 1);
+    assert.notInclude(JSON.stringify(logs), "provider details");
     assert.equal(submission?.phase, "failed");
     assert.equal(submission?.error, "pi_conversation_action_failed");
   });

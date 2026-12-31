@@ -40,7 +40,10 @@ export function createPiOwnerTurnRecorder(input: {
         openInvocations.delete(invocationId);
       });
     },
-    record(event: PiRuntimeEvent, visible: { itemId: string; text: string }) {
+    record(
+      event: PiRuntimeEvent,
+      visible: { itemId: string; thoughtId?: string; text: string },
+    ) {
       return serialize(async () => {
         const facts: PiTranscriptInput[] = [];
         if (
@@ -77,6 +80,10 @@ export function createPiOwnerTurnRecorder(input: {
               return { ...call, argumentsDigest };
             }),
           );
+          if (event.thinking && event.thinking.trim())
+            facts.push(
+              fact("thought", { text: event.thinking }, visible.thoughtId),
+            );
           facts.push(
             fact(
               "message",
@@ -91,8 +98,6 @@ export function createPiOwnerTurnRecorder(input: {
               visible.itemId,
             ),
           );
-          if (event.thinking)
-            facts.push(fact("thought", { text: event.thinking }));
         } else if (event.kind === "invocation_terminal") {
           facts.push(
             fact("model_invocation_terminal", {

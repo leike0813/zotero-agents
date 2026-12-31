@@ -6,7 +6,7 @@ import {
 } from "../../src/modules/runtimePersistence";
 import { inspectPiOwner } from "../../src/modules/piOwnerPersistence";
 import { loadPiProviderConfigurationState } from "../../src/modules/piProviderConfiguration";
-import { listPiSkillRunRegistry } from "../../src/modules/pluginStateStore";
+import { listPiOwnerRegistry } from "../../src/modules/pluginStateStore";
 import { getPref, setPref } from "../../src/utils/prefs";
 import { getParentPath, joinNativePath } from "../../src/platform/path";
 import { createPiCapacityFixture } from "./piCapacityWorkflowDriver";
@@ -484,12 +484,11 @@ export async function configureInstalledPiBackend(
     overlayPath,
     `providers:\n  xpi-fixture:\n    api: openai-completions\n    baseUrl: ${endpoint}\n    models:\n      - id: xpi-fixture\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n        supportsTools: true\n`,
   );
-  // Prepare only the test-owned file reference; the installed catalog owner
-  // reads and adopts it through the ordinary refresh action.
+  // Defaults from a previous fixture cannot resolve against this overlay.
   const state = loadPiProviderConfigurationState();
   setPref(
     "piProviderConfigurationJson",
-    JSON.stringify({ ...state, overlayPath }),
+    JSON.stringify({ ...state, overlayPath, defaults: {} }),
   );
   const manager = await installedPiSettings();
   try {
@@ -608,7 +607,7 @@ export async function runInstalledPiWorkflowAuto(
       await prepareInstalledPiWorkflowMenu(fixture);
     }
     const before = new Set(
-      listPiSkillRunRegistry().map((entry) => entry.requestId),
+      listPiOwnerRegistry("skill_run").map((entry) => entry.ownerId),
     );
     const popup = win.document.getElementById(
       "zotero-skills-workflows-popup",
@@ -620,7 +619,7 @@ export async function runInstalledPiWorkflowAuto(
     const menu = await until(
       () =>
         (Array.from(popup!.querySelectorAll("menuitem")) as Element[]).find(
-          (entry) => entry.getAttribute("label") === "Pi Capacity Auto",
+          (entry) => entry.getAttribute("label") === fixture.workflowLabel,
         ),
       "pi_xpi_workflow_menu_missing",
     );
@@ -635,7 +634,7 @@ export async function runInstalledPiWorkflowAuto(
           dialogWindow.document.documentURI !==
             "chrome://global/content/commonDialog.xhtml" ||
           !dialogWindow.document.documentElement?.textContent?.includes(
-            "Pi Capacity Auto",
+            fixture.workflowLabel,
           )
         )
           continue;
@@ -646,16 +645,20 @@ export async function runInstalledPiWorkflowAuto(
     let requestId: string;
     try {
       (menu as any).doCommand();
+      // Serialize menu interaction only. Each busy workflow owns one request.
+      releaseAdmission();
       requestId = await until(
         () =>
-          listPiSkillRunRegistry().find((entry) => !before.has(entry.requestId))
-            ?.requestId,
+          listPiOwnerRegistry("skill_run").find(
+            (entry) =>
+              !before.has(entry.ownerId) &&
+              entry.reservation?.workflowId === fixture.workflowId,
+          )?.ownerId,
         "pi_xpi_auto_admission_missing",
       );
     } finally {
       clearInterval(confirmation);
     }
-    releaseAdmission();
     const observed = await until(async () => {
       const owner = await inspectPiOwner({
         kind: "skill_run",

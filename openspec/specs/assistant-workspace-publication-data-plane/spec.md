@@ -79,6 +79,11 @@ Transcript page SHALL use stable `pageKey`, `startCursor`, `limit`, `totalVisibl
 
 Chat and Skills SHALL project UI-visible mutations at their store event seams and SHALL pass them through the same transcript projection. Steady transcript publication SHALL NOT read, clone, index, stringify-compare, or diff a complete transcript page.
 
+#### Scenario: A tool call has no progress list
+
+- **WHEN** a page or mutation normalizes a tool call without progress
+- **THEN** it carries an empty list and clears earlier progress without an undefined wire value
+
 #### Scenario: Text grows on an existing item
 
 - **WHEN** equal-sized text chunks append to an increasingly long item
@@ -197,7 +202,7 @@ Workspace page and mutation payloads SHALL use `itemId` as the only transcript i
 
 ### Requirement: Selected tail page remains bounded during delta application
 
-The shared coordinator and receiver SHALL keep a stable tail page bounded by its declared limit. Its startCursor SHALL advance from totalItemCount, and newly visible tail items SHALL evict the same number of items from the page head. A historical page SHALL receive only metadata for off-page tail changes.
+The shared coordinator and receiver SHALL keep a stable tail page bounded by its declared limit. Appending visible items SHALL NOT move startCursor backward. Only items exceeding the declared limit SHALL be evicted from the head, advancing startCursor by the number evicted. A historical page SHALL receive only metadata for off-page tail changes.
 
 #### Scenario: Full tail page receives a new item
 
@@ -211,6 +216,13 @@ The shared coordinator and receiver SHALL keep a stable tail page bounded by its
 - **WHEN** a deletion would require an item outside the loaded page to preserve a complete selected window
 - **THEN** the receiver requests rebase
 - **AND** it does not commit a guessed or incomplete page.
+
+#### Scenario: The byte budget shortens the tail
+
+- **GIVEN** a tail with limit 80 contains items 70 through 99 out of 100 because of the read byte budget
+- **WHEN** one item is appended
+- **THEN** the tail SHALL start at 70 with 31 items and a total of 101
+- **AND** successive history requests SHALL reach all preceding items without skipping a range, including after the tail fills and advances.
 
 ### Requirement: Transcript delta application is transactional
 
@@ -569,12 +581,37 @@ Workspace SHALL use one browser-safe descriptor registry for exactly two lanes a
 
 ### Requirement: Pi uses the shared Workspace publication plane
 
-Pi Conversations SHALL project source-neutral owner navigation, transcript pages/mutations, controls, composer/resources, permission, details, count and usage through the same publication and region components. Selected owner transitions SHALL publish empty/loading before indexed reads. Transcript-only updates SHALL preserve all non-transcript managed region DOM identities. UI DTOs SHALL contain no Pi SDK or ACP transport types.
+Pi Conversations and Pi Skill Runs SHALL project source-neutral owner navigation, transcript pages/mutations, controls, composer/resources, permission, details, count and usage through the same publication and region components. Selected owner transitions SHALL publish empty/loading before indexed reads. Transcript-only updates SHALL preserve all non-transcript managed region DOM identities. UI DTOs SHALL contain no Pi SDK or ACP transport types.
 
 #### Scenario: Pi text streams while Details is open
 
 - **WHEN** text grows on the selected Pi owner
 - **THEN** only transcript content changes and toolbar, banner, plan, hint, reply and all drawers retain DOM identity.
+
+#### Scenario: Streaming and committed messages share an identity
+
+- **GIVEN** a Pi message is visible during live streaming
+- **WHEN** the tail is read again before the message finishes
+- **THEN** the snapshot SHALL contain the partial message exactly once and subsequent text SHALL append to that same item
+- **AND** completion or visible interruption SHALL update its status without inserting a second message.
+
+#### Scenario: Changing display mode preserves consistent counts
+
+- **WHEN** the user selects a Pi execution display mode
+- **THEN** pages, counts of visible transcript items and incremental updates SHALL agree for that mode
+- **AND** live SHALL show partial text, boundary SHALL wait for committed items, and silent SHALL show user messages, assistant replies without tool calls and failure states while hiding process details.
+
+#### Scenario: Visible facts survive a new page read
+
+- **WHEN** a thought, tool result, interaction answer, compaction or failed turn becomes visible
+- **THEN** the selected transcript SHALL reflect it without a tab switch
+- **AND** reading the page again SHALL preserve its identity and order.
+
+#### Scenario: An event overtakes a Pi rebase
+
+- **WHEN** a newer Pi event arrives during a rebase read
+- **THEN** an older snapshot SHALL NOT supersede that event
+- **AND** the host SHALL retry a pending rebase if needed, ignore stale responses after success and accept subsequent mutations.
 
 ### Requirement: Source navigation remains current independently of active content
 
@@ -584,3 +621,32 @@ A visible Workspace SHALL initialize and update lightweight navigation for every
 
 - **WHEN** an inactive source publishes a navigation change with an actionable owner
 - **THEN** its attention updates without selecting that owner or materializing its transcript
+
+#### Scenario: Returning to the same owner after background activity
+
+- **GIVEN** the active tab changed while a transcript read was outstanding
+- **WHEN** the user returns to the same document and owner
+- **THEN** the Workspace SHALL refresh the transcript and owner regions without clearing the reading position for a loading state
+- **AND** a read from before departure SHALL NOT replace the refreshed page
+- **AND** a different owner or new document SHALL still receive its own initial loading or empty state before the page read.
+
+### Requirement: Streaming transcript channels ignore leading whitespace-only chunks
+
+When no streaming text segment is active on a transcript channel, both the shared ACP transcript mirror store (ACP Chat and ACP Skills) and Pi live transcript projection SHALL ignore leading whitespace-only text chunks instead of opening a blank item. Once non-whitespace text starts a streaming segment, subsequent whitespace chunks SHALL still append to that active segment.
+
+#### Scenario: Leading whitespace-only chunks do not create blank assistant rows
+
+- **WHEN** a whitespace-only assistant text chunk arrives before any active streaming assistant message (such as between a thought and a tool call)
+- **THEN** the store ignores the leading whitespace chunk without creating a blank message item
+- **AND** interior whitespace chunks arriving after non-whitespace text starts SHALL still append to the active message.
+
+### Requirement: Pi live transcript excludes empty tool-call messages and orders thoughts before answers
+
+Pi live transcript projection SHALL stream thinking deltas as a live `thought` item, exclude empty tool-call-only assistant messages from visible pages and incremental mutations, and order each non-empty `thought` before its corresponding tool results or final assistant answer in both live streaming and reloaded pages.
+
+#### Scenario: Tool-call thinking steps omit empty assistant rows and keep thought-before-answer order
+
+- **GIVEN** a Pi turn performs thinking with tool calls (without assistant body text) followed by thinking and a final assistant answer
+- **WHEN** the turn streams live and is read again from canonical pages
+- **THEN** no empty assistant message item SHALL appear before the thought or tool rows
+- **AND** each non-empty thought item SHALL precede its corresponding tool results or final assistant answer in both live and reloaded views, including when a provider reports thinking only at message settlement.

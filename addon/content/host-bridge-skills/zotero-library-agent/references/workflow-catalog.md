@@ -207,7 +207,7 @@ Run a stateful question-answering and study-note session for one literature sour
 Produce and apply a detailed, evidence-grounded deep-reading analysis for one literature source.
 
 - Package: `literature-workbench-package`; manifest: `workflows_builtin/literature-workbench-package/literature-deep-reading/workflow.json`; core: `true`.
-- Provider requirements: `{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp"]}`.
+- Provider requirements: `{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`.
 - Execution modes: `["auto"]`.
 - Supported invocation modes: `["interactive","non-interactive"]`.
 - External resource requirements: `[]`.
@@ -227,7 +227,7 @@ Produce and apply a detailed, evidence-grounded deep-reading analysis for one li
 Analyze one literature source and apply its digest, structured references, citation analysis, literature score, and optional normalized tags to Zotero.
 
 - Package: `literature-workbench-package`; manifest: `workflows_builtin/literature-workbench-package/literature-analysis/workflow.json`; core: `true`.
-- Provider requirements: `{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp"]}`.
+- Provider requirements: `{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`.
 - Execution modes: `["auto"]`.
 - Supported invocation modes: `["interactive","non-interactive"]`.
 - External resource requirements: `[]`.
@@ -404,7 +404,7 @@ Incrementally organize the current literature library into Planned Topics and To
 Materialize an active Planned Topic or resolve a natural-language seed to an existing Planned Topic before creating a new synthesis topic.
 
 - Package: `synthesis-layer`; manifest: `workflows_builtin/synthesis-layer/create-topic-synthesis/workflow.json`; core: `true`.
-- Provider requirements: `{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp"]}`.
+- Provider requirements: `{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`.
 - Execution modes: `["auto"]`.
 - Supported invocation modes: `["interactive","non-interactive"]`.
 - External resource requirements: `[]`.
@@ -426,7 +426,7 @@ Materialize an active Planned Topic or resolve a natural-language seed to an exi
 Update an existing topic synthesis from its current resolver scope, evidence, and change state.
 
 - Package: `synthesis-layer`; manifest: `workflows_builtin/synthesis-layer/update-topic-synthesis/workflow.json`; core: `true`.
-- Provider requirements: `{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp"]}`.
+- Provider requirements: `{"requestKind":"skillrunner.sequence.v1","acceptedProviderTypes":["skillrunner","acp","builtin-pi"]}`.
 - Execution modes: `["auto"]`.
 - Supported invocation modes: `["interactive","non-interactive"]`.
 - External resource requirements: `[]`.

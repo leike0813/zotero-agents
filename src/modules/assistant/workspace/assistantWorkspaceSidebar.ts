@@ -60,6 +60,7 @@ import {
   subscribeSkillRunnerWorkspaceChanges,
 } from "../../skillRunner/surface/skillRunnerRunDialog";
 import { SKILLRUNNER_WORKSPACE_ADAPTER } from "../../skillRunner/surface/skillRunnerWorkspaceSurface";
+import { subscribeSkillRunnerBackendHealth } from "../../skillRunner/connection/skillRunnerBackendHealthRegistry";
 import { appendRuntimeLog } from "../../runtimeLogManager";
 import { normalizeStatus } from "../../skillRunner/run/skillRunnerProviderStateMachine";
 import { showWorkflowToast } from "../../workflowExecution/feedbackSeam";
@@ -140,6 +141,7 @@ import {
   registerWorkspacePublication,
   scheduleAcpChatPublications,
   scheduleAcpSkillRunPublications,
+  refreshPiTranscriptDisplayMode,
   schedulePiSkillRunPublications,
   schedulePostSnapshot,
   scheduleSkillRunnerPublications,
@@ -208,6 +210,7 @@ export type AssistantWorkspaceHostRuntime = {
   removeAcpModelFavoritesSubscription?: () => void;
   removeSkillRunnerWorkspaceSubscription?: () => void;
   removeTaskSubscription?: () => void;
+  removeSkillRunnerBackendHealthSubscription?: () => void;
   removeWorkflowQueueSubscription?: () => void;
   removeStreamingRenderPreferenceSubscription?: () => void;
   postSnapshotTimer?: ReturnType<typeof setTimeout> | null;
@@ -1413,12 +1416,7 @@ async function handleShellAction(
   }
   if (action === "set-tab") {
     const tab = normalizeTab(payload.tab);
-    if (host.activeTab !== tab) {
-      // Leaving the presented source permanently invalidates any Pi navigation
-      // target bound to the previous Workspace interaction.
-      invalidateAssistantWorkspacePiNavigationTargets(host);
-    }
-    host.activeTab = tab;
+    selectWorkspaceTab(host, tab);
     if (tab !== "skillrunner") {
       clearSkillRunnerSidebarRefresh(host);
       detachSkillRunnerFromShell(host, "tab-switch-away");
@@ -1432,6 +1430,16 @@ async function handleShellAction(
   if (action === "close-sidebar") {
     closeActiveSidebarHost(host);
   }
+}
+
+function selectWorkspaceTab(
+  host: AssistantWorkspaceHostRuntime,
+  tab: AssistantWorkspaceTab,
+) {
+  if (host.activeTab === tab) return;
+  invalidateAssistantWorkspacePiNavigationTargets(host);
+  host.publicationRuntime?.leaveTab(host.activeTab);
+  host.activeTab = tab;
 }
 
 function normalizeTab(value: unknown): AssistantWorkspaceTab {
@@ -2209,6 +2217,10 @@ export function installAssistantWorkspaceSidebarShell(
   host.removeTaskSubscription = subscribeWorkflowTaskChanges(() => {
     updateAssistantAttentionIndicator(host);
   });
+  host.removeSkillRunnerBackendHealthSubscription =
+    subscribeSkillRunnerBackendHealth(() => {
+      updateAssistantAttentionIndicator(host);
+    });
   host.removeWorkflowQueueSubscription = workflowSubmissionQueue.subscribe(
     () => {
       if (!host.activeTarget) {
@@ -2241,6 +2253,13 @@ export function installAssistantWorkspaceSidebarShell(
         return;
       }
       postAssistantWorkspacePublicationConfiguration(host);
+      if (
+        host.activeTab === "pi-conversations" ||
+        host.activeTab === "pi-skill-runs"
+      ) {
+        refreshPiTranscriptDisplayMode(host);
+        return;
+      }
       if (host.activeTab === "skillrunner" && host.activeTarget) {
         scheduleSkillRunnerSidebarRefresh(host, host.activeTarget, {
           selectionChanged: false,
@@ -2296,6 +2315,7 @@ export function removeAssistantWorkspaceSidebarShell(
   host.removeAcpModelFavoritesSubscription?.();
   host.removeSkillRunnerWorkspaceSubscription?.();
   host.removeTaskSubscription?.();
+  host.removeSkillRunnerBackendHealthSubscription?.();
   host.removeWorkflowQueueSubscription?.();
   host.removeStreamingRenderPreferenceSubscription?.();
   detachSkillRunnerFromShell(host, "remove-shell");
@@ -2335,9 +2355,7 @@ export async function openAssistantWorkspaceSidebar(args?: {
   const hasExplicitTab = Boolean(args && "tab" in args && args.tab);
   if (hasExplicitTab) {
     const explicitTab = normalizeTab(args?.tab);
-    if (host.activeTab !== explicitTab)
-      invalidateAssistantWorkspacePiNavigationTargets(host);
-    host.activeTab = explicitTab;
+    selectWorkspaceTab(host, explicitTab);
     if (host.activeTab !== "skillrunner") {
       clearSkillRunnerSidebarRefresh(host);
       detachSkillRunnerFromShell(host, "open-non-skillrunner-tab");
@@ -2367,19 +2385,16 @@ export async function openAssistantWorkspaceSidebar(args?: {
   return activated;
 }
 
-// A Pi Skill Run focuses Assistant Workspace at most once, at Interactive
-// admission. Later state changes (waiting, permission, recovery, terminal)
-// only publish; they never focus.
-// ponytail: process-lifetime set, one short id per admitted run.
-const focusedPiSkillRunRequests = new Set<string>();
-
+// Every interactive Pi Skill Run foreground request focuses Assistant
+// Workspace, like the ACP and SkillRunner channels. Passive state changes
+// (waiting, permission, recovery, terminal) only publish; they never call
+// this.
 export async function focusPiSkillRunWorkspace(
   requestId: string,
   window?: _ZoteroTypes.MainWindow,
 ) {
   const id = String(requestId || "").trim();
-  if (!id || focusedPiSkillRunRequests.has(id)) return false;
-  focusedPiSkillRunRequests.add(id);
+  if (!id) return false;
   const win =
     window || (Zotero.getMainWindow?.() as _ZoteroTypes.MainWindow | undefined);
   if (!win) return false;
@@ -2440,8 +2455,7 @@ export async function toggleAssistantWorkspaceSidebar(args?: {
     if (args?.tab) {
       const requestedTab = normalizeTab(args.tab);
       if (requestedTab !== host.activeTab) {
-        invalidateAssistantWorkspacePiNavigationTargets(host);
-        host.activeTab = requestedTab;
+        selectWorkspaceTab(host, requestedTab);
         if (host.activeTab !== "skillrunner") {
           clearSkillRunnerSidebarRefresh(host);
           detachSkillRunnerFromShell(host, "toggle-non-skillrunner-tab");

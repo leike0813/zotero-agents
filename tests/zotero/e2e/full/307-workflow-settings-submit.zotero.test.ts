@@ -1,7 +1,15 @@
 import { assert } from "chai";
 import { config } from "../../../../package.json";
 import type { BackendInstance } from "../../../../src/backends/types";
+import { builtinPiBackendInstance } from "../../../../src/backends/registry";
+import { configurePiLocalProviderProfile } from "../../../helpers/piRuntimeOwnerDriver";
+import { getRuntimePersistencePaths } from "../../../../src/modules/runtimePersistence";
+import { closeZoteroAgentSettings } from "../../../../src/modules/workflow/settings/zoteroAgentSettings";
 import { computeAcpBackendConfigFingerprint } from "../../../../src/backends/identity";
+import {
+  markSkillRunnerBackendHealthSuccess,
+  untrackSkillRunnerBackendHealth,
+} from "../../../../src/modules/skillRunner/connection/skillRunnerBackendHealthRegistry";
 import { buildAcpRuntimeOptionsCache } from "../../../../src/modules/acp/transport/acpBackendProbe";
 import { loadWorkflowManifests } from "../../../../src/workflows/loader";
 import { readDiagnosticsEnv } from "../../testDiagnosticsOutput";
@@ -91,6 +99,119 @@ describe("Workflow settings real submission form", function () {
     (globalThis as any).addon = previousAddon;
     (globalThis as any).ztoolkit = previousToolkit;
   });
+
+  systemE2ECase(
+    "workflow-settings-submit-pi-sequence-selection",
+    undefined,
+    "WS-Pi selects Built-in Pi for literature analysis through the real form",
+    async function () {
+      const workflow = (
+        await loadWorkflowManifests(
+          readDiagnosticsEnv("ZOTERO_TEST_WORKFLOW_DIR"),
+        )
+      ).workflows.find((entry) => entry.manifest.id === "literature-analysis");
+      assert.isOk(workflow);
+      const key = `${config.prefsPrefix}.workflowSettingsJson`;
+      const previous = Zotero.Prefs.get(key, true);
+      const piKey = `${config.prefsPrefix}.piProviderConfigurationJson`;
+      const savedPi = Zotero.Prefs.get(piKey, true);
+      let win: Window | undefined;
+      try {
+        Zotero.Prefs.set(piKey, "", true);
+        const [acp] = settingsBackends();
+        const pending = openWorkflowSettingsWebDialog({
+          workflow: workflow!,
+          candidateBackends: [acp, builtinPiBackendInstance()],
+          initialDraft: { backendId: acp.id },
+        });
+        win = await waitFor(settingsWindow);
+        const doc = await waitFor(() => {
+          const frame = win!.document.querySelector(
+            '[data-zs-role="workflow-settings-dialog-frame"]',
+          ) as HTMLIFrameElement;
+          const content = frame?.contentDocument;
+          return content?.querySelector(
+            ".settings-banner-profile .custom-select-trigger",
+          )
+            ? content
+            : null;
+        });
+        doc
+          .querySelector<HTMLElement>(
+            ".settings-banner-profile .custom-select-trigger",
+          )!
+          .click();
+        const pi = await waitFor(() =>
+          Array.from(
+            doc.querySelectorAll<HTMLElement>(
+              ".settings-banner-profile .custom-select-option",
+            ),
+          ).find((option) => !option.textContent?.includes(acp.id)),
+        );
+        pi.click();
+        await waitFor(() =>
+          doc.querySelector(
+            '[data-workflow-settings-field-key="autoApprovePiPermissions"] input',
+          ),
+        );
+        const persist = doc.querySelector<HTMLInputElement>(
+          '.settings-footer input[type="checkbox"]',
+        )!;
+        if (!persist.checked) persist.click();
+        const confirm = () =>
+          doc.querySelector<HTMLButtonElement>(".settings-actions .primary")!;
+        assert.isTrue(confirm().disabled);
+        doc
+          .querySelector<HTMLButtonElement>(".settings-actions button")!
+          .click();
+        await waitFor(() => settingsWindow("zs-agent-settings-root"));
+        await configurePiLocalProviderProfile({
+          overlayPath: joinPath(
+            getRuntimePersistencePaths().tmpDir,
+            `ws-pi-${Date.now()}`,
+            "models.yml",
+          ),
+          endpoint: String(readDiagnosticsEnv("ZOTERO_TEST_PI_ENDPOINT") || ""),
+        });
+        closeZoteroAgentSettings();
+        win.focus();
+        await waitFor(() => !confirm().disabled).catch((error) => {
+          throw new Error(
+            `${error}: ${doc.querySelector(".settings-actions")?.textContent} / ${doc.querySelector('[data-workflow-settings-field-key="piConfigurationId"]')?.textContent}`,
+          );
+        });
+        assert.isTrue(
+          doc.querySelector<HTMLInputElement>(
+            '.settings-footer input[type="checkbox"]',
+          )!.checked,
+        );
+        Array.from(
+          doc.querySelectorAll<HTMLButtonElement>(".settings-actions button"),
+        )
+          .at(-1)!
+          .click();
+        const result = await pending;
+        if (result.status !== "confirmed")
+          throw new Error("workflow_settings_not_confirmed");
+        assert.isTrue(result.persist);
+        assert.equal(result.executionOptions.backendId, "builtin-pi");
+        updateWorkflowSettings(workflow!.manifest.id, result.executionOptions);
+        const context = await resolveWorkflowExecutionContext({
+          workflow: workflow!,
+        });
+        assert.equal(context.backend.type, "builtin-pi");
+        assert.equal(context.providerId, "builtin-pi");
+        assert.equal(context.requestKind, "skillrunner.sequence.v1");
+      } finally {
+        closeZoteroAgentSettings();
+        if (savedPi === undefined) Zotero.Prefs.clear(piKey, true);
+        else Zotero.Prefs.set(piKey, savedPi, true);
+        if (win && !win.closed) win.close();
+        if (previous === undefined) Zotero.Prefs.clear(key, true);
+        else Zotero.Prefs.set(key, previous, true);
+      }
+    },
+  );
 
   systemE2ECase(
     "workflow-settings-submit-planned-topic",
@@ -476,6 +597,8 @@ describe("Workflow settings real submission form", function () {
         );
         for (const backend of backends) {
           close();
+          if (backend.type === "skillrunner")
+            markSkillRunnerBackendHealthSuccess(backend.id);
           Zotero.Prefs.set(
             prefKeys[0],
             JSON.stringify({ schemaVersion: 2, backends: [backend] }),
@@ -568,6 +691,9 @@ describe("Workflow settings real submission form", function () {
       } finally {
         close();
         root.remove();
+        for (const backend of backends)
+          if (backend.type === "skillrunner")
+            untrackSkillRunnerBackendHealth(backend.id);
         prefKeys.forEach((key, index) => {
           if (previous[index] === undefined) Zotero.Prefs.clear(key, true);
           else Zotero.Prefs.set(key, previous[index] as any, true);

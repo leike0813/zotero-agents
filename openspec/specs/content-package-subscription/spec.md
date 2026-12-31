@@ -1,7 +1,9 @@
 # content-package-subscription Specification
 
 ## Purpose
-TBD - created by archiving change add-content-package-subscriptions. Update Purpose after archive.
+
+Define how the plugin checks subscription feeds, selects a compatible workflow and skill package, and verifies and installs it while preserving the previous installation on failure.
+
 ## Requirements
 ### Requirement: Official content SHALL resolve authoritative subscription feeds
 
@@ -10,7 +12,7 @@ The plugin SHALL treat official workflows and plugin-side skills as installable 
 #### Scenario: Stable feed is the default user source
 
 - **WHEN** the plugin resolves the default content feed
-- **THEN** it SHALL use the stable channel and read GitHub before trying Gitee
+- **THEN** it SHALL use the stable channel and read GitHub before trying enabled official mirrors
 
 #### Scenario: Users can switch visible subscription channels
 
@@ -35,7 +37,7 @@ The plugin SHALL treat official workflows and plugin-side skills as installable 
 #### Scenario: Primary feed is unavailable
 
 - **WHEN** the primary feed fails or times out
-- **THEN** the plugin SHALL attempt the mirror and preserve primary failure diagnostics
+- **THEN** the plugin SHALL try the configured mirrors within the remaining deadline and preserve per-source failure diagnostics
 
 #### Scenario: Feed mirror asset URLs may differ
 
@@ -181,6 +183,22 @@ Official Workflow package installation SHALL expose a shared progress snapshot w
 
 Feed reads SHALL have a 15-second total deadline. Each ZIP candidate SHALL have a 15-second header deadline, 30-second inactivity deadline and 120-second total deadline. Timeout SHALL stop the attempt and permit sequential fallback.
 
+#### Scenario: Concurrent checks for the same subscription
+
+- **WHEN** checks overlap for the same channel and ordered source configuration
+- **THEN** they SHALL share the in-flight feed resolution, including fallback and backoff, and release it after success or failure so a subsequent check reads again
+
+#### Scenario: The primary feed is rate-limited
+
+- **WHEN** the primary feed returns HTTP 429 and a fallback source is configured
+- **THEN** the client SHALL proceed to the configured fallback without retrying the primary
+
+#### Scenario: A feed is rate-limited without a remaining fallback
+
+- **WHEN** the only official source or the last custom source returns HTTP 429
+- **THEN** the client SHALL retry at most once within the remaining read deadline, honoring Retry-After seconds or HTTP date and otherwise waiting one second
+- **AND** the client SHALL skip the retry if the delay consumes the remaining budget and preserve the HTTP status in failed source diagnostics
+
 #### Scenario: Headers or body stall
 
 - **WHEN** headers do not arrive or the body stops delivering bytes within the applicable deadline
@@ -241,4 +259,42 @@ The seven Host Bridge Skill IDs resolved from the surface manifest SHALL be owne
 
 - **WHEN** no official Content Package has been installed
 - **THEN** the validated plugin-bundled Host Bridge Skills remain available to plugin consumers
+
+### Requirement: 备用订阅必须识别发布顺序
+
+插件 SHALL 按频道识别有效的官方发布，拒绝早于已知发布的镜像及同发布身份下有冲突的包。首次安装 SHALL 使用随插件提供的频道基线或更新的可验证发布。无法确定最新状态时 SHALL 明示来源和限制。
+
+#### Scenario: 主源不可用且首个镜像落后
+
+- **WHEN** 主源超时，第一镜像为 0.7.4，已知 stable 基线为 0.8.11，另一镜像提供与基线匹配的 0.8.11
+- **THEN** 插件 SHALL 跳过旧镜像并从有效镜像完成安装，保留旧镜像诊断
+
+#### Scenario: 所有可达镜像均无有效证据
+
+- **WHEN** 镜像仅返回旧发布、错误频道、不可验证的发布或冲突摘要
+- **THEN** 插件 SHALL 报告每个来源的原因，保留现有安装和已知发布记录，首次安装不得落入旧包
+
+#### Scenario: 同一频道正式回滚
+
+- **WHEN** 经验证的更新发布明确指向兼容且摘要正确的旧版本
+- **THEN** 插件 SHALL 允许回滚并记录新的发布顺序，之后不得被更早发布覆盖
+
+### Requirement: 备用下载必须独立可用
+
+插件 SHALL 在既有 feed 总预算内尝试多个来源，并对同一包的显式下载地址去重、逐个校验。用户自定义源 SHALL 保持其配置范围。
+
+#### Scenario: 国内网络无法访问 GitHub
+
+- **WHEN** GitHub 的订阅及下载域名均不可达，国内镜像提供有效订阅和完整包
+- **THEN** 插件 SHALL 在无需登录、改偏好或访问 GitHub 的情况下完成安装，显示最终来源
+
+#### Scenario: 下载源失败后继续
+
+- **WHEN** 首个下载返回登录页、404、超时或摘要不符
+- **THEN** 插件 SHALL 继续尝试剩余同一身份的地址，全部失败时保留原安装
+
+#### Scenario: 已有自定义订阅
+
+- **WHEN** 用户已指定私有主备地址或验收环境将两者固定到同一地址
+- **THEN** 插件 SHALL 去重并仅访问指定订阅地址，不追加默认公共订阅源
 

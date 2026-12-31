@@ -246,4 +246,144 @@ describe("Assistant Workspace production layout", function () {
       });
     }
   }
+
+  for (const width of [360, 320]) {
+    it(`keeps expanded banner labels on a single line at ${width}px`, async function () {
+      const page = await browser.newPage({
+        viewport: { width, height: 720 },
+      });
+      try {
+        await page.setContent(
+          `<!doctype html>
+          <html>
+            <body>
+              <div class="asst-panel-shell">
+                <section class="asst-banner" id="skill-banner">
+                  <div class="assistant-banner-expanded-view" data-banner-view="expanded">
+                    <div class="assistant-banner-expanded-context">
+                      <div class="assistant-banner-expanded-task-header">
+                        <div class="assistant-banner-expanded-task-title-row">
+                          <span class="assistant-panel-banner-title">Literature Deep Reading Task</span>
+                          <span class="assistant-panel-banner-subtitle">literature-deep-reading · req-123456</span>
+                        </div>
+                        <div class="assistant-panel-banner-meta">
+                          <span class="asst-meta-pill assistant-panel-meta-pill">
+                            <strong>运行环境</strong>
+                            <span>Zotero Agent</span>
+                          </span>
+                          <span class="asst-meta-pill assistant-panel-meta-pill">
+                            <strong>工作目录</strong>
+                            <span>C:/Users/example/Documents/Zotero/very-long-workspace-directory-name-for-testing</span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="assistant-banner-expanded-status">
+                      <span class="assistant-panel-banner-status">运行中</span>
+                      <div class="assistant-panel-indicators">
+                        <span class="assistant-panel-indicator" data-assistant-indicator-value-visible="true">
+                          <span class="asst-led is-success"></span>
+                          <span class="assistant-panel-indicator-label">运行环境</span>
+                          <strong class="assistant-panel-indicator-value">就绪</strong>
+                        </span>
+                        <span class="assistant-panel-indicator" data-assistant-indicator-value-visible="true">
+                          <span class="asst-led is-warning"></span>
+                          <span class="assistant-panel-indicator-label">并发状态</span>
+                          <strong class="assistant-panel-indicator-value">Zotero 响应可能会变慢请耐心等待</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+                <section class="asst-banner" id="chat-banner">
+                  <div class="assistant-banner-expanded-view" data-banner-view="expanded">
+                    <div class="assistant-banner-expanded-context is-chat">
+                      <div class="assistant-banner-expanded-selectors is-single">
+                        <button type="button" class="assistant-banner-picker-trigger assistant-banner-picker-session">
+                          <span class="assistant-banner-picker-tag">会话</span>
+                          <span class="assistant-banner-picker-value">关于文献综述与研究方法的长对话标题</span>
+                          <span class="assistant-banner-trigger-chevron">▾</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </body>
+          </html>`,
+          { waitUntil: "domcontentloaded" },
+        );
+        await page.addScriptTag({
+          content:
+            "globalThis.__name = globalThis.__name || function (fn) { return fn; };",
+        });
+        await page.addStyleTag({
+          path: path.join(root, "addon/content/shared/theme.css"),
+        });
+        await page.addStyleTag({
+          path: path.join(
+            root,
+            "addon/content/shared/assistant/assistant-panel-shared.css",
+          ),
+        });
+        const metrics = await page.evaluate(() => {
+          const singleLine = (el: HTMLElement) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const rects = Array.from(range.getClientRects()).filter(
+              (rect) => rect.width > 0 && rect.height > 0,
+            );
+            const tops = new Set(rects.map((rect) => Math.round(rect.top)));
+            return {
+              text: el.textContent?.trim() || "",
+              lineCount: tops.size,
+              height: Math.round(el.getBoundingClientRect().height),
+            };
+          };
+          const metaLabels = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              "#skill-banner .assistant-panel-meta-pill > strong",
+            ),
+          ).map(singleLine);
+          const indicatorLabels = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              "#skill-banner .assistant-panel-indicator-label",
+            ),
+          ).map(singleLine);
+          const selectorWrap = document.querySelector<HTMLElement>(
+            "#chat-banner .assistant-banner-expanded-selectors.is-single",
+          )!;
+          const selectorBtn = selectorWrap.querySelector<HTMLElement>(
+            ".assistant-banner-picker-session",
+          )!;
+          const metaRow = document.querySelector<HTMLElement>(
+            "#skill-banner .assistant-panel-banner-meta",
+          )!;
+          return {
+            metaLabels,
+            indicatorLabels,
+            metaOverflowX: metaRow.scrollWidth - metaRow.clientWidth,
+            selectorWidthDelta: Math.abs(
+              selectorWrap.getBoundingClientRect().width -
+                selectorBtn.getBoundingClientRect().width,
+            ),
+          };
+        });
+        for (const label of [
+          ...metrics.metaLabels,
+          ...metrics.indicatorLabels,
+        ]) {
+          assert.equal(
+            label.lineCount,
+            1,
+            `label "${label.text}" wrapped to ${label.lineCount} lines`,
+          );
+        }
+        assert.isAtMost(metrics.metaOverflowX, 1);
+        assert.isAtMost(metrics.selectorWidthDelta, 1);
+      } finally {
+        await page.close();
+      }
+    });
+  }
 });

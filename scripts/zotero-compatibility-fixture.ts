@@ -303,6 +303,7 @@ export type CompatibilityReceipt = {
     mode: CompatibilityMode;
     suite?: CompatibilitySuite;
     domain?: CompatibilityDomain;
+    filtered?: boolean;
     cell?: CompatibilityExecutionCell;
   };
   /**

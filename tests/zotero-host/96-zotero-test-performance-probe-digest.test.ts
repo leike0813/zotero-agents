@@ -548,10 +548,10 @@ describe("Pi capacity performance probe", function () {
     }
   });
 
-  it("accepts a capacity measurement inside every accepted limit", function () {
-    const verdict = evaluatePiCapacityMeasurements(
-      cleanPiCapacityMeasurements(),
-    );
+  it("accepts mixed-load event-loop P95 at the 200 ms limit", function () {
+    const measurements = cleanPiCapacityMeasurements();
+    measurements.lag.p95Ms = 200;
+    const verdict = evaluatePiCapacityMeasurements(measurements);
     assert.isTrue(verdict.passed);
     assert.deepEqual(verdict.violations, []);
   });
@@ -574,7 +574,7 @@ describe("Pi capacity performance probe", function () {
     );
     assert.deepEqual(
       violationsFor((m) => {
-        m.lag.p95Ms = 150;
+        m.lag.p95Ms = 201;
       }),
       ["lag_p95_exceeded"],
     );

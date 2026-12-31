@@ -34,6 +34,12 @@ User-initiated authorization SHALL own one bounded active attempt with fresh sta
 - **WHEN** a callback has wrong or duplicated state or an OAuth error
 - **THEN** no code is exchanged and no secret or callback URL enters UI/diagnostics
 
+#### Scenario: Browser reports the callback outcome
+
+- **WHEN** the loopback listener accepts or rejects an authorization callback
+- **THEN** it SHALL return a self-contained, centered UTF-8 status page with the packaged project icon when available, light and dark themes, and motion only when reduced motion is not requested
+- **AND** the page SHALL distinguish receipt from rejection and direct the user back to Zotero to confirm sign-in without exposing callback parameters, loading external resources or claiming token exchange succeeded
+
 ### Requirement: ID validation and granted plan permission are distinct
 
 The system SHALL verify RS256 ID tokens against fixed OpenAI JWKS, including issuer, issued-client audience, expiry, nonce and subject. Key refresh SHALL be bounded. Only token-response granted scopes SHALL enable plan usage; a verified login missing direct-plan permission SHALL remain signed in with inference disabled.
@@ -51,6 +57,12 @@ The system SHALL verify RS256 ID tokens against fixed OpenAI JWKS, including iss
 ### Requirement: Renewal serializes rotation and preserves registration identity
 
 Renewal SHALL be on demand and single-flight per registration, atomically saving the latest rotating material with revision/generation checks. A canceled waiter SHALL NOT discard an already-started renewal. Invalid or unconfirmed rotation SHALL require safe recovery rather than blind replay; deletion, replacement and shutdown SHALL prevent late restoration.
+
+#### Scenario: Startup after the rotated credential was saved
+
+- **WHEN** a registration still has a rotation marker and the saved credential decrypts with a changed revision, unchanged identity revision and matching account and client
+- **THEN** startup SHALL reconcile the granted scopes and clear the marker before reporting registration status or admitting inference, without sending a refresh request
+- **AND** an unconfirmed rotation SHALL remain blocked independently of other registrations
 
 #### Scenario: Waiter cancels during refresh
 

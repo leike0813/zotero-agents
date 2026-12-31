@@ -218,20 +218,10 @@ button {
   background: var(--assistant-accent-soft);
 }
 
-.assistant-conversation-menu small,
-.assistant-conversation-menu-heading {
-  color: var(--assistant-muted);
-}
-
 .assistant-conversation-menu small {
+  color: var(--assistant-muted);
   display: block;
   font-size: 11px;
-}
-
-.assistant-conversation-menu-heading {
-  padding: 4px 8px;
-  font-size: 11px;
-  text-transform: uppercase;
 }
 
 .assistant-conversation-menu [aria-disabled="true"] {
@@ -293,4 +283,19 @@ button {
   .assistant-workspace-loading-spinner {
     animation: none;
   }
+}
+
+.assistant-transcript-subagent-tasks {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.assistant-transcript-subagent-task {
+  margin-block: 0.25rem;
+}
+.assistant-transcript-subagent-task > summary {
+  cursor: pointer;
+}
+.assistant-transcript-subagent-task pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

@@ -1,4 +1,3 @@
-import { openAssignedWorkflowExecution } from "./hostBridgeWorkflowControl";
 import type { HostBridgePermissionScope } from "../permissions/hostBridgePermissionManager";
 
 const operations = {
@@ -79,6 +78,9 @@ export async function executeWorkflowExecutionTool(
     });
   }
   const action = name.slice("workflow_execution_".length) as Operation;
+  // Workflow control reaches the MCP server through ACP during initialization.
+  const { openAssignedWorkflowExecution } =
+    await import("./hostBridgeWorkflowControl");
   const execution = openAssignedWorkflowExecution(args.executionRef, context);
   switch (action) {
     case "acquire": {

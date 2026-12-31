@@ -17,6 +17,7 @@ import {
 import type { WorkflowManifest } from "../../src/workflows/types";
 import type { ProviderRuntimeOptionSchema } from "../../src/providers/types";
 import { AcpProvider } from "../../src/providers/acp/provider";
+import { BuiltinPiProvider } from "../../src/providers/builtin-pi/provider";
 import { SkillRunnerProvider } from "../../src/providers/skillrunner/provider";
 
 describe("workflow settings domain", function () {
@@ -31,6 +32,11 @@ describe("workflow settings domain", function () {
           "acpReasoningEffort",
         ],
         workflowKeys: ["autoApproveAcpPermissions", "hard_timeout_seconds"],
+      },
+      {
+        schema: new BuiltinPiProvider().getRuntimeOptionSchema(),
+        backendKeys: ["piConnectionId", "piConfigurationId", "piReasoning"],
+        workflowKeys: ["autoApprovePiPermissions"],
       },
       {
         schema: new SkillRunnerProvider().getRuntimeOptionSchema(),
@@ -52,6 +58,27 @@ describe("workflow settings domain", function () {
         [],
       );
     }
+  });
+
+  it("exposes default-off Pi permission auto-approval as a workflow option", function () {
+    const provider = new BuiltinPiProvider();
+    const schema = provider.getRuntimeOptionSchema();
+    const selection = { piConfigurationId: "card", piReasoning: "high" };
+    assert.deepEqual(provider.normalizeRuntimeOptions(selection), selection);
+    assert.equal(schema.autoApprovePiPermissions?.type, "boolean");
+    assert.equal(schema.autoApprovePiPermissions?.retention, "workflow");
+    assert.isFalse(schema.autoApprovePiPermissions?.default as boolean);
+    assert.deepEqual(
+      provider.normalizeRuntimeOptions?.({
+        autoApprovePiPermissions: true,
+        hard_timeout_seconds: 45,
+      }),
+      { autoApprovePiPermissions: true },
+    );
+    assert.deepEqual(
+      provider.normalizeRuntimeOptions?.({ autoApprovePiPermissions: false }),
+      { autoApprovePiPermissions: false },
+    );
   });
 
   it("drops backend-scoped and foreign provider options when backend identity changes", function () {

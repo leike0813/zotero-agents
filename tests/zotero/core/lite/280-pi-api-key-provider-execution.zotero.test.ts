@@ -10,6 +10,7 @@ describe("Pi API-key Provider in real Zotero", function () {
       (globalThis as { process?: { versions?: { node?: string } } }).process
         ?.versions?.node,
     );
+    const started = performance.now();
     const prior = String(getPref("piCredentialEncryptedJson") || "");
     const id = `zotero-pi-${Date.now()}`;
     try {
@@ -58,6 +59,7 @@ describe("Pi API-key Provider in real Zotero", function () {
       }))
         text += delta;
       assert.equal(text, "hello");
+      assert.isAtLeast(performance.now(), started);
       assert.equal(authorization, "Bearer fixture-only");
       assert.notInclude(
         String(getPref("piCredentialEncryptedJson")),

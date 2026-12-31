@@ -11,16 +11,20 @@ export function piGatewayFailure(code: string) {
   } as const;
 }
 
-export function rejectedPiToolCall(
+export function rejectedPiToolCall<Details = never>(
   call: { callId: string; name: string } | null | undefined,
   code: string,
+  details?: Details,
 ) {
   return {
     callId: call?.callId || "",
     name: call?.name || "",
     status: "failed",
     effectCertainty: "not_started",
-    failure: piGatewayFailure(code),
+    failure: {
+      ...piGatewayFailure(code),
+      ...(details === undefined ? {} : { details }),
+    },
   } as const;
 }
 

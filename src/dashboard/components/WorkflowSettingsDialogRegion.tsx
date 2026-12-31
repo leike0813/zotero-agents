@@ -17,6 +17,7 @@ import {
   CustomSelectIsland,
   WorkflowSettingsSection,
   cloneWorkflowSettingsRecord,
+  workflowProfileSelectOptions,
   type WorkflowFieldCommitterRegistrar,
   type WorkflowFieldRowPresentation,
   type WorkflowFieldTexts,
@@ -102,6 +103,7 @@ export type WorkflowSettingsDialogForm = {
   requiresBackendProfile: boolean;
   profileEditable: boolean;
   profileMissing: boolean;
+  piModelUnavailable?: boolean;
   profiles: WorkflowSettingsDialogProfile[];
   selectedProfile: string;
   workflowSchemaEntries: WorkflowSettingsSchemaEntry[];
@@ -184,6 +186,7 @@ export function projectWorkflowSettingsDialogSelection(
       requiresBackendProfile: rawForm.requiresBackendProfile === true,
       profileEditable: rawForm.profileEditable === true,
       profileMissing: rawForm.profileMissing === true,
+      piModelUnavailable: rawForm.piModelUnavailable === true,
       profiles: (Array.isArray(rawForm.profiles) ? rawForm.profiles : [])
         .filter((entry) => entry && typeof entry === "object")
         .map((entry) => ({
@@ -776,6 +779,20 @@ export const WorkflowSettingsDialogRegion = memo(
     }) => {
       const changedKey =
         typeof meta.changedKey === "string" ? meta.changedKey : "";
+      // Confirm can precede the host echo of the new model's options.
+      if (
+        meta.changedSection === "providerOptions" &&
+        (changedKey === "piConfigurationId" || changedKey === "piConnectionId")
+      ) {
+        delete draft.providerOptions.piReasoning;
+        if (
+          changedKey === "piConnectionId" &&
+          String(draft.providerOptions.piConnectionId ?? "").trim() === ""
+        ) {
+          delete draft.providerOptions.piConnectionId;
+          delete draft.providerOptions.piConfigurationId;
+        }
+      }
       const modelKey =
         meta.changedSection === "providerOptions"
           ? WORKFLOW_MODEL_PROVIDER_MODEL_KEYS[changedKey]
@@ -845,10 +862,7 @@ export const WorkflowSettingsDialogRegion = memo(
       noSelectableOptionsText: "",
     };
 
-    const profileOptions = form.profiles.map((profile) => ({
-      value: profile.id,
-      label: profile.label,
-    }));
+    const profileOptions = workflowProfileSelectOptions(form.profiles);
     const fixedProfile = form.profiles.find(
       (profile) =>
         toText(profile.id).trim() === toText(form.selectedProfile).trim(),
@@ -861,6 +875,7 @@ export const WorkflowSettingsDialogRegion = memo(
 
     const runEntries = form.runSchemaEntries;
     const confirmDisabled =
+      form.piModelUnavailable === true ||
       form.profileMissing === true ||
       form.runtimeCatalogCacheState === "missing";
 
@@ -1044,6 +1059,15 @@ export const WorkflowSettingsDialogRegion = memo(
             <span>{toText(labels.persistLabel)}</span>
           </label>
           <div class="settings-actions">
+            {form.piModelUnavailable && (
+              <button
+                type="button"
+                class="settings-btn"
+                onClick={() => onAction("open-zotero-agent-settings", {})}
+              >
+                {toText(labels.configurePi)}
+              </button>
+            )}
             {form.canRefreshAcpRuntimeCache === true
               ? renderRefreshButton(
                   "acp",

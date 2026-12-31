@@ -23,13 +23,27 @@ Runtime canonical event callbacks are awaited execution barriers. Synchronous an
 
 Late tool settlement callbacks propagate canonical write failures to the Gateway, which retains unknown physical holds until recovery can establish durable evidence. Executor completion alone cannot release capacity when its required evidence failed to commit.
 
-Every physical Provider retry settles the preceding invocation evidence before requesting another durable invocation reservation. Retry and ordinary dispatch share the invocation limit and remaining turn lease. ChatGPT quota suspension and authentication failures retain their declared non-retryable codes through the shared model failure policy.
+Every physical Provider retry settles the preceding invocation evidence before starting the next request. Retry and ordinary dispatch share the remaining turn lease. ChatGPT quota suspension and authentication failures retain their declared non-retryable codes through the shared model failure policy.
 
 One observed failure gets one `PiFailureCore` (`src/shared/piFailureContract.ts`): a `failureId`, an `origin`, a `code`, a `category`, a `retryable` flag and an optional `effectCertainty`. The owning module commits it to its own canonical transcript; every higher projection — turn, owner, audit, export — references the same `failureId` rather than re-classifying or re-describing the cause. A core carries no message, stack, exception cause, credential or free-form detail, so a failure propagated upward can never smuggle private content into a new surface.
 
 Classification and severity come from one `POLICY` table. A code that table has not seen is a gap in the table, not a benign event: it resolves to `error` severity, `execution` category, non-retryable, and never degrades to info. Effect certainty describes what already happened (`not_started`, `not_applicable`, `settled`, `unknown`) and is independent of the cause, so `tool_effect_unknown` and `recovery_required` stay effect/recovery states rather than failure causes.
 
 `failure_observed` is a non-context transcript fact: it is recorded durably and referenced, but is excluded from the model context rebuilt by turn preparation.
+
+## Failure explanation and user visibility
+
+`PiFailureEvidence` is an allowlisted, bounded projection captured at the owning boundary and sanitized again at every projection. It may carry a project-owned closed-set `cause`, a recognized `parameter`, provider error code and type, a bounded provider `requestId`, `toolName`, stage, exception type, HTTP status and invocation identity. Provider bodies, headers, exception messages, prompts, payloads, paths, credentials and free-form narration remain outside it. `safePiFailureEvidence` drops unknown or malformed values instead of guessing. The allowlisted `evidence.cause` is a project label, not a native exception cause chain.
+
+User-facing language comes from one shared presentation contract, `presentPiFailure(code, evidence?, legacyHttp?)`, returning localized `title`, `reason`, `suggestion`, `technicalDetails` and `summary`. `summary` explains the user-facing reason and next step and never includes project or provider codes, request or invocation identifiers or legacy raw text. Technical identifiers stay in `technicalDetails`, details views and copied diagnostics. `piFailureSummary` remains compatible for existing callers. Historical records without evidence remain readable without migration or fabricated identities, and an unknown stored code is reported as unrecognized rather than guessed from prose.
+
+Each physical model attempt owns its invocation identity and evidence. Starting a retry clears the preceding attempt's evidence while that invocation settles with its own evidence. Only the final failure commits one canonical `failure_observed` core and one `failureId` before the terminal fact. A successful retry produces no final failure or identity, repeated settlement reuses the identity, and a later distinct failure receives a new one.
+
+Tool failures, provider failures and Workflow writeback receipts remain separate facts and presentation axes. A recovered tool error stays in history without failing a later valid result. When a provider succeeds and Workflow writeback fails, the Skill Run keeps its successful provider outcome and shows the writeback failure independently without replacing the provider outcome or inventing a provider failure identity.
+
+Conversation, Skill Run, transcript status and Dashboard Built-in Agent views consume the same explanation. Failure-only updates stay within the affected owned projection or details region and preserve unrelated managed-region DOM identity, transcript pagination, filters and scroll state. Canonical failure evidence does not widen Runtime Audit attributes; audit continues to record only failure identity and location/correlation.
+
+Normal-mode acceptance covers Zotero 7, 9 and 10 without Diagnostic Mode and without Node-only APIs. Diagnostic Mode only widens structural audit admission and is not a prerequisite for user-visible failure explanation.
 
 ## Runtime audit contract
 
