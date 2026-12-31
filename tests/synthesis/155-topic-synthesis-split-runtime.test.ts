@@ -595,9 +595,9 @@ if (command === "synthesis topic get-context") {
   fs.mkdirSync(viewRoot, { recursive: true });
   const manifest = { exported_by: "paper_artifacts.export_filtered", papers: refs.map((paper_ref) => {
     const safe = paper_ref.replace(/[^A-Za-z0-9._-]/g, "_");
-    const digest = path.join("runtime", "payloads", "artifacts", safe + "-digest.md");
-    const references = path.join("runtime", "payloads", "artifacts", safe + "-references.json");
-    const citation = path.join("runtime", "payloads", "artifacts", safe + "-citation-analysis.json");
+    const digest = path.posix.join("runtime", "payloads", "artifacts", safe + "-digest.md");
+    const references = path.posix.join("runtime", "payloads", "artifacts", safe + "-references.json");
+    const citation = path.posix.join("runtime", "payloads", "artifacts", safe + "-citation-analysis.json");
     fs.writeFileSync(path.join(process.cwd(), digest), "# Digest\n\n## Contribution\n\n" + paper_ref + " digest section one.\n\n## Method\n\nFiltered digest method evidence.\n");
     fs.writeFileSync(path.join(process.cwd(), references), JSON.stringify({ references: [
       { id: "ref-" + safe, year: 2024, authors: ["Author One", "Author Two"], title: "External citation signal for " + paper_ref }
