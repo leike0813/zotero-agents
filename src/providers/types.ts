@@ -53,6 +53,8 @@ export type ProviderProgressEvent =
     };
 
 export type ProviderOrchestrationContext = {
+  prepareWorkflowExecution?: (requestId: string) => Promise<string>;
+  requireSkillRunnerWorkflowDelivery?: boolean;
   /** Workflow execution ceiling; a builtin-pi run may only lower its active budget. */
   executionBudgetMs?: number;
   workflowId?: string;

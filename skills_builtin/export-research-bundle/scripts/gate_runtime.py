@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 from stage_runtime import (
-    ExternalActionRequired,
     connect,
     current_stage,
     get_meta,
@@ -88,14 +87,12 @@ def instruction(db_path: str, input_path: str | None) -> dict:
     if not db.exists():
         stage = "stage_00_runtime_setup"
         final_output = None
-        pending_delivery = {}
         discovery_summary = {}
     else:
         conn = connect(db)
         try:
             stage = current_stage(conn)
             final_output = get_meta(conn, "final_output", None)
-            pending_delivery = get_meta(conn, "pending_delivery", {})
             discovery_summary = get_meta(conn, "discovery_summary", {})
             packet_path = next_assessment_packet(conn) if stage == "stage_50_paper_assessment" else ""
         finally:
@@ -117,19 +114,6 @@ def instruction(db_path: str, input_path: str | None) -> dict:
             "output": final_output,
         }
     contract = STAGE_CONTRACT[stage]
-    if pending_delivery and stage == "stage_40_evidence_prepare":
-        return {
-            **base,
-            "stage": stage,
-            "stage_kind": "command",
-            "status": "external_action_required",
-            "needs_payload": False,
-            "next_action": "complete_bridge_download",
-            "task": pending_delivery.get("message"),
-            "required_reads": [pending_delivery.get("delivery_path")],
-            "blockers": [pending_delivery],
-            "command": script_command(str(db), input_path, "run"),
-        }
     result = {
         **base,
         "stage": stage,
@@ -185,9 +169,6 @@ def main() -> int:
                 raise ValueError("--payload is required for --action submit")
             json_print(submit_current_payload_stage(args.db, args.payload, args.input))
         return 0
-    except ExternalActionRequired as exc:
-        json_print({"error": {"code": "external_action_required", "message": str(exc)}, "gate": instruction(args.db, args.input)})
-        return 3
     except Exception as exc:  # noqa: BLE001
         json_print({"error": {"code": "research_bundle_runtime_failed", "message": str(exc)}, "db_path": Path(args.db).resolve().as_posix()})
         return 2

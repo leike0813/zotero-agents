@@ -3,6 +3,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { openRunResultBundleReader } from "../../src/modules/workflowExecution/bundleIO";
+import {
+  cleanupUnclaimedWorkflowBundles,
+  disposeWorkflowSubmissionBundle,
+  stageWorkflowSubmissionBundle,
+} from "../../src/modules/workflowExecution/managedSubmissionBundle";
 import { withRuntimeTemporaryCleanup } from "../../src/modules/runtimePersistence";
 import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
 import { createStoreZipBytes } from "../../src/modules/zipStore";
@@ -76,6 +81,61 @@ function installFailingRemoval(
 
 function assertCleanupDiagnostic(requestId: string) {
   assert.isAtLeast(listRuntimeLogs({ requestId, levels: ["warn"] }).length, 1);
+}
+
+async function writeWorkflowSubmissionBundle(
+  root: string,
+  result: unknown,
+  manifest: unknown = { namespace: "workflow-test", version: 1 },
+) {
+  const namespace = "workflow-test";
+  const resultPath = path.join(root, "result", namespace, "result.json");
+  const manifestPath = path.join(root, "bundle", namespace, "manifest.json");
+  await fs.mkdir(path.dirname(resultPath), { recursive: true });
+  await fs.mkdir(path.dirname(manifestPath), { recursive: true });
+  await fs.writeFile(
+    resultPath,
+    typeof result === "string" ? result : JSON.stringify(result),
+    "utf8",
+  );
+  await fs.writeFile(manifestPath, JSON.stringify(manifest), "utf8");
+  return `result/${namespace}/result.json`;
+}
+
+async function expectRejected(work: () => Promise<unknown>) {
+  try {
+    await work();
+  } catch (error) {
+    return error;
+  }
+  assert.fail("expected operation to reject");
+}
+
+function mutateZipTimestamps(bytes: Uint8Array) {
+  const output = bytes.slice();
+  const view = new DataView(
+    output.buffer,
+    output.byteOffset,
+    output.byteLength,
+  );
+  let cursor = 0;
+  while (cursor + 4 <= output.byteLength) {
+    if (
+      view.getUint32(cursor, true) === 0x04034b50 &&
+      cursor + 14 <= output.byteLength
+    ) {
+      view.setUint16(cursor + 10, 0x1234, true);
+      view.setUint16(cursor + 12, 0x5678, true);
+    } else if (
+      view.getUint32(cursor, true) === 0x02014b50 &&
+      cursor + 16 <= output.byteLength
+    ) {
+      view.setUint16(cursor + 12, 0x1234, true);
+      view.setUint16(cursor + 14, 0x5678, true);
+    }
+    cursor += 1;
+  }
+  return output;
 }
 
 describe("workflow run result bundle reader", function () {
@@ -366,6 +426,215 @@ describe("workflow run result bundle reader", function () {
       if (extractedRoot) {
         await fs.rm(extractedRoot, { recursive: true, force: true });
       }
+    }
+  });
+});
+
+describe("managed workflow submission bundle", function () {
+  let previousRuntimeRoot: string | undefined;
+  let runtimeRoot: string;
+
+  beforeEach(async function () {
+    previousRuntimeRoot = process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
+    runtimeRoot = await fs.mkdtemp(
+      path.join(os.tmpdir(), "zs-managed-submission-runtime-"),
+    );
+    process.env.ZOTERO_SKILLS_RUNTIME_ROOT = runtimeRoot;
+  });
+
+  afterEach(async function () {
+    if (previousRuntimeRoot === undefined) {
+      delete process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
+    } else {
+      process.env.ZOTERO_SKILLS_RUNTIME_ROOT = previousRuntimeRoot;
+    }
+    await fs.rm(runtimeRoot, { recursive: true, force: true });
+  });
+
+  it("copies only declared Pi artifacts and protects the result envelope", async function () {
+    const source = await mkTempRoot();
+    const resultPath = "result/pi/result.json";
+    const stage = (artifacts: string[]) =>
+      stageWorkflowSubmissionBundle(
+        {
+          inlineJson: JSON.stringify({ answer: 42 }),
+          workspace: { root: source, artifacts },
+        },
+        resultPath,
+      );
+    try {
+      await fs.mkdir(path.join(source, "artifacts"));
+      await fs.writeFile(path.join(source, "artifacts/report.md"), "report");
+      await fs.writeFile(path.join(source, "private.txt"), "private");
+      const staged = await stage(["artifacts/report.md"]);
+      try {
+        assert.equal(
+          await fs.readFile(
+            path.join(staged.path, "artifacts/report.md"),
+            "utf8",
+          ),
+          "report",
+        );
+        await assertPathMissing(path.join(staged.path, "private.txt"));
+      } finally {
+        await staged.dispose();
+      }
+      for (const unsafe of ["../private.txt", resultPath])
+        await expectRejected(() => stage([unsafe]));
+    } finally {
+      await fs.rm(source, { recursive: true, force: true });
+    }
+  });
+
+  it("takes directory custody before the source disappears and disposes only its owned root", async function () {
+    const source = await mkTempRoot();
+    try {
+      const resultJsonPath = await writeWorkflowSubmissionBundle(source, {
+        status: "ok",
+        values: [3, 2, 1],
+      });
+      const staged = await stageWorkflowSubmissionBundle(
+        source,
+        resultJsonPath,
+      );
+      const stagedRoot = path.dirname(staged.path);
+      try {
+        await fs.rm(source, { recursive: true, force: true });
+        assert.deepEqual(
+          JSON.parse(
+            await fs.readFile(
+              path.join(staged.path, ...resultJsonPath.split("/")),
+              "utf8",
+            ),
+          ),
+          { status: "ok", values: [3, 2, 1] },
+        );
+        assert.deepEqual(
+          JSON.parse(
+            await fs.readFile(
+              path.join(staged.path, "bundle/workflow-test/manifest.json"),
+              "utf8",
+            ),
+          ),
+          { namespace: "workflow-test", version: 1 },
+        );
+      } finally {
+        await staged.dispose();
+      }
+      await assertPathMissing(stagedRoot);
+      await staged.dispose();
+      await assertPathMissing(stagedRoot);
+    } finally {
+      await fs.rm(source, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans abandoned reservations while protecting claimed and current submissions", async function () {
+    const current = await stageWorkflowSubmissionBundle(
+      { inlineJson: "{}" },
+      "result/unit/result.json",
+    );
+    const root = path.dirname(path.dirname(current.path));
+    const claimed = path.join(root, ".zs-1-1", "bundle");
+    const abandoned = path.join(root, ".zs-2-2", "bundle");
+    for (const dir of [claimed, abandoned])
+      await fs.mkdir(dir, { recursive: true });
+    await cleanupUnclaimedWorkflowBundles(Date.now(), new Set([claimed]));
+    assert.isTrue(await pathExists(current.path));
+    assert.isTrue(await pathExists(claimed));
+    await assertPathMissing(path.dirname(abandoned));
+  });
+
+  it("derives one identity from canonical result JSON and stable relative file content", async function () {
+    const firstRoot = await mkTempRoot();
+    const secondRoot = await mkTempRoot();
+    try {
+      const firstResultPath = await writeWorkflowSubmissionBundle(
+        firstRoot,
+        '{"status":"ok","details":{"count":2,"nested":{"b":true,"a":false}}}',
+        { version: 1, namespace: "workflow-test" },
+      );
+      const secondResultPath = await writeWorkflowSubmissionBundle(
+        secondRoot,
+        ' { "details": { "nested": { "a": false, "b": true }, "count": 2 }, "status": "ok" } ',
+        { namespace: "workflow-test", version: 1 },
+      );
+
+      const first = await stageWorkflowSubmissionBundle(
+        firstRoot,
+        firstResultPath,
+      );
+      const second = await stageWorkflowSubmissionBundle(
+        secondRoot,
+        secondResultPath,
+      );
+      try {
+        assert.equal(first.identity, second.identity);
+        await fs.writeFile(
+          path.join(secondRoot, "report.md"),
+          "Different result material",
+        );
+        const changed = await stageWorkflowSubmissionBundle(
+          secondRoot,
+          secondResultPath,
+        );
+        try {
+          assert.notEqual(changed.identity, first.identity);
+        } finally {
+          await changed.dispose();
+        }
+        await writeWorkflowSubmissionBundle(
+          secondRoot,
+          {},
+          {
+            files: [{ path: "report.md", size: 0, sha256: "0".repeat(64) }],
+          },
+        );
+        const invalid = await expectRejected(() =>
+          stageWorkflowSubmissionBundle(secondRoot, secondResultPath),
+        );
+        assert.propertyVal(invalid, "code", "invalid_bundle");
+      } finally {
+        await first.dispose();
+        await second.dispose();
+      }
+    } finally {
+      await fs.rm(firstRoot, { recursive: true, force: true });
+      await fs.rm(secondRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves identity across directory and repacked ZIP delivery", async function () {
+    const resultPath = await writeWorkflowSubmissionBundle(runtimeRoot, {
+      value: 3,
+    });
+    const manifestPath = "bundle/workflow-test/manifest.json";
+    const source = await mkTempRoot();
+    try {
+      await writeWorkflowSubmissionBundle(source, { value: 3 });
+      const entries = await Promise.all(
+        [resultPath, manifestPath].map(async (name) => ({
+          name,
+          bytes: await fs.readFile(path.join(runtimeRoot, name)),
+        })),
+      );
+      const zip = path.join(runtimeRoot, "submitted.zip");
+      await fs.writeFile(
+        zip,
+        mutateZipTimestamps(createStoreZipBytes(entries)),
+      );
+      const directory = await stageWorkflowSubmissionBundle(source, resultPath);
+      const archive = await stageWorkflowSubmissionBundle(zip, resultPath);
+      try {
+        assert.equal(archive.identity, directory.identity);
+      } finally {
+        await archive.dispose();
+        await directory.dispose();
+      }
+      await expectRejected(() => disposeWorkflowSubmissionBundle(source));
+      assert.isTrue(await pathExists(source));
+    } finally {
+      await fs.rm(source, { recursive: true, force: true });
     }
   });
 });

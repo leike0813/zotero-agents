@@ -48,6 +48,17 @@ describe("Host Bridge CLI ACP Chat profile scope", function () {
 
     const profile = JSON.parse(await fs.readFile(second.profilePath, "utf8"));
     assert.strictEqual(first.profilePath, second.profilePath);
+    assert.isTrue(first.taskRestAvailable);
+    assert.isFalse(first.available);
+    assert.equal(
+      first.env.ZOTERO_BRIDGE_ENDPOINT,
+      "http://127.0.0.1:26570/bridge/v2",
+    );
+    assert.notEqual(first.env.ZOTERO_BRIDGE_TOKEN, "secret-token");
+    assert.notEqual(
+      first.env.ZOTERO_BRIDGE_TOKEN,
+      second.env.ZOTERO_BRIDGE_TOKEN,
+    );
     assert.notProperty(profile, "scope");
     assert.deepEqual(JSON.parse(first.env.ZOTERO_BRIDGE_SCOPE), {
       kind: "acp-chat",
@@ -60,5 +71,7 @@ describe("Host Bridge CLI ACP Chat profile scope", function () {
       runId: "chat-conversation-2",
     });
     assert.notInclude(JSON.stringify(profile), "secret-token");
+    await first.revokeTaskCredential?.();
+    await second.revokeTaskCredential?.();
   });
 });

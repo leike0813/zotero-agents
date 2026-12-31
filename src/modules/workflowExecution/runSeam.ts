@@ -58,7 +58,7 @@ import {
 } from "../skillRunner/run/skillRunnerRunSettlement";
 import { resolveSkillRunnerSkillDisplay } from "../skillRunner/run/skillRunnerSubmissionContext";
 import {
-  buildSkillRunnerSingleRunKey,
+  skillRunnerWorkflowRunKey,
   getSkillRunnerRunProjection,
   getSkillRunnerRunRecord,
   registerSkillRunnerSkillDisplaySnapshot,
@@ -74,6 +74,13 @@ import {
   settleAcpRuntimeSemanticTraceOpenRequests,
 } from "../acp/diagnostics/acpRuntimeSemanticTraceRecorder";
 import { selectAcpSkillRun } from "../acp/skillRun/acpSkillRunWorkspaceSelection";
+import {
+  getHostBridgeToken,
+  issueHostBridgeTaskCredential,
+  isHostBridgeTaskCredentialBound,
+  revokeHostBridgeTaskCredential,
+  revokeHostBridgeTaskCredentialsForOwner,
+} from "../hostBridge/server/hostBridgeAuth";
 
 export type RunSeamDeps = {
   getPiSkillRunCoordinator?: typeof import("../piSkillRun").getPiSkillRunCoordinator;
@@ -174,6 +181,20 @@ function normalizeText(value: unknown) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function taskScopeFromRequest(request: unknown) {
+  if (!isRecord(request)) return null;
+  const options = isRecord(request.runtime_options)
+    ? request.runtime_options
+    : {};
+  const env = isRecord(options.env) ? options.env : {};
+  try {
+    const scope = JSON.parse(String(env.ZOTERO_BRIDGE_SCOPE || ""));
+    return isRecord(scope) && scope.kind === "skillrunner-run" ? scope : null;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeSequenceStepIndex(value: unknown) {
@@ -372,6 +393,7 @@ export function runWorkflowExecutionSeam(
     .toString(36)
     .slice(2, 10)}`;
   const workflowLabel = localizeWorkflowLabel(args.prepared.workflow);
+  const taskCredentialOwnerIds = new Set<string>();
   registerSkillRunnerSkillDisplaySnapshot(args.prepared.skillDisplayById);
   const dispatchConcurrency = resolveWorkflowDispatchConcurrency({
     providerId: args.prepared.executionContext.providerId,
@@ -418,42 +440,138 @@ export function runWorkflowExecutionSeam(
     const declaration =
       args.prepared.workflow.manifest.execution?.zoteroHostAccess;
     if (
-      dispatch.backend.type === "builtin-pi" &&
+      dispatch.backend.type === BUILTIN_PI_BACKEND_TYPE &&
       declaration?.acquisition &&
       declaration.required !== false
     ) {
-      return resolved.executeWithProvider({
-        ...dispatch,
-        workflowAcquisition: true,
-      });
+      dispatch = { ...dispatch, workflowAcquisition: true };
     }
     if (
-      dispatch.backend.type !== "skillrunner" ||
-      args.prepared.workflow.manifest.execution?.zoteroHostAccess
-        ?.acquisition !== true
+      (dispatch.backend.type === ACP_BACKEND_TYPE ||
+        dispatch.backend.type === BUILTIN_PI_BACKEND_TYPE) &&
+      [ACP_SKILL_RUN_REQUEST_KIND, "skillrunner.job.v1"].includes(
+        dispatch.requestKind,
+      )
     ) {
+      const context = dispatch.orchestrationContext;
+      const index = args.prepared.requests.indexOf(dispatch.request);
+      return resolved.executeWithProvider({
+        ...dispatch,
+        orchestrationContext: {
+          ...context,
+          prepareWorkflowExecution: async (requestId) => {
+            const {
+              prepareManagedAcpWorkflowExecution,
+              prepareManagedPiWorkflowExecution,
+            } =
+              await import("../hostBridge/workflow/hostBridgeWorkflowControl");
+            const prepare =
+              dispatch.backend.type === BUILTIN_PI_BACKEND_TYPE
+                ? prepareManagedPiWorkflowExecution
+                : prepareManagedAcpWorkflowExecution;
+            return prepare({
+              requestId,
+              workflow: args.prepared.workflow,
+              request: dispatch.request,
+              selectionContext: args.prepared.unit.selectionContext,
+              stepId: context?.sequenceStepId,
+              aggregateChild: !!args.prepared.preflight?.aggregates.some(
+                (aggregate) => aggregate.requestIndexes.includes(index),
+              ),
+            });
+          },
+        },
+      });
+    }
+    if (dispatch.backend.type !== "skillrunner") {
       return resolved.executeWithProvider(dispatch);
     }
-    const ownerId = buildSkillRunnerSingleRunKey(
-      dispatch.orchestrationContext || {},
-    );
-    const grantId = issueAcquisitionGrantForTask("skillrunner-run", ownerId);
+    const context = dispatch.orchestrationContext || {};
+    const sequenceStepId = context.sequenceStepId;
+    const sequenceDispatch = !!sequenceStepId;
+    const ownerId = skillRunnerWorkflowRunKey(context);
     const original = isRecord(dispatch.request) ? dispatch.request : {};
+    if (original.kind === "skillrunner.job.v1" && ownerId) {
+      const index = args.prepared.requests.indexOf(dispatch.request);
+      dispatch = {
+        ...dispatch,
+        orchestrationContext: {
+          ...context,
+          prepareWorkflowExecution: async (runKey) => {
+            if (runKey !== ownerId)
+              throw new Error("SkillRunner workflow owner mismatch");
+            const { prepareManagedSkillRunnerWorkflowExecution } =
+              await import("../hostBridge/workflow/hostBridgeWorkflowControl");
+            return prepareManagedSkillRunnerWorkflowExecution({
+              workflow: args.prepared.workflow,
+              request: original,
+              runKey,
+              stepId: sequenceStepId,
+              selectionContext: args.prepared.unit.selectionContext,
+              aggregateChild: !!args.prepared.preflight?.aggregates.some((a) =>
+                a.requestIndexes.includes(index),
+              ),
+            });
+          },
+        },
+      };
+    }
     const options = isRecord(original.runtime_options)
       ? original.runtime_options
       : {};
-    const env = isRecord(options.env) ? options.env : {};
+    const env = isRecord(options.env) ? { ...options.env } : {};
+    const initialScope = taskScopeFromRequest(original);
+    const endpoint = normalizeText(env.ZOTERO_BRIDGE_ENDPOINT);
+    const initialToken = normalizeText(env.ZOTERO_BRIDGE_TOKEN);
+    const manifestAuthorizesHostAccess =
+      args.prepared.workflow.manifest.execution?.zoteroHostAccess?.required ===
+      true;
+    if (
+      !manifestAuthorizesHostAccess ||
+      !ownerId ||
+      !initialScope ||
+      !endpoint ||
+      !initialToken ||
+      !(await isHostBridgeTaskCredentialBound(
+        initialToken,
+        initialScope,
+        getHostBridgeToken(),
+      ))
+    ) {
+      return resolved.executeWithProvider(dispatch);
+    }
+    const acquisition =
+      args.prepared.workflow.manifest.execution?.zoteroHostAccess
+        ?.acquisition === true;
+    const grantId = acquisition
+      ? issueAcquisitionGrantForTask("skillrunner-run", ownerId)
+      : undefined;
+    const finalScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: ownerId,
+      ...(grantId ? { acquisitionGrantId: grantId } : {}),
+    };
+    try {
+      const taskToken = await issueHostBridgeTaskCredential(
+        finalScope,
+        endpoint,
+        getHostBridgeToken(),
+      );
+      if (!sequenceDispatch) await revokeHostBridgeTaskCredential(initialToken);
+      env.ZOTERO_BRIDGE_TOKEN = taskToken;
+      taskCredentialOwnerIds.add(ownerId);
+    } catch (error) {
+      if (grantId) revokeAcquisitionGrant(grantId);
+      revokeHostBridgeTaskCredentialsForOwner("skillrunner-run", ownerId);
+      throw error;
+    }
     const request = {
       ...original,
       runtime_options: {
         ...options,
         env: {
           ...env,
-          ZOTERO_BRIDGE_SCOPE: JSON.stringify({
-            kind: "skillrunner-run",
-            frontendScopeId: ownerId,
-            acquisitionGrantId: grantId,
-          }),
+          ZOTERO_BRIDGE_SCOPE: JSON.stringify(finalScope),
         },
       },
     };
@@ -461,8 +579,10 @@ export function runWorkflowExecutionSeam(
       return await resolved.executeWithProvider({ ...dispatch, request });
     } catch (error) {
       // A disconnected foreground call can leave an accepted backend task running.
-      if (!getSkillRunnerRunRecord(ownerId)?.requestId)
-        revokeAcquisitionGrant(grantId);
+      if (ownerId && !getSkillRunnerRunRecord(ownerId)?.requestId) {
+        if (grantId) revokeAcquisitionGrant(grantId);
+        revokeHostBridgeTaskCredentialsForOwner("skillrunner-run", ownerId);
+      }
       throw error;
     }
   };
@@ -587,7 +707,8 @@ export function runWorkflowExecutionSeam(
         providerOptions: {
           ...(args.prepared.executionContext.providerOptions || {}),
           ...(args.prepared.executionContext.sourceWindow &&
-          args.prepared.executionContext.backend.type === "builtin-pi"
+          args.prepared.executionContext.backend.type ===
+            BUILTIN_PI_BACKEND_TYPE
             ? { originWindow: args.prepared.executionContext.sourceWindow }
             : {}),
         },
@@ -611,7 +732,11 @@ export function runWorkflowExecutionSeam(
       const result = await execute();
       outcome = {
         state:
-          result.status === "deferred" ? result.backendStatus : result.status,
+          result.status === "deferred"
+            ? result.detachReason === "workspace_dependency"
+              ? "running"
+              : result.backendStatus
+            : result.status,
         result,
         error:
           result.status === "failed" || result.status === "canceled"
@@ -920,6 +1045,35 @@ export function runWorkflowExecutionSeam(
     idlePromise,
     submissionLineage: args.submissionLineage,
     resolveTerminal: resolved.resolveWorkflowJobTerminalResolution,
+  }).then(async () => {
+    if (
+      args.prepared.executionContext.providerId === "skillrunner" &&
+      args.prepared.workflow.manifest.execution?.zoteroHostAccess?.required ===
+        true
+    ) {
+      for (const request of args.prepared.requests) {
+        const scope = taskScopeFromRequest(request);
+        if (!scope || !isRecord(request)) continue;
+        const options = isRecord(request.runtime_options)
+          ? request.runtime_options
+          : {};
+        const env = isRecord(options.env) ? options.env : {};
+        const token = normalizeText(env.ZOTERO_BRIDGE_TOKEN);
+        if (
+          token &&
+          (await isHostBridgeTaskCredentialBound(
+            token,
+            scope,
+            getHostBridgeToken(),
+          ))
+        ) {
+          await revokeHostBridgeTaskCredential(token);
+        }
+      }
+    }
+    for (const ownerId of taskCredentialOwnerIds) {
+      revokeHostBridgeTaskCredentialsForOwner("skillrunner-run", ownerId);
+    }
   });
 
   return {

@@ -146,6 +146,7 @@ description: 路由并协调有界的 Zotero 库研究任务。当请求跨越�
 - 不要在任务结果中暴露凭据、bearer token、本地数据库路径或私有附件内容。
 - 不要把 workflow 终止当作期望的 Products、artifacts、item 变更或 synthesis 状态存在的证据。
 - 不要在需要 file handle、Product ID、workflow artifact、Zotero ref 或 run handle 的位置传入本地路径。
+- 收到带执行引用、范围明确的研究任务时，先领取指定步骤，再解读研究请求。核对文献库范围、输入版本、所需 Skill 和预期制品。选区或预期操作超出当前请求时，暂停并请用户决定。报告交付时引用 Host 提交回执，说明用户仍需处理的事项。
 - 不要通过 Zotero 托管的运行平面监控自管的 `agentRunId`，或把 `workflowRunId` 用于 agent apply-back。
 - 不要把 `submissionId`、`queueId` 和 `workflowRunId` 视为别名。原生的排队提交通过其提交投影监控；只有具备真实 run handle 的已准入单元才进入 Zotero 托管运行平面。
 - 不要创建由协调者拥有的 workflow 队列、保留表、重放循环或无人值守的批处理调度器。协调者可对当前已授权的提交选择一个明确有界的并发值，而 Zotero 拥有 pending 单元排序、准入和 pending 取消。

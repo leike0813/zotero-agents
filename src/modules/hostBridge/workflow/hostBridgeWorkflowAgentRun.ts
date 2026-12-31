@@ -1,4 +1,10 @@
 import { getBaseName, joinPath } from "../../../utils/path";
+import { WORKFLOW_ARCHIVE_LIMITS } from "../../../workflows/archive";
+import {
+  collectRuntimeFileSourceBytes,
+  RUNTIME_FILE_TRANSFER_POLICY,
+} from "../../runtimeFileTransfer";
+import { workflowFilePrefix } from "./hostBridgeWorkflowFiles";
 import type {
   LoadedWorkflow,
   PortableItemRef,
@@ -23,7 +29,10 @@ import {
 } from "../../runtimePersistence";
 import { registerHostBridgeExportFile } from "../../runtimeFileRegistry";
 import { sha256PrefixedHex } from "../../../utils/sha256";
-import { scanPluginSkillRegistry } from "../../workflow/catalog/pluginSkillRegistry";
+import {
+  scanPluginSkillRegistry,
+  type PluginSkillRegistrySnapshot,
+} from "../../workflow/catalog/pluginSkillRegistry";
 import { createStoreZipBytes, type StoreZipEntry } from "../../zipStore";
 import { localizeWorkflowLabel } from "../../../workflows/localization";
 import {
@@ -78,6 +87,7 @@ export type HostBridgeWorkflowAgentRunResult = {
 
 export type HostBridgeWorkflowAgentRunRequestView = {
   agentRequestId: string;
+  executionRef?: string;
   requestIndex: number;
   taskName?: string;
   requestKind?: string;
@@ -107,8 +117,11 @@ export type HostBridgeWorkflowAgentRunSelectedFile = {
 type SelectedFile = HostBridgeWorkflowAgentRunSelectedFile;
 
 export type HostBridgeWorkflowAgentRunBundleFile = {
+  size?: number;
+  agentRequestId?: string;
   sourcePath: string;
   bundlePath: string;
+  sha256?: string;
 };
 
 export type HostBridgeWorkflowAgentRunPreparedHandoff = {
@@ -240,10 +253,16 @@ async function projectAgentRunRequest(args: {
   >();
   const requestValue = args.request.request as {
     kind?: string;
+    input?: Record<string, unknown>;
     upload_files?: Array<{ path: string }>;
     steps?: Array<{ input?: Record<string, unknown>; binary_from?: string }>;
   };
   const inputFiles = [...(requestValue.upload_files || [])];
+  if (requestValue.kind === "acp.skill.run.v1") {
+    inputFiles.push(
+      ...buildSkillRunnerUploadMapping(requestValue.input || {}).upload_files,
+    );
+  }
   for (const step of requestValue.steps || []) {
     if (requestValue.kind === "skillrunner.sequence.v1") {
       inputFiles.push(
@@ -297,6 +316,7 @@ async function projectAgentRunRequest(args: {
       );
     }
     const bundleFile: HostBridgeWorkflowAgentRunBundleFile = {
+      agentRequestId: args.request.agentRequestId,
       sourcePath: value,
       bundlePath: buildGeneratedBundlePath(args.request, path, value),
     };
@@ -492,6 +512,7 @@ function requestViews(
 ): HostBridgeWorkflowAgentRunRequestView[] {
   return preparedRequests.map((request) => ({
     agentRequestId: request.agentRequestId,
+    executionRef: request.executionRef,
     requestIndex: request.requestIndex,
     ...(request.taskName ? { taskName: request.taskName } : {}),
     ...(request.requestKind ? { requestKind: request.requestKind } : {}),
@@ -502,8 +523,19 @@ function requestViews(
   }));
 }
 
-function buildOutputContract(request: HostBridgeAgentRunPreparedRequest) {
+export function buildOutputContract(
+  request: HostBridgeAgentRunPreparedRequest,
+  runId: string,
+  files: HostBridgeWorkflowAgentRunBundleFile[],
+) {
+  const base =
+    workflowFilePrefix +
+    encodeURIComponent(runId) +
+    "/" +
+    encodeURIComponent(request.agentRequestId);
   return {
+    executionRef: request.executionRef,
+    binding: request.definitionBinding,
     schema: "zotero-bridge.agent-run.output-contract.v1",
     agentRequestId: request.agentRequestId,
     requestIndex: request.requestIndex,
@@ -511,7 +543,21 @@ function buildOutputContract(request: HostBridgeAgentRunPreparedRequest) {
     resultJsonPath: request.resultJsonPath,
     bundlePath: request.bundlePath,
     expectedBundleManifestPath: `bundle/${request.namespace}/manifest.json`,
-    acceptedBundleKinds: ["local_path"],
+    acceptedBundleKinds: ["local_path", "managed_file"],
+    fileChannel: {
+      inputs: request.definitionBinding?.inputs.map((input, index) => ({
+        ...input,
+        size: files.find((file) => file.bundlePath === input.path)?.size,
+        url: base + "/inputs/" + index,
+      })),
+      uploadTemplate: base + "/uploads/{sha256Hex}.{json|zip}",
+      uploadMethod: "PUT",
+      receiptMethod: "GET",
+      limits: {
+        ...WORKFLOW_ARCHIVE_LIMITS,
+        ...RUNTIME_FILE_TRANSFER_POLICY,
+      },
+    },
   };
 }
 
@@ -535,6 +581,9 @@ function buildApplyBackInstructions(args: {
     "Finalize each request output using the bundled SkillRunner output-contract toolkit or an equivalent implementation of the same bundle contract.",
     "",
     "The host accepts finalized local bundle directories or zip files. Each bundle must contain the namespace and result path declared in the matching output contract.",
+    "For HTTP delivery, read the assigned request's output-contract.json. GET any missing fileChannel.inputs URL with the task connection and verify the listed size and SHA-256 before using its path.",
+    "Upload result JSON or the finalized ZIP with PUT, an exact Content-Length and its SHA-256 hex digest in fileChannel.uploadTemplate. If the reply is lost, GET the same URL to check the upload receipt.",
+    'Submit the receipt through the apply endpoint using results entries of the form { "agentRequestId": "...", "bundle": { "kind": "managed_file", "fileId": "..." } }. Keep the local result until the submission receipt confirms custody.',
     "",
     "Submit results with:",
     "",
@@ -543,12 +592,13 @@ function buildApplyBackInstructions(args: {
     exampleResults || "  --result <agentRequestId>=<bundlePath>",
     "```",
     "",
-    "Apply is one-shot. Host Bridge recalculates apply readiness and approval when this command is called.",
+    "Host Bridge checks apply readiness and approval before accepting the batch. Submitting the same results again returns the existing receipt. Changed results require a new authorized submission.",
     "",
   ].join("\n");
 }
 
 export async function buildHostBridgeWorkflowAgentRunHandoff(args: {
+  registry?: PluginSkillRegistrySnapshot;
   agentRunId: string;
   expiresAt: string;
   workflow: LoadedWorkflow;
@@ -616,7 +666,7 @@ export async function buildHostBridgeWorkflowAgentRunHandoff(args: {
       },
       {
         name: `agent-run/requests/${safeSegment(request.agentRequestId, "request")}/output-contract.json`,
-        text: `${JSON.stringify(buildOutputContract(request), null, 2)}\n`,
+        text: `${JSON.stringify(buildOutputContract(request, args.agentRunId, args.bundleFiles), null, 2)}\n`,
       },
     ]),
     {
@@ -644,7 +694,7 @@ export async function buildHostBridgeWorkflowAgentRunHandoff(args: {
     skipWorkflowManifest: true,
   });
 
-  const registry = await scanPluginSkillRegistry();
+  const registry = args.registry ?? (await scanPluginSkillRegistry());
   const notes: string[] = [];
   await addSkillRunnerOutputContractToolkitEntries({ entries, notes });
   for (const skillId of skillIds) {
@@ -660,10 +710,30 @@ export async function buildHostBridgeWorkflowAgentRunHandoff(args: {
     });
   }
 
+  let inlineRemaining = 768 * 1024;
   for (const file of args.bundleFiles) {
+    if (file.size === undefined || file.size > inlineRemaining) {
+      notes.push(
+        "Download " +
+          file.bundlePath +
+          " using the assigned request's fileChannel input.",
+      );
+      continue;
+    }
+    inlineRemaining -= file.size;
+    const bytes = await collectRuntimeFileSourceBytes({
+      path: file.sourcePath,
+      size: file.size,
+    });
+    if (file.sha256 && file.sha256 !== (await sha256PrefixedHex(bytes))) {
+      throw Object.assign(
+        new Error("Workflow input changed while preparing the handoff"),
+        { code: "conflict" },
+      );
+    }
     entries.push({
       name: file.bundlePath,
-      bytes: await readRuntimeBytes(file.sourcePath),
+      bytes,
     });
   }
 
@@ -673,7 +743,7 @@ export async function buildHostBridgeWorkflowAgentRunHandoff(args: {
   const bundlePath = joinPath(
     getRuntimePersistencePaths().tmpDir,
     "workflow-agent-run",
-    `${Date.now()}-${bundleName}`,
+    `${args.agentRunId}-${bundleName}`,
   );
   await writeRuntimeBytes(bundlePath, zipBytes);
   const descriptor = await registerHostBridgeExportFile({

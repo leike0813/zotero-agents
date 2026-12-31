@@ -53,6 +53,8 @@ pref("hostBridgeAdvertisedHost", "");
 pref("hostBridgeMasterTokenEncryptedJson", "");
 pref("hostBridgeMasterTokenMasked", "");
 pref("hostBridgeMasterTokenUpdatedAt", "");
+pref("hostBridgeTaskCredentialsJson", "{}");
+pref("hostBridgeExternalCredentialsJson", "{}");
 pref("hostBridgeMasterTokenKeyMaterial", "");
 pref("hostBridgeDisableWriteApproval", false);
 pref("hostBridgeCli.installPrompt.dismissedIdentity", "");

@@ -49,6 +49,8 @@ import { joinPath } from "../../../../src/utils/path";
 import { getPref, setPref } from "../../../../src/utils/prefs";
 import { resolveHostBridgeCliBinary } from "../../../../src/modules/hostBridge/cli/hostBridgeCliResolver";
 import { getHostBridgeToken } from "../../../../src/modules/hostBridge/server/hostBridgeAuth";
+import { materializeHostBridgeCliRunInjection } from "../../../../src/modules/hostBridge/cli/hostBridgeCliInjection";
+import { scanPluginSkillRegistry } from "../../../../src/modules/workflow/catalog/pluginSkillRegistry";
 import { ensureHostBridgeServer } from "../../../../src/modules/hostBridge/server/hostBridgeServer";
 import { createNativeSynthesisClientComposition } from "../../../../src/modules/synthesisClient/nativeComposition";
 import {
@@ -901,6 +903,50 @@ describe("System E2E sidecar recovery", function () {
           assert.equal(artifact.artifact_type, "digest");
           const content = await readRuntimeTextFile(joinPath(runRoot, artifact.content_file));
           assert.include(content, "Synthetic recovered export digest.");
+          const pythonRoot = joinPath(runRoot, "python");
+          const requestId = "sl01-materialize-" + paper.key;
+          let revokeTaskCredential: (() => void | Promise<void>) | undefined;
+          try {
+            const injection = await materializeHostBridgeCliRunInjection({
+              workspaceDir: pythonRoot,
+              requestId,
+              autoApproveWrites: false,
+              ensureServer: async () => bridge.details,
+              resolveCli: async () => ({
+                available: false,
+                code: "cli_binary_unavailable",
+                message: "CLI-free E2E",
+                checkedPaths: [],
+              }),
+            });
+            revokeTaskCredential = injection.revokeTaskCredential;
+            const skill = (await scanPluginSkillRegistry()).entriesById["literature-deep-reading"];
+            assert.exists(skill, "Installed deep-reading package");
+            const python = await executeOneShotSubprocess({
+              command: "uv",
+              args: ["run", "--isolated", "--no-project", "--offline", "--", "python", "-B", "-c", [
+                "import json, sys",
+                "from pathlib import Path",
+                "sys.path.insert(0, sys.argv[1])",
+                "from host_rest import call_host, materialize_export",
+                "root = Path.cwd()",
+                "data = call_host('paper_artifacts.export_filtered', json.loads(sys.argv[2]), run_root=root, operation_key='sl01-export')",
+                "result = materialize_export(root, data)",
+                "print(json.dumps(result['manifest_file']))",
+              ].join("\n"), joinPath(skill.sourceDir, "scripts"), JSON.stringify({ ...query, run_root: pythonRoot })],
+              cwd: pythonRoot,
+              environment: buildSubprocessEnvironment(injection.env),
+              timeoutMs: 160_000,
+            });
+            assert.equal(python.exitCode, 0, python.stderr);
+            const relative = JSON.parse(python.stdout.trim());
+            const downloaded = JSON.parse(await readRuntimeTextFile(joinPath(pythonRoot, relative)));
+            assert.deepEqual(downloaded.paper_refs, [paperRef(paper)]);
+            const local = await readRuntimeTextFile(joinPath(pythonRoot, downloaded.papers[0].artifacts[0].content_file));
+            assert.include(local, "Synthetic recovered export digest.");
+          } finally {
+            await revokeTaskCredential?.();
+          }
           exportVerified = true;
         } catch (error) {
           caseError = error instanceof Error ? error.message : String(error);

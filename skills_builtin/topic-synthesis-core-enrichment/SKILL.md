@@ -43,7 +43,7 @@ Topic Synthesis 是 Zotero 中的信息密集型 topic 知识窗口，也是 Int
 ## zotero-bridge CLI 使用说明
 
 Host Bridge CLI 的完整命令映射由内置 `zotero-bridge-cli` wrapper skill 维护。
-使用 Zotero host 能力前，先阅读该 wrapper skill，再从
+各阶段的 Python 脚本通过任务连接直接读取 Zotero。需要手动使用可选 CLI 时，先阅读该 wrapper skill，再从
 `references/command-catalog.md` 按意图选择命令，并只读取所选命令的
 `references/commands/<command-path>.md` 命令卡。
 

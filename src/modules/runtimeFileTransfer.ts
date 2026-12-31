@@ -1,15 +1,25 @@
 import { createSha256Accumulator } from "../utils/sha256";
+import {
+  createCancellationController,
+  type CancellationSignal,
+} from "../utils/wait";
 import { statRuntimePath, toRuntimeNativeFsPath } from "./runtimePersistence";
 
 export const RUNTIME_FILE_TRANSFER_POLICY = Object.freeze({
   chunkBytes: 0x8000,
   maxConcurrentTransfers: 1,
+  maxWaiters: 8,
+  queueTimeoutMs: 10_000,
+  idleTimeoutMs: 30_000,
+  totalTimeoutMs: 30 * 60_000,
 });
 
 export type RuntimeFileTransferSource = {
   path: string;
   size: number;
   sha256?: string;
+  deadline?: number;
+  signal?: CancellationSignal;
 };
 
 export type RuntimeFileDigest = {
@@ -71,14 +81,40 @@ function observeChunk(bytes: number, phase: "digest" | "copy") {
   }
 }
 
-async function acquireTransferSlot() {
+async function acquireTransferSlot(signal?: CancellationSignal) {
+  const busy = () =>
+    Object.assign(new Error("File channel busy"), { code: "transfer_busy" });
+  if (signal?.aborted) throw new Error("File transfer canceled");
   if (
     activeTransfers < RUNTIME_FILE_TRANSFER_POLICY.maxConcurrentTransfers &&
     transferWaiters.length === 0
   ) {
     activeTransfers += 1;
   } else {
-    await new Promise<void>((resolve) => transferWaiters.push(resolve));
+    if (transferWaiters.length >= RUNTIME_FILE_TRANSFER_POLICY.maxWaiters)
+      throw busy();
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
+      };
+      const start = () => {
+        cleanup();
+        resolve();
+      };
+      const cancel = () => {
+        const index = transferWaiters.indexOf(start);
+        if (index >= 0) transferWaiters.splice(index, 1);
+        cleanup();
+        reject(busy());
+      };
+      const timer = setTimeout(
+        cancel,
+        RUNTIME_FILE_TRANSFER_POLICY.queueTimeoutMs,
+      );
+      transferWaiters.push(start);
+      signal?.addEventListener("abort", cancel);
+    });
   }
   metrics.activeTransfers = activeTransfers;
   metrics.peakActiveTransfers = Math.max(
@@ -97,8 +133,11 @@ function releaseTransferSlot() {
   metrics.activeTransfers = activeTransfers;
 }
 
-async function withTransferSlot<T>(operation: () => Promise<T>): Promise<T> {
-  await acquireTransferSlot();
+export async function withTransferSlot<T>(
+  operation: () => Promise<T>,
+  signal?: CancellationSignal,
+): Promise<T> {
+  await acquireTransferSlot(signal);
   try {
     return await operation();
   } finally {
@@ -133,6 +172,57 @@ function createLocalFile(path: string, classes: any, interfaces: any) {
   const file = fileFactory.createInstance(nsIFile);
   file.initWithPath(toRuntimeNativeFsPath(path));
   return file;
+}
+
+let reservedDiskBytes = 0;
+
+export async function requireRuntimeTransferSpace(
+  directory: string,
+  peakBytes: number,
+) {
+  const { classes, interfaces } = runtimeComponents();
+  const native = createLocalFile(directory, classes, interfaces);
+  let free = native?.diskSpaceAvailable;
+  if (free == null && (globalThis as any).process?.versions?.node) {
+    const { statfs } = await dynamicImport("node:fs/promises");
+    const stat = await statfs(directory);
+    free = stat.bavail * stat.bsize;
+  }
+  if (
+    !Number.isFinite(free) ||
+    free < reservedDiskBytes + peakBytes + 1024 ** 3
+  )
+    throw Object.assign(
+      new Error("Insufficient disk space for file transfer"),
+      { code: "insufficient_space" },
+    );
+}
+
+export async function reserveRuntimeTransferSpace(
+  directory: string,
+  peakBytes: number,
+) {
+  let reserved = peakBytes;
+  reservedDiskBytes += reserved;
+  const release = () => {
+    reservedDiskBytes -= reserved;
+    reserved = 0;
+  };
+  try {
+    await requireRuntimeTransferSpace(directory, 0);
+    return {
+      async consumed(bytes: number) {
+        const used = Math.min(reserved, bytes);
+        reservedDiskBytes -= used;
+        reserved -= used;
+        await requireRuntimeTransferSpace(directory, 0);
+      },
+      release,
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
 async function statRuntimeFile(path: string) {
@@ -398,13 +488,21 @@ export async function digestRuntimeFileSource(
         { path: source.path },
       );
     }
-    let observed = 0;
+    let received = 0;
     const bytesRead = await readRuntimeFileChunks(source.path, (chunk) => {
-      observed += chunk.byteLength;
-      if (observed > source.size)
+      if (
+        source.signal?.aborted ||
+        (source.deadline && Date.now() >= source.deadline)
+      )
+        throw new RuntimeFileTransferError(
+          "runtime_file_transfer_failed",
+          "File verification canceled or timed out",
+        );
+      received += chunk.byteLength;
+      if (received > source.size)
         throw new RuntimeFileTransferError(
           "runtime_file_changed",
-          "Runtime file exceeded its declared size",
+          "File grew during verification",
         );
       observeChunk(chunk.byteLength, "digest");
       accumulator.update(chunk);
@@ -413,11 +511,12 @@ export async function digestRuntimeFileSource(
       bytesRead,
       sha256: `sha256:${accumulator.digestHex()}`,
     };
-  });
+  }, source.signal);
 }
 
 export async function verifyRuntimeFileSource(
   source: RuntimeFileTransferSource,
+  signal?: CancellationSignal,
 ) {
   const inspected = await inspectRuntimeFileSource(source.path, source.sha256);
   if (inspected.size !== source.size) {
@@ -432,7 +531,11 @@ export async function verifyRuntimeFileSource(
     );
   }
   if (!source.sha256) return inspected;
-  const digest = await digestRuntimeFileSource(inspected);
+  const digest = await digestRuntimeFileSource({
+    ...inspected,
+    deadline: source.deadline,
+    signal,
+  });
   if (digest.bytesRead !== source.size || digest.sha256 !== source.sha256) {
     throw new RuntimeFileTransferError(
       "runtime_file_changed",
@@ -576,6 +679,11 @@ function beginXpcFileCopy(args: {
   }
   return {
     completion,
+    bytesRead: () =>
+      Number(
+        fileInput?.QueryInterface?.(interfaces.nsISeekableStream)?.tell?.() ??
+          0,
+      ),
     abort() {
       if (settled || cancelRequested) return;
       cancelRequested = true;
@@ -602,6 +710,7 @@ function beginNodeFileCopy(args: {
   outputStream: any;
 }) {
   let aborted = false;
+  let copied = 0;
   const completion = readNodeFileChunks(args.source.path, (chunk) => {
     if (aborted) {
       throw new RuntimeFileTransferError(
@@ -611,11 +720,13 @@ function beginNodeFileCopy(args: {
     }
     observeChunk(chunk.byteLength, "copy");
     args.outputStream.write(chunk, chunk.byteLength);
+    copied += chunk.byteLength;
   }).then(() => {
     args.outputStream.close?.();
   });
   return {
     completion,
+    bytesRead: () => copied,
     abort() {
       aborted = true;
       args.outputStream.close?.();
@@ -628,10 +739,15 @@ export function beginRuntimeFileResponseTransfer(args: {
   source: RuntimeFileTransferSource;
   outputStream: any;
 }): RuntimeFileResponseTransfer {
-  let backend: RuntimeFileResponseTransfer | undefined;
-  let aborted = false;
+  let backend:
+    | (RuntimeFileResponseTransfer & { bytesRead: () => number })
+    | undefined;
+  const cancel = createCancellationController();
+  const deadline =
+    args.source.deadline ??
+    Date.now() + RUNTIME_FILE_TRANSFER_POLICY.totalTimeoutMs;
   const completion = withTransferSlot(async () => {
-    if (aborted) {
+    if (cancel.signal.aborted || Date.now() >= deadline) {
       throw new RuntimeFileTransferError(
         "runtime_file_transfer_failed",
         "Runtime file response was aborted before copy",
@@ -642,12 +758,36 @@ export function beginRuntimeFileResponseTransfer(args: {
     backend = classes?.["@mozilla.org/network/async-stream-copier;1"]
       ? beginXpcFileCopy(args)
       : beginNodeFileCopy(args);
-    await backend.completion;
-  });
+    let lastProgress = Date.now();
+    let lastBytes = 0;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      let position = lastBytes;
+      try {
+        position = backend!.bytesRead();
+      } catch {
+        /* Stream can close before its completion callback. */
+      }
+      if (position !== lastBytes) {
+        lastProgress = now;
+        lastBytes = position;
+      }
+      if (
+        now >= deadline ||
+        now - lastProgress >= RUNTIME_FILE_TRANSFER_POLICY.idleTimeoutMs
+      )
+        backend!.abort();
+    }, 1000);
+    try {
+      await backend.completion;
+    } finally {
+      clearInterval(timer);
+    }
+  }, cancel.signal);
   return {
     completion,
     abort() {
-      aborted = true;
+      cancel.abort();
       backend?.abort();
     },
   };

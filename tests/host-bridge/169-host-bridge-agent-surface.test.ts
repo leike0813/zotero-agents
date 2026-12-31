@@ -686,7 +686,7 @@ describe("Host Bridge agent surface contract", function () {
     });
     assert.strictEqual(
       commands.get("workflow agent-run")!.approvalContract.kind,
-      "none",
+      "conditional",
     );
     assert.include(
       commands

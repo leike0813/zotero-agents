@@ -13,6 +13,7 @@ import {
   SKILLRUNNER_INTERACTION_FILES_PROTOCOL,
   SKILLRUNNER_JOB_PROTOCOL,
   SKILLRUNNER_SEQUENCE_PROTOCOL,
+  SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL,
   type SkillRunnerBackendCapabilities,
   type SkillRunnerHandshakeProtocolSupport,
 } from "../../src/modules/skillRunner/connection/skillRunnerHandshakeProtocol";
@@ -24,6 +25,17 @@ import {
 import { SkillRunnerHttpError } from "../../src/providers/skillrunner/errors";
 import type { SkillRunnerManagementClient } from "../../src/providers/skillrunner/managementClient";
 import { SkillRunnerProvider } from "../../src/providers/skillrunner/provider";
+import type { Provider } from "../../src/providers/types";
+import {
+  applySkillRunnerRunEvent,
+  buildSkillRunnerRunKey,
+  resetSkillRunnerRunStoreForTests,
+} from "../../src/modules/skillRunner/run/skillRunnerRunStore";
+import { getHostBridgeToken } from "../../src/modules/hostBridge/server/hostBridgeAuth";
+import {
+  configureHostBridgeServerForTests,
+  resetHostBridgeServerForTests,
+} from "../../src/modules/hostBridge/server/hostBridgeServer";
 
 function backend(args?: Partial<BackendInstance>): BackendInstance {
   return {
@@ -377,7 +389,8 @@ describe("skillrunner handshake capabilities", function () {
       });
     }) as typeof fetch;
     try {
-      const provider = new SkillRunnerProvider();
+      const provider: Provider = new SkillRunnerProvider();
+      let prepareCalls = 0;
       const result = await provider.execute({
         requestKind: SKILLRUNNER_JOB_PROTOCOL,
         backend: backend({
@@ -391,10 +404,20 @@ describe("skillrunner handshake capabilities", function () {
           fetch_type: "result",
           input: {},
         },
+        orchestrationContext: {
+          workflowId: "legacy-workflow",
+          workflowRunId: "legacy-run",
+          jobId: "legacy-job",
+          prepareWorkflowExecution: async () => {
+            prepareCalls += 1;
+            return "must-not-prepare";
+          },
+        },
       });
 
       assert.equal(result.status, "succeeded");
       assert.equal(result.requestId, "job-1");
+      assert.equal(prepareCalls, 0);
       assert.deepEqual(
         calls.map((entry) => `${entry.method} ${new URL(entry.url).pathname}`),
         [
@@ -406,6 +429,170 @@ describe("skillrunner handshake capabilities", function () {
       );
     } finally {
       runtime.fetch = originalFetch;
+    }
+  });
+
+  it("submits workflow delivery jobs with run-scoped Host Bridge context", async function () {
+    const runtime = globalThis as { fetch?: typeof fetch };
+    const originalFetch = runtime.fetch;
+    const calls: Array<{ pathname: string; method: string; body?: any }> = [];
+    const backendId = "backend-provider-workflow-delivery";
+    const workflowRunId = "workflow-run-delivery";
+    const jobId = "workflow-job-delivery";
+    const runKey = buildSkillRunnerRunKey({ workflowRunId, jobId });
+    const executionRef = "host-execution-ref";
+    const token = getHostBridgeToken();
+    configureHostBridgeServerForTests({ token });
+    applySkillRunnerRunEvent({
+      type: "submit.local_created",
+      init: {
+        backendId,
+        workflowId: "delivery-workflow",
+        workflowRunId,
+        jobId,
+        taskName: "Workflow delivery",
+      },
+    });
+    runtime.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const pathname = new URL(String(input)).pathname;
+      const method = String(init?.method || "GET");
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ pathname, method, body });
+      if (pathname === "/v1/system/handshake") {
+        return new Response(
+          JSON.stringify({
+            schema: "zotero-agents.skillrunner-handshake.response.v1",
+            backend: { name: "Skill-Runner", version: "0.7.3" },
+            protocols: {
+              [SKILLRUNNER_JOB_PROTOCOL]: { supported: true },
+              [SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL]: { supported: true },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (pathname === "/v1/jobs" && method === "POST") {
+        return new Response(JSON.stringify({ request_id: "job-delivery" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (pathname === "/v1/jobs/job-delivery") {
+        return new Response(
+          JSON.stringify({
+            request_id: "job-delivery",
+            status: "waiting_user",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected route" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const provider: Provider = new SkillRunnerProvider();
+      const result = await provider.execute({
+        requestKind: SKILLRUNNER_JOB_PROTOCOL,
+        backend: backend({ id: backendId, baseUrl: "http://127.0.0.1:8034" }),
+        request: {
+          kind: SKILLRUNNER_JOB_PROTOCOL,
+          skill_id: "example",
+          skill_source: "installed",
+          input: {},
+          runtime_options: { execution_mode: "auto" },
+        },
+        orchestrationContext: {
+          workflowId: "delivery-workflow",
+          workflowRunId,
+          jobId,
+          prepareWorkflowExecution: async () => executionRef,
+        },
+      });
+
+      assert.equal(result.status, "deferred");
+      const post = calls.find(
+        (call) => call.pathname === "/v1/jobs" && call.method === "POST",
+      );
+      assert.exists(post);
+      assert.deepEqual(post!.body.runtime_options.workflow_delivery, {
+        protocol: SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL,
+        execution_ref: executionRef,
+      });
+      assert.equal(post!.body.runtime_options.no_cache, true);
+      assert.deepEqual(
+        JSON.parse(post!.body.runtime_options.env.ZOTERO_BRIDGE_SCOPE),
+        {
+          kind: "skillrunner-run",
+          frontendScopeId: runKey,
+        },
+      );
+      assert.notEqual(
+        post!.body.runtime_options.env.ZOTERO_BRIDGE_TOKEN,
+        token,
+      );
+      assert.deepEqual(
+        calls.map(({ pathname, method }) => `${method} ${pathname}`),
+        [
+          "POST /v1/system/handshake",
+          "POST /v1/jobs",
+          "GET /v1/jobs/job-delivery",
+        ],
+      );
+    } finally {
+      runtime.fetch = originalFetch;
+      resetSkillRunnerRunStoreForTests();
+      resetHostBridgeServerForTests();
+    }
+  });
+
+  it("rechecks delivery support before creating a managed successor", async function () {
+    const target = backend({ id: "delivery-downgrade" });
+    const advertised = (supported: boolean) => ({
+      [SKILLRUNNER_JOB_PROTOCOL]: { supported: true },
+      [SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL]: { supported },
+    });
+    await resolveSkillRunnerBackendCapabilities({
+      backend: target,
+      client: {
+        handshake: async () => remoteCapabilities(advertised(true)),
+      } as unknown as SkillRunnerManagementClient,
+    });
+
+    const originalFetch = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = async (input) => {
+      calls.push(new URL(String(input)).pathname);
+      return Response.json({
+        schema: "zotero-agents.skillrunner-handshake.response.v1",
+        protocols: advertised(false),
+      });
+    };
+    try {
+      const error = await new SkillRunnerProvider()
+        .execute({
+          requestKind: SKILLRUNNER_JOB_PROTOCOL,
+          backend: target,
+          request: {
+            kind: SKILLRUNNER_JOB_PROTOCOL,
+            skill_id: "example",
+            skill_source: "installed",
+            input: {},
+          },
+          orchestrationContext: {
+            requireSkillRunnerWorkflowDelivery: true,
+            prepareWorkflowExecution: async () => {
+              throw new Error("unexpected assignment");
+            },
+          },
+        })
+        .catch((caught) => caught);
+      assert.instanceOf(error, Error);
+      assert.include(error.message, SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL);
+      assert.deepEqual(calls, ["/v1/system/handshake"]);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 

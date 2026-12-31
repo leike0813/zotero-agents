@@ -86,17 +86,17 @@ Zotero host access into generic `runtime_options.env`:
 ```json
 {
   "ZOTERO_BRIDGE_ENDPOINT": "http://<advertisedHost>:<pinnedPort>/bridge/v2",
-  "ZOTERO_BRIDGE_TOKEN": "<current-host-bridge-token>",
+  "ZOTERO_BRIDGE_TOKEN": "<task-bearer>",
   "ZOTERO_BRIDGE_CONNECTION_MODE": "local|remote",
-  "ZOTERO_BRIDGE_SCOPE": "{\"kind\":\"skillrunner-run\",\"requestId\":\"<request-id>\",\"runId\":\"<request-id>\"}"
+  "ZOTERO_BRIDGE_SCOPE": "{\"kind\":\"skillrunner-run\",\"frontendScopeId\":\"<task-scope-id>\"}"
 }
 ```
 
 This path is separate from local ACP workspace injection. The SkillRunner
 backend only needs to support `runtime_options.env`; it does not need to know
 the Zotero-specific runtime option. `ZOTERO_BRIDGE_SCOPE` is generated per task
-from the stable SkillRunner request id so write approvals can be shown in the
-SkillRunner panel instead of the global Zotero approval prompt.
+before dispatch. The Host associates the frontend scope with the SkillRunner
+request when the backend assigns its request ID.
 
 ---
 
@@ -181,8 +181,9 @@ stored under provider-managed namespaces such as `result/<skillId>.n/` and
 | Variable | Value | Notes |
 |----------|-------|-------|
 | `ZOTERO_BRIDGE_PROFILE` | Path to `.zotero-bridge/profile.json` | Always set |
-| `ZOTERO_BRIDGE_TOKEN` | Bearer token | Set only when a token is available |
-| `ZOTERO_BRIDGE_SCOPE` | Host Bridge approval scope JSON | Set per SkillRunner task as `kind: "skillrunner-run"` |
+| `ZOTERO_BRIDGE_ENDPOINT` | Host Bridge REST endpoint | Available to authorized Python stages even when the CLI binary is missing |
+| `ZOTERO_BRIDGE_TOKEN` | Host-issued task bearer | Bound to the normalized task scope and issuer |
+| `ZOTERO_BRIDGE_SCOPE` | Task scope JSON | Send as `X-Zotero-Bridge-Scope` with the task bearer on capability, receipt and file requests |
 | `PATH` / `Path` | Prepend `.zotero-bridge/bin` directory | Deduplicated merge |
 
 Variables are injected into the backend instance via
@@ -251,7 +252,7 @@ runWorkflowPreparationSeam()
        └─ SkillRunner GET /v1/runtime/network/client-address reflected client_ip
   └─ inject runtime_options.env
        ├─ ZOTERO_BRIDGE_ENDPOINT = remote LAN endpoint
-       ├─ ZOTERO_BRIDGE_TOKEN = current Host Bridge token
+       ├─ ZOTERO_BRIDGE_TOKEN = credential for this task scope
        ├─ ZOTERO_BRIDGE_CONNECTION_MODE = remote
        └─ ZOTERO_BRIDGE_SCOPE = {"kind":"skillrunner-run",...}
        ↓

@@ -34,6 +34,12 @@ import { readOwnerAudit } from "./piOwnerAuditRead";
 import { resetPiRuntimeAuditForTests } from "../../src/modules/piRuntimeAudit";
 import { setRuntimeLogDiagnosticMode } from "../../src/modules/runtimeLogManager";
 import { joinPath } from "../../src/utils/path";
+import { getPref, setPref } from "../../src/utils/prefs";
+import {
+  installRuntimeBridgeOverrideForTests,
+  resetRuntimeBridgeOverrideForTests,
+} from "../../src/utils/runtimeBridge";
+import { buildSelectionContext } from "../../src/modules/selectionContext";
 import {
   createAssistantMessageEventStream,
   getCurrentSystemPrompt,
@@ -64,6 +70,7 @@ const model: PiModelSelectionSnapshot = {
 describe("Pi Skill Run integration", function () {
   let root: string;
   let prior: string | undefined;
+  let restoreWorkflow: (() => void) | undefined;
   beforeEach(async function () {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-skill-run-"));
     prior = process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
@@ -72,6 +79,8 @@ describe("Pi Skill Run integration", function () {
     installPluginStateNodeSqliteAdapter();
   });
   afterEach(async function () {
+    restoreWorkflow?.();
+    restoreWorkflow = undefined;
     resetPluginStateStoreForTests();
     // Drain every owner audit queue before the tree is removed. A coordinator
     // that a test never disposed can still hold a queued write, and that write
@@ -255,6 +264,7 @@ describe("Pi Skill Run integration", function () {
       this.timeout(20000);
       const workspaces: string[] = [];
       const selections: unknown[] = [];
+      let executionRef = "";
       let ask = outerApply;
       const coordinator = createPiSkillRunCoordinator({
         root,
@@ -283,9 +293,9 @@ describe("Pi Skill Run integration", function () {
                       }
                     : {
                         callId: "submit",
-                        name: "submit_skill_result",
+                        name: "workflow_execution_submit_result",
                         arguments: {
-                          protocolVersion: 1,
+                          executionRef,
                           result: { answer: 42 },
                         },
                       },
@@ -294,15 +304,19 @@ describe("Pi Skill Run integration", function () {
             ],
           }),
       });
-      const workflow = {
-        manifest: { id: "test-workflow", provider: "skillrunner" },
-      };
+      await writePiSkill(
+        root,
+        "deterministic",
+        "Execute the deterministic Skill.",
+      );
+      const workflow = installWorkflow("skillrunner");
       const applied: string[] = [];
       const kind = "skillrunner.sequence.v1";
       const run = runWorkflowExecutionSeam(
         {
           prepared: {
-            workflow: workflow as any,
+            workflow,
+            unit: { selectionContext: await buildSelectionContext([]) },
             candidateSkipped: 0,
             skillDisplayById: {},
             requests: [
@@ -335,8 +349,14 @@ describe("Pi Skill Run integration", function () {
           openAssistantWorkspaceSidebar: async () => undefined,
           focusSkillRunnerWorkspace: () => undefined,
           getPiSkillRunCoordinator: () => coordinator,
-          getLoadedWorkflowEntries: () => [workflow as any],
+          getLoadedWorkflowEntries: () => [workflow],
           executeWithProvider: async (args) => {
+            const context = args.orchestrationContext!;
+            const bind = context.prepareWorkflowExecution!;
+            context.prepareWorkflowExecution = async (requestId) => {
+              executionRef = await bind(requestId);
+              return executionRef;
+            };
             const result = await coordinator.execute(args);
             if (result.status === "deferred") {
               ask = false;
@@ -2148,6 +2168,188 @@ describe("Pi Skill Run integration", function () {
         "skipped",
       );
     });
+
+  function installWorkflow(provider: string, applyResult = async () => {}) {
+    const priorSkillDir = getPref("skillDir");
+    restoreWorkflow = () => {
+      setPref("skillDir", priorSkillDir);
+      resetRuntimeBridgeOverrideForTests();
+    };
+    setPref("skillDir", path.join(root, "skills"));
+    const workflow = {
+      manifest: {
+        schemaVersion: 2,
+        id: "test-workflow",
+        label: "Pi",
+        provider,
+        version: "1.0.0",
+        hooks: { applyResult: "apply" },
+      },
+      packageId: "test-package",
+      rootDir: root,
+      workflowSourceKind: "user",
+      buildStrategy: "hook",
+      hooks: { applyResult },
+    } as import("../../src/workflows/types").LoadedWorkflow;
+    const loaded = {
+      workflows: [workflow],
+      manifests: [workflow.manifest],
+      warnings: [],
+      errors: [],
+      diagnostics: [],
+    };
+    installRuntimeBridgeOverrideForTests({
+      addon: {
+        data: {
+          workflow: {
+            loaded,
+            loadedFromUser: loaded,
+            workflowSourceById: { "test-workflow": "user" },
+          },
+        },
+      },
+    });
+    return workflow;
+  }
+
+  async function managedPiRequest(applyResult: () => Promise<void>) {
+    const { prepareManagedPiWorkflowExecution } =
+      await import("../../src/modules/hostBridge/workflow/hostBridgeWorkflowControl");
+    const workflow = installWorkflow("pass-through", applyResult);
+    const args = request();
+    let executionRef = "";
+    args.orchestrationContext!.prepareWorkflowExecution = async (requestId) => {
+      executionRef = await prepareManagedPiWorkflowExecution({
+        requestId,
+        workflow,
+        request: { input: {} },
+        selectionContext: await buildSelectionContext([]),
+        aggregateChild: false,
+      });
+      return executionRef;
+    };
+    return { args, getExecutionRef: () => executionRef };
+  }
+
+  it("reports managed Pi failure to the Host without applying a result", async function () {
+    let effects = 0;
+    const { args, getExecutionRef } = await managedPiRequest(async () => {
+      effects++;
+    });
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => [],
+      execution: () =>
+        createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "fail",
+                  name: "workflow_execution_report_failure",
+                  arguments: {
+                    executionRef: getExecutionRef(),
+                    reason: "missing_input",
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    try {
+      const result = await coordinator.execute(args);
+      assert.equal(result.status, "failed");
+      const { getWorkflowExecutionReceiptForRecovery } =
+        await import("../../src/modules/workflowExecution/workflowAgentExecution");
+      const receipt = getWorkflowExecutionReceiptForRecovery(getExecutionRef());
+      assert.include(receipt, {
+        status: "failed",
+        diagnostic: "missing_input",
+      });
+      assert.equal(effects, 0);
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
+  it("delivers a managed Pi result to the bound workflow through the tool gateway", async function () {
+    let effects = 0;
+    const { args, getExecutionRef } = await managedPiRequest(async () => {
+      effects++;
+    });
+    const coordinator = createPiSkillRunCoordinator({
+      root,
+      prepare,
+      resolveModel: async () => model,
+      definitions: async () => [],
+      execution: () => {
+        const executionRef = getExecutionRef();
+        return createPiTextProviderSource({
+          steps: [
+            {
+              toolCalls: [
+                {
+                  callId: "acquire",
+                  name: "workflow_execution_acquire",
+                  arguments: { executionRef },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "check",
+                  name: "workflow_execution_get_submission",
+                  arguments: { executionRef },
+                },
+                {
+                  callId: "mixed",
+                  name: "workflow_execution_submit_result",
+                  arguments: { executionRef, result: { answer: 0 } },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  callId: "submit",
+                  name: "workflow_execution_submit_result",
+                  arguments: { executionRef, result: { answer: 42 } },
+                },
+              ],
+            },
+          ],
+        });
+      },
+    });
+    try {
+      const result = await coordinator.execute(args);
+      const executionRef = getExecutionRef();
+      assert.isNotEmpty(executionRef);
+      if (result.status !== "succeeded")
+        assert.fail("Expected managed delivery");
+      assert.equal(result.workflowExecutionRef, executionRef);
+      assert.deepEqual(result.resultJson, { answer: 42 });
+      assert.nestedPropertyVal(
+        result.responseJson,
+        "provenance.repairRounds",
+        1,
+      );
+      await coordinator.claimApply(result.requestId);
+      const restarted = createPiSkillRunCoordinator({ root });
+      await restarted.reconcile();
+      const model = await restarted.readModel(result.requestId);
+      assert.equal(model.applyReceipt?.status, "succeeded");
+      assert.isOk(model.terminalAck);
+      await restarted.dispose();
+      assert.equal(effects, 1);
+    } finally {
+      await coordinator.dispose();
+    }
+  });
 
   it("seals explicit output and keeps apply/ack independent from cancellation and recovery", async function () {
     let invocations = 0;

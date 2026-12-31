@@ -16,6 +16,7 @@ import {
 } from "../../src/modules/hostBridge/server/hostBridgeServer";
 import {
   acquireHostBridgeUploadedFileLease,
+  bindHostBridgeExportOwner,
   hasHostBridgeUploadedFileLease,
   registerHostBridgeExportFile,
   registerHostBridgeFileHandle,
@@ -105,6 +106,23 @@ function sha256(bytes: Uint8Array) {
 }
 
 describe("host bridge file downloads", function () {
+  it("limits task downloads to exports bound to the live owner", async function () {
+    const { root, filePath } = await writeTempFile("export.txt", "export");
+    try {
+      const { fileId } = await registerHostBridgeExportFile({
+        localPath: filePath,
+      });
+      const download = (owner: string) =>
+        resolveHostBridgeFileDownload(fileId, async () => owner, true);
+      const denied = { code: "file_download_forbidden" };
+      await assertRejects(download("task-a"), denied);
+      bindHostBridgeExportOwner(fileId, "task-a");
+      await assertRejects(download("task-b"), denied);
+      assert.equal((await download("task-a")).source.path, filePath);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
   it("keeps uploads portable under a deep runtime root while preserving the display name", async function () {
     const previous = process.env.ZOTERO_SKILLS_RUNTIME_ROOT;
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "zs-upload-long-"));

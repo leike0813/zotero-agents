@@ -1,5 +1,10 @@
 import type { HostHttpRequest } from "../hostHttpRequestReader";
 import {
+  executeWorkflowExecutionTool,
+  workflowExecutionRoutePrefix,
+} from "../../workflow/hostBridgeWorkflowExecutionProjection";
+import { isHostBridgeExternalCredential, readHostBridgeBearer } from "../hostBridgeAuth";
+import {
   parseHostHttpJsonBody,
   safeDecodeHostHttpPath,
 } from "../hostHttpRequestReader";
@@ -69,6 +74,8 @@ import {
 export type HostBridgeWorkflowActivityRouteContext = {
   respond: HostBridgeRouteRespond;
   getPermissionScope: () => HostBridgePermissionScope | null;
+  getExecutionOwner: () => Promise<string>;
+  allowLocalResultPath: boolean;
   permissionErrorResponse: (
     error: HostBridgePermissionError,
   ) => ReturnType<HostBridgeRouteRespond>;
@@ -282,15 +289,26 @@ function agentRunApplyErrorResponse(
     (error as { details?: Record<string, unknown> | undefined })?.details ||
     undefined;
   const statusByCode: Record<string, number> = {
+    capability_not_found: 404,
     invalid_agent_run_apply_request: 400,
+    invalid_request: 400,
+    permission_denied: 403,
     agent_run_not_found: 404,
     workflow_not_found: 404,
     agent_run_expired: 410,
     agent_run_already_consumed: 409,
     agent_run_lifecycle_conflict: 409,
+    conflict: 409,
     unknown_request: 400,
     invalid_bundle: 422,
+    insufficient_space: 507,
+    transfer_busy: 503,
+    file_not_found: 404,
+    invalid_file_id: 400,
+    request_body_too_large: 413,
     apply_not_allowed: 409,
+    resource_limited: 413,
+    unavailable: 503,
   };
   const status = statusByCode[code] || 500;
   const reason =
@@ -302,21 +320,52 @@ function agentRunApplyErrorResponse(
           ? "Conflict"
           : status === 410
             ? "Gone"
-            : status === 422
-              ? "Unprocessable Entity"
-              : "Internal Server Error";
+            : status === 403
+              ? "Forbidden"
+              : status === 413
+                ? "Payload Too Large"
+                : status === 507
+                  ? "Insufficient Storage"
+                  : status === 503
+                    ? "Service Unavailable"
+                    : status === 422
+                      ? "Unprocessable Entity"
+                      : "Internal Server Error";
   const responseCode = code || "internal_error";
+  const category =
+    code === "permission_denied"
+      ? "auth"
+      : code === "invalid_request" || code === "invalid_agent_run_apply_request"
+        ? "validation"
+        : status >= 500
+          ? "internal"
+          : "workflow";
   return context.respond(
     status,
     reason,
     hostBridgeError(
       responseCode as HostBridgeErrorCode,
       errorMessage(error),
-      status >= 500 ? "internal" : "workflow",
+      category,
       details,
     ),
     responseCode as HostBridgeErrorCode,
   );
+}
+
+function executionOwnerErrorResponse(
+  context: HostBridgeWorkflowActivityRouteContext,
+  error: unknown,
+) {
+  const code = String((error as { code?: unknown })?.code || "").trim();
+  if (
+    code !== "permission_denied" &&
+    code !== "invalid_request" &&
+    code !== "unavailable"
+  ) {
+    return null;
+  }
+  return agentRunApplyErrorResponse(context, error);
 }
 
 function parseWorkflowTaskFilters(query: Record<string, string>) {
@@ -441,6 +490,41 @@ export function matchHostBridgeWorkflowActivityRoute(
     handle,
   });
 
+  if (path.startsWith(workflowExecutionRoutePrefix)) {
+    return read(async () => {
+      if (request.method !== "POST")
+        return methodNotAllowed(
+          context,
+          "Execution operations require POST",
+          "POST",
+        );
+      let input: unknown;
+      try {
+        input = parseHostHttpJsonBody(request.body);
+      } catch {
+        return agentRunApplyErrorResponse(context, {
+          code: "invalid_request",
+          message: "Expected a JSON object",
+        });
+      }
+      try {
+        const result = await executeWorkflowExecutionTool(
+          "workflow_execution_" +
+            path.slice(workflowExecutionRoutePrefix.length),
+          input,
+          {
+            getExecutionOwner: context.getExecutionOwner,
+            scope: context.getPermissionScope(),
+          },
+        );
+        return context.respond(200, "OK", hostBridgeOk(result));
+      } catch (error) {
+        if (error instanceof HostBridgePermissionError)
+          return context.permissionErrorResponse(error);
+        return agentRunApplyErrorResponse(context, error);
+      }
+    });
+  }
   if (path === "/bridge/v2/workflows")
     return read(() => handleListWorkflows(request, context));
   if (path === "/bridge/v2/workflows/describe")
@@ -604,23 +688,26 @@ async function handleApplyAgentRunWorkflow(
   const encoded = request.path.slice(prefix.length, -suffix.length);
   const agentRunId = safeDecodeHostHttpPath(encoded) || "";
   if (request.method === "GET") {
-    const receipt = getHostBridgeWorkflowAgentRunApplyReceipt(agentRunId);
-    if (!receipt) {
-      return context.respond(
-        404,
-        "Not Found",
-        hostBridgeError(
-          "agent_run_not_found",
-          "Agent run not found",
-          "workflow",
-          {
-            agentRunId,
-          },
-        ),
-        "agent_run_not_found",
-      );
-    }
     try {
+      const receipt = getHostBridgeWorkflowAgentRunApplyReceipt(
+        agentRunId,
+        await context.getExecutionOwner(),
+      );
+      if (!receipt) {
+        return context.respond(
+          404,
+          "Not Found",
+          hostBridgeError(
+            "agent_run_not_found",
+            "Agent run not found",
+            "workflow",
+            {
+              agentRunId,
+            },
+          ),
+          "agent_run_not_found",
+        );
+      }
       const page = paginateHostBridgeRequestRows({
         request,
         scope: "workflow agent-apply-status",
@@ -644,7 +731,7 @@ async function handleApplyAgentRunWorkflow(
       if (error instanceof HostBridgeCursorError) {
         return paginationErrorResponse(context, error);
       }
-      throw error;
+      return agentRunApplyErrorResponse(context, error);
     }
   }
   if (request.method !== "POST") {
@@ -675,7 +762,9 @@ async function handleApplyAgentRunWorkflow(
     const result = await applyHostBridgeWorkflowAgentRun({
       agentRunId,
       payload,
+      allowLocalResultPath: context.allowLocalResultPath,
       scope: context.getPermissionScope(),
+      getExecutionOwner: context.getExecutionOwner,
     });
     const { results: _results, warnings: _warnings, ...boundedResult } = result;
     return context.respond(
@@ -692,6 +781,13 @@ async function handleApplyAgentRunWorkflow(
   } catch (error) {
     if (error instanceof HostBridgePermissionError) {
       return context.permissionErrorResponse(error);
+    }
+    const code = String((error as { code?: unknown })?.code || "").trim();
+    const details =
+      (error as { details?: Record<string, unknown> | undefined })?.details ||
+      undefined;
+    if (code === "agent_run_submission_pending") {
+      return context.respond(202, "Accepted", hostBridgeOk(details));
     }
     return agentRunApplyErrorResponse(context, error);
   }
@@ -714,10 +810,11 @@ async function handleChangeAgentRunLifecycle(
   const encoded = request.path.slice(prefix.length, -suffix.length);
   const agentRunId = safeDecodeHostHttpPath(encoded) || "";
   try {
+    const executionOwner = await context.getExecutionOwner();
     const result =
       action === "renew"
-        ? renewHostBridgeWorkflowAgentRun(agentRunId)
-        : abandonHostBridgeWorkflowAgentRun(agentRunId);
+        ? renewHostBridgeWorkflowAgentRun(agentRunId, executionOwner)
+        : abandonHostBridgeWorkflowAgentRun(agentRunId, executionOwner);
     return context.respond(200, "OK", hostBridgeOk(result));
   } catch (error) {
     return agentRunApplyErrorResponse(context, error);
@@ -1287,7 +1384,13 @@ async function handleAgentRunWorkflow(
     );
   }
   try {
-    const result = await buildHostBridgeWorkflowAgentRun({ payload });
+    const result = await buildHostBridgeWorkflowAgentRun({
+      payload,
+      getExecutionOwner: context.getExecutionOwner,
+      approveExternalAssignment: isHostBridgeExternalCredential(
+        readHostBridgeBearer(request.headers),
+      ),
+    });
     const { requests, ...boundedResult } = result;
     return context.respond(
       200,
@@ -1295,12 +1398,19 @@ async function handleAgentRunWorkflow(
       hostBridgeOk({
         ...boundedResult,
         requestCount: requests.length,
+        executionRefs: requests
+          .slice(0, 25)
+          .map((request) => request.executionRef),
         bundleInspectCommand:
           "zotero-bridge workflow agent-bundle inspect --bundle " +
           result.bundle.file.displayName,
       }),
     );
   } catch (error) {
+    if (error instanceof HostBridgePermissionError)
+      return context.permissionErrorResponse(error);
+    const executionOwnerResponse = executionOwnerErrorResponse(context, error);
+    if (executionOwnerResponse) return executionOwnerResponse;
     const code = (error as { code?: string }).code;
     if (code === "workflow_not_found") {
       return context.respond(

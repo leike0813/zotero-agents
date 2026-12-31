@@ -34,6 +34,8 @@ export type HostBridgeErrorCategory =
   | "workflow";
 
 export type HostBridgeErrorCode =
+  | "insufficient_space"
+  | "transfer_busy"
   | "conflict"
   | "unavailable"
   | "invalid_request"

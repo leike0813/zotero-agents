@@ -4,6 +4,11 @@ import {
   resolveHostBridgeFileDownload,
 } from "../../../runtimeFileRegistry";
 import { hostBridgeError, hostBridgeOk } from "../hostBridgeProtocol";
+import {
+  isHostBridgeTaskCredential,
+  isHostBridgeExternalCredential,
+  readHostBridgeBearer,
+} from "../hostBridgeAuth";
 import type { HostHttpRequest } from "../hostHttpRequestReader";
 import { safeDecodeHostHttpPath } from "../hostHttpRequestReader";
 import type {
@@ -16,6 +21,7 @@ export type HostBridgeFileRouteContext = {
   respond: HostBridgeRouteRespond;
   maxUploadBytes: number;
   recordSuccessfulDownload: () => void;
+  getExecutionOwner: () => Promise<string>;
 };
 
 function fileErrorResponse(
@@ -67,7 +73,13 @@ async function downloadFile(
     safeDecodeHostHttpPath(request.path.slice("/bridge/v2/files/".length)) ||
     "";
   try {
-    const download = await resolveHostBridgeFileDownload(fileId);
+    const token = readHostBridgeBearer(request.headers);
+    const download = await resolveHostBridgeFileDownload(
+      fileId,
+      context.getExecutionOwner,
+      isHostBridgeTaskCredential(token) ||
+        isHostBridgeExternalCredential(token),
+    );
     context.recordSuccessfulDownload();
     return prepareRuntimeFileHttpResponse({
       filename: download.descriptor.displayName,

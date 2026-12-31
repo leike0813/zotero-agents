@@ -22,6 +22,28 @@ function manifest(): WorkflowManifest {
 }
 
 describe("workflow result context", function () {
+  it("resolves managed submission artifacts exclusively from the accepted bundle", async function () {
+    const root = await mkTempRoot();
+    try {
+      const artifact = path.join(root, "digest.md");
+      await fs.writeFile(artifact, "caller copy");
+      const context = await createWorkflowResultContext({
+        runResult: { resultJson: {} },
+        bundleOnly: true,
+        bundleReader: { readText: async () => "accepted copy" },
+        manifest: manifest(),
+      });
+      const result = await context.readArtifactText({
+        fieldName: "digest",
+        rawPath: artifact,
+        fallbackPath: "digest.md",
+      });
+      assert.equal(result.text, "accepted copy");
+      assert.equal(result.sourceKind, "bundle-entry");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
   it("reads provider resultJson and absolute local artifacts without bundle projection", async function () {
     const root = await mkTempRoot();
     try {
@@ -72,6 +94,8 @@ describe("workflow result context", function () {
       isLinux: runtime.Zotero.isLinux,
     };
     const previousIOUtils = runtime.IOUtils;
+    const previousIsWin = Zotero.isWin;
+    Object.assign(Zotero, { isWin: true });
     const nativePath =
       "C:\\Users\\leike\\AppData\\Local\\Zotero-Skills\\runtime\\acp\\skill-runs\\run-1\\artifacts\\digest.md";
     runtime.IOUtils = {
@@ -116,6 +140,7 @@ describe("workflow result context", function () {
       runtime.Zotero.isMac = previousZoteroPlatformFlags.isMac;
       runtime.Zotero.isLinux = previousZoteroPlatformFlags.isLinux;
       runtime.IOUtils = previousIOUtils;
+      Object.assign(Zotero, { isWin: previousIsWin });
     }
   });
 
@@ -130,9 +155,11 @@ describe("workflow result context", function () {
       isLinux: runtime.Zotero.isLinux,
     };
     const previousIOUtils = runtime.IOUtils;
+    const previousIsWin = Zotero.isWin;
     const nativePath =
       "C:\\Users\\leike\\AppData\\Local\\Zotero-Skills\\runtime\\acp\\skill-runs\\run-2\\artifacts\\digest.md";
     const slashPath = nativePath.replace(/\\/g, "/");
+    Object.assign(Zotero, { isWin: true });
     runtime.IOUtils = {
       exists: async (candidate: string) => candidate === nativePath,
       readUTF8: async (candidate: string) => {
@@ -177,6 +204,7 @@ describe("workflow result context", function () {
       runtime.Zotero.isMac = previousZoteroPlatformFlags.isMac;
       runtime.Zotero.isLinux = previousZoteroPlatformFlags.isLinux;
       runtime.IOUtils = previousIOUtils;
+      Object.assign(Zotero, { isWin: previousIsWin });
     }
   });
 

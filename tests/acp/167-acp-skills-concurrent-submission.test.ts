@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { BackendInstance } from "../../src/backends/types";
+import { getPref, setPref } from "../../src/utils/prefs";
 import { ACP_SKILL_RUN_REQUEST_KIND } from "../../src/config/defaults";
 import {
   appendAcpSkillRunUserReply,
@@ -225,10 +226,9 @@ function createDependencies(args: {
 function execute(args: {
   backend: BackendInstance;
   dependencies: AcpSkillRunnerDependencies;
-  orchestrationContext?: {
-    submissionId?: string;
-    submissionUnitId?: string;
-  };
+  orchestrationContext?: Parameters<
+    typeof executeAcpSkillRunnerJob
+  >[0]["orchestrationContext"];
   providerOptions?: Record<string, unknown>;
 }) {
   return executeAcpSkillRunnerJob({
@@ -262,6 +262,141 @@ describe("ACP Skills concurrent setup lifecycle", function () {
     resetAcpSkillRunsForTests();
     resetWorkflowTasks();
     resetPluginStateStoreForTests();
+  });
+
+  it("settles a managed job from its Host receipt when the backend disconnects after submission", async function () {
+    const { getLoadedWorkflowEntries } =
+      await import("../../src/modules/workflow/catalog/workflowRuntime");
+    const { buildSelectionContext } =
+      await import("../../src/modules/selectionContext");
+    const { prepareManagedAcpWorkflowExecution } =
+      await import("../../src/modules/hostBridge/workflow/hostBridgeWorkflowControl");
+    const { materializeHostBridgeCliRunInjection } =
+      await import("../../src/modules/hostBridge/cli/hostBridgeCliInjection");
+    const { getHostBridgeToken } =
+      await import("../../src/modules/hostBridge/server/hostBridgeAuth");
+    const {
+      configureHostBridgeServerForTests,
+      handleHostBridgeHttpRequestForTests,
+      resetHostBridgeServerForTests,
+    } = await import("../../src/modules/hostBridge/server/hostBridgeServer");
+    const root = await fs.mkdtemp(
+      path.join(os.tmpdir(), "acp-managed-receipt-"),
+    );
+    const entry = await createSkill(root);
+    const registry = getLoadedWorkflowEntries();
+    let effects = 0;
+    const workflow: import("../../src/workflows/types").LoadedWorkflow = {
+      manifest: {
+        schemaVersion: 2,
+        id: "receipt-test",
+        label: "Receipt test",
+        provider: "acp",
+        hooks: { applyResult: "apply" },
+      },
+      hooks: {
+        applyResult: async () => {
+          effects++;
+        },
+      },
+      rootDir: root,
+      buildStrategy: "hook",
+    };
+    registry.push(workflow);
+    let ref = "";
+    let runId = "";
+    const previousSkillDir = getPref("skillDir");
+    setPref("skillDir", path.join(root, "skills"));
+    configureHostBridgeServerForTests({
+      token: getHostBridgeToken(),
+      endpoint: "http://127.0.0.1:26570/bridge/v2",
+    });
+    try {
+      const result = await execute({
+        backend: createBackend(),
+        orchestrationContext: {
+          workflowId: workflow.manifest.id,
+          prepareWorkflowExecution: async (requestId) => {
+            runId = requestId;
+            ref = await prepareManagedAcpWorkflowExecution({
+              requestId,
+              workflow,
+              selectionContext: await buildSelectionContext([]),
+              request: { skill_id: entry.skillId },
+              aggregateChild: false,
+            });
+            return ref;
+          },
+        },
+        dependencies: {
+          ...createDependencies({
+            root,
+            entry,
+            createAdapter: async ({ workflowMcpEnv }) => {
+              const adapter = createAdapter({
+                id: "receipt-test",
+                promptStarted: () => {},
+                releasePrompt: Promise.resolve(),
+              });
+              adapter.prompt = async () => {
+                const response = await handleHostBridgeHttpRequestForTests({
+                  method: "POST",
+                  path: "/mcp",
+                  headers: {
+                    authorization:
+                      "Bearer " + workflowMcpEnv!.ZOTERO_BRIDGE_TOKEN,
+                    "x-zotero-bridge-scope":
+                      workflowMcpEnv!.ZOTERO_BRIDGE_SCOPE,
+                    "content-type": "application/json",
+                  },
+                  body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: {
+                      name: "workflow_execution_submit_result",
+                      arguments: { executionRef: ref, result: { ok: true } },
+                    },
+                  }),
+                });
+                const wire = JSON.parse(response.split("\r\n\r\n")[1]);
+                assert.equal(
+                  wire.result.structuredContent.receipt.status,
+                  "accepted",
+                );
+                throw new Error("Backend disconnected after delivery");
+              };
+              return adapter;
+            },
+          }),
+          hostBridgeCliInjection: (input) =>
+            materializeHostBridgeCliRunInjection({
+              ...input,
+              resolveCli: async () => ({
+                available: false,
+                code: "cli_binary_unavailable",
+                message: "",
+                checkedPaths: [],
+              }),
+            }),
+        },
+      });
+      assert.deepInclude(result, {
+        status: "succeeded",
+        resultJson: { ok: true },
+        workflowExecutionRef: ref,
+        requestId: runId,
+      });
+      assert.equal(getAcpSkillRunRecord(runId)?.workflowExecutionRef, ref);
+      assert.equal(effects, 1);
+    } finally {
+      setPref("skillDir", previousSkillDir);
+      if (hasAcpSkillRunController(runId)) await disconnectAcpSkillRun(runId);
+      const index = registry.indexOf(workflow);
+      if (index >= 0) registry.splice(index, 1);
+      resetHostBridgeServerForTests();
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   it("runs two admitted ACP units through independent sessions and prompts", async function () {
@@ -353,6 +488,43 @@ describe("ACP Skills concurrent setup lifecycle", function () {
           );
         }
       }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("allows cancellation while the Host binds the managed input files", async function () {
+    const root = await fs.mkdtemp(
+      path.join(os.tmpdir(), "acp-binding-cancel-"),
+    );
+    const binding = deferred<string>();
+    const started = deferred<string>();
+    try {
+      const execution = execute({
+        backend: createBackend(),
+        orchestrationContext: {
+          workflowId: "cancel-binding",
+          prepareWorkflowExecution: (id) => {
+            started.resolve(id);
+            return binding.promise;
+          },
+        },
+        dependencies: createDependencies({
+          root,
+          entry: await createSkill(root),
+          createAdapter: async () => {
+            throw new Error("Canceled run started an adapter");
+          },
+        }),
+      });
+      const id = await started.promise;
+      try {
+        await cancelAcpSkillRun(id);
+      } finally {
+        binding.resolve("assignment/step");
+      }
+      assert.equal((await execution).status, "canceled");
+      assert.equal(getAcpSkillRunRecord(id)?.status, "canceled");
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

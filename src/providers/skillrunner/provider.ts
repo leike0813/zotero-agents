@@ -11,6 +11,7 @@ import type {
 } from "../contracts";
 import type {
   Provider,
+  ProviderOrchestrationContext,
   ProviderProgressEvent,
   ProviderSupportsArgs,
 } from "../types";
@@ -21,7 +22,16 @@ import {
   resolveRequiredSkillRunnerProtocolForExecution,
   resolveSkillRunnerBackendCapabilities,
 } from "../../modules/skillRunner/connection/skillRunnerHandshake";
-import { listSupportedSkillRunnerProtocols } from "../../modules/skillRunner/connection/skillRunnerHandshakeProtocol";
+import {
+  isSkillRunnerProtocolSupported,
+  listSupportedSkillRunnerProtocols,
+  SKILLRUNNER_JOB_PROTOCOL,
+  SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL,
+} from "../../modules/skillRunner/connection/skillRunnerHandshakeProtocol";
+import {
+  prepareSkillRunnerWorkflowDelivery,
+  settleSkillRunnerWorkflowDelivery,
+} from "./workflowDelivery";
 import {
   getDefaultSkillRunnerEngine,
   getSkillRunnerCanonicalProviderId,
@@ -466,8 +476,16 @@ export class SkillRunnerProvider implements Provider {
     backend?: BackendInstance;
     providerOptions?: Record<string, unknown>;
     onProgress?: (event: ProviderProgressEvent) => void;
+    orchestrationContext?: ProviderOrchestrationContext;
   }): Promise<ProviderExecutionResult> {
     const backend = this.resolveBackend(args);
+    if (
+      !backend &&
+      args.orchestrationContext?.requireSkillRunnerWorkflowDelivery
+    )
+      throw new Error(
+        "SkillRunner workflow delivery requires a negotiated backend",
+      );
     if (backend && !this.supports({ requestKind: args.requestKind, backend })) {
       throw new Error(
         `Unsupported request kind/backend for SkillRunner: requestKind=${args.requestKind}, backendType=${backend.type}`,
@@ -535,6 +553,9 @@ export class SkillRunnerProvider implements Provider {
         throw error;
       }
     }
+    let managed:
+      | Awaited<ReturnType<typeof prepareSkillRunnerWorkflowDelivery>>
+      | undefined;
     if (backend && backend.type === "skillrunner") {
       const ensureResult = await ensureManagedLocalRuntimeForBackend(
         backend.id,
@@ -555,6 +576,10 @@ export class SkillRunnerProvider implements Provider {
       const capabilities = await resolveSkillRunnerBackendCapabilities({
         backend,
         client: managementClient,
+        refresh: !!(
+          args.orchestrationContext?.prepareWorkflowExecution ||
+          args.orchestrationContext?.requireSkillRunnerWorkflowDelivery
+        ),
         requestOptions: {
           lane: "submit",
         },
@@ -582,6 +607,37 @@ export class SkillRunnerProvider implements Provider {
         capabilities,
         protocolId: requiredProtocol,
       });
+      const context = args.orchestrationContext;
+      const isWorkflowJob =
+        args.requestKind === SKILLRUNNER_JOB_PROTOCOL &&
+        (args.request as { kind?: unknown } | null)?.kind ===
+          SKILLRUNNER_JOB_PROTOCOL;
+      if (context?.requireSkillRunnerWorkflowDelivery) {
+        assertSkillRunnerBackendSupportsProtocol({
+          backend,
+          capabilities,
+          protocolId: SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL,
+        });
+        if (!context.prepareWorkflowExecution || !isWorkflowJob) {
+          throw new Error(
+            "SkillRunner workflow delivery requires a local workflow assignment",
+          );
+        }
+      }
+      if (
+        context?.prepareWorkflowExecution &&
+        isWorkflowJob &&
+        isSkillRunnerProtocolSupported({
+          capabilities,
+          protocolId: SKILLRUNNER_WORKFLOW_DELIVERY_PROTOCOL,
+        })
+      ) {
+        managed = await prepareSkillRunnerWorkflowDelivery(
+          args.request as SkillRunnerJobRequestV1,
+          backend,
+          context,
+        );
+      }
     }
     appendRuntimeLog({
       level: "info",
@@ -617,11 +673,12 @@ export class SkillRunnerProvider implements Provider {
       });
     }
     const client =
-      this.staticClient ||
+      (!managed && this.staticClient) ||
       new SkillRunnerClient({
         baseUrl: backend!.baseUrl,
         backendId,
       });
+    let created = false;
     try {
       let result: ProviderExecutionResult;
       if (
@@ -636,7 +693,8 @@ export class SkillRunnerProvider implements Provider {
           },
         );
       } else {
-        const request = args.request as SkillRunnerJobRequestV1;
+        const request =
+          managed?.request ?? (args.request as SkillRunnerJobRequestV1);
         if (request.kind !== "skillrunner.job.v1") {
           throw new Error(
             `Unsupported skillrunner request payload kind: ${String(request.kind || "")}`,
@@ -646,7 +704,18 @@ export class SkillRunnerProvider implements Provider {
           request,
           normalizedProviderOptions,
           {
-            onProgress: args.onProgress,
+            onProgress: (event) => {
+              if (event.type === "request-created") created = true;
+              args.onProgress?.(event);
+            },
+            workflowDelivery:
+              managed &&
+              ((snapshot) =>
+                settleSkillRunnerWorkflowDelivery({
+                  ...snapshot,
+                  runKey: managed.runKey,
+                  executionRef: managed.executionRef,
+                })),
           },
         );
       }
@@ -670,6 +739,7 @@ export class SkillRunnerProvider implements Provider {
       });
       return result;
     } catch (error) {
+      if (managed && !created) await managed.revoke?.();
       appendRuntimeLog({
         level: "error",
         scope: "provider",

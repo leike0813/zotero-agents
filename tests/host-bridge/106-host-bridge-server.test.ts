@@ -45,6 +45,15 @@ import {
 import { loadHostBridgeCommandContracts } from "../../scripts/host-bridge/host-bridge-command-contracts";
 import Ajv from "ajv";
 import { reserveHostBridgeOperation } from "../../src/modules/hostBridge/server/hostBridgeOperationStore";
+import {
+  isHostBridgeAuthorizationValid,
+  isHostBridgeRequestAuthorizationValid,
+  issueHostBridgeTaskCredential,
+  issueHostBridgeExternalCredential,
+  isHostBridgeExternalCredentialValid,
+  revokeHostBridgeExternalCredential,
+  revokeHostBridgeTaskCredential,
+} from "../../src/modules/hostBridge/server/hostBridgeAuth";
 
 function parseRawHttpResponse(raw: string) {
   const splitIndex = raw.indexOf("\r\n\r\n");
@@ -113,6 +122,130 @@ function readTemporaryWellKnownProfile(root: string) {
 }
 
 describe("host bridge server phase 1", function () {
+  it("revokes external connections independently and keeps them outside management authority", async function () {
+    const a = await issueHostBridgeExternalCredential("Hermes");
+    const b = await issueHostBridgeExternalCredential("OpenCode");
+    try {
+      assert.isFalse(
+        await isHostBridgeAuthorizationValid({
+          authorization: "Bearer " + a.token,
+        }),
+      );
+      assert.isTrue(await isHostBridgeExternalCredentialValid(a.token));
+      revokeHostBridgeExternalCredential(a.id);
+      assert.isFalse(await isHostBridgeExternalCredentialValid(a.token));
+      assert.isTrue(await isHostBridgeExternalCredentialValid(b.token));
+    } finally {
+      revokeHostBridgeExternalCredential(a.id);
+      revokeHostBridgeExternalCredential(b.id);
+    }
+  });
+  it("binds a task credential to its scope across REST and MCP", async function () {
+    const scope = {
+      kind: "acp-skill-run",
+      requestId: "task-auth-1",
+      runId: "task-auth-1",
+    };
+    const taskToken = await issueHostBridgeTaskCredential(
+      scope,
+      "http://127.0.0.1:26570/bridge/v2",
+      "master",
+    );
+    const headers = {
+      authorization: `Bearer ${taskToken}`,
+      "x-zotero-bridge-scope": JSON.stringify(scope),
+    };
+    try {
+      assert.isFalse(await isHostBridgeAuthorizationValid(headers, "master"));
+      assert.isTrue(
+        await isHostBridgeRequestAuthorizationValid(headers, "master"),
+      );
+      assert.isFalse(
+        await isHostBridgeRequestAuthorizationValid(headers, "rotated"),
+      );
+      assert.isFalse(
+        await isHostBridgeRequestAuthorizationValid(
+          {
+            ...headers,
+            "x-zotero-bridge-scope": JSON.stringify({
+              ...scope,
+              requestId: "forged",
+            }),
+          },
+          "master",
+        ),
+      );
+      assert.isFalse(
+        await isHostBridgeRequestAuthorizationValid(
+          { authorization: headers.authorization },
+          "master",
+        ),
+      );
+      setPref("hostBridgeToken", "master");
+      configureHostBridgeServerForTests({ token: "master" });
+      const mcp = parseRawHttpResponse(
+        await handleHostBridgeHttpRequestForTests({
+          method: "POST",
+          path: "/mcp",
+          headers,
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        }),
+      );
+      assert.equal(mcp.status, 200);
+      assert.sameMembers(
+        mcp.json.result.tools.map((tool: { name: string }) => tool.name),
+        [
+          "workflow_execution_acquire",
+          "workflow_execution_submit_result",
+          "workflow_execution_get_submission",
+          "workflow_execution_report_failure",
+        ],
+      );
+      const management = parseRawHttpResponse(
+        await handleHostBridgeHttpRequestForTests({
+          method: "GET",
+          path: "/bridge/v2/manifest",
+          headers,
+        }),
+      );
+      assert.equal(management.status, 403);
+      const forgedScope = parseRawHttpResponse(
+        await handleHostBridgeHttpRequestForTests({
+          method: "POST",
+          path: "/bridge/v2/call",
+          headers: {
+            ...headers,
+            "x-zotero-bridge-scope": JSON.stringify({
+              ...scope,
+              requestId: "forged",
+            }),
+          },
+          body: "{}",
+        }),
+      );
+      assert.oneOf(forgedScope.status, [401, 403]);
+      reserveHostBridgeOperation({
+        operationId: "task-unbound-receipt",
+        requestDigest: "unbound-request",
+        method: "POST",
+        path: "/bridge/v2/call",
+      });
+      const unboundReceipt = parseRawHttpResponse(
+        await handleHostBridgeHttpRequestForTests({
+          method: "GET",
+          path: "/bridge/v2/operations/task-unbound-receipt",
+          headers,
+        }),
+      );
+      assert.equal(unboundReceipt.status, 403);
+    } finally {
+      await revokeHostBridgeTaskCredential(taskToken);
+    }
+    assert.isFalse(
+      await isHostBridgeRequestAuthorizationValid(headers, "master"),
+    );
+  });
+
   it("returns operation receipts accepted by the CLI result contract", async function () {
     const token = configureHostBridgeServerForTests({ token: "receipt-token" });
     reserveHostBridgeOperation({
@@ -1614,6 +1747,7 @@ describe("host bridge server phase 1", function () {
     const result = await buildSkillRunnerHostBridgeRuntimeEnv({
       token: "runtime-token",
       backendUrl: "http://127.0.0.1:8030",
+      scope: { kind: "skillrunner-run", frontendScopeId: "local-task" },
       status: {
         status: "running",
         protocol: HOST_BRIDGE_PROTOCOL_VERSION,
@@ -1649,10 +1783,14 @@ describe("host bridge server phase 1", function () {
       return;
     }
     assert.strictEqual(result.connectionMode, "local");
-    assert.deepEqual(result.env, {
-      ZOTERO_BRIDGE_ENDPOINT: "http://127.0.0.1:27655/bridge/v2",
-      ZOTERO_BRIDGE_TOKEN: "runtime-token",
-      ZOTERO_BRIDGE_CONNECTION_MODE: "local",
+    assert.equal(
+      result.env.ZOTERO_BRIDGE_ENDPOINT,
+      "http://127.0.0.1:27655/bridge/v2",
+    );
+    assert.notEqual(result.env.ZOTERO_BRIDGE_TOKEN, "runtime-token");
+    assert.deepEqual(JSON.parse(result.env.ZOTERO_BRIDGE_SCOPE), {
+      kind: "skillrunner-run",
+      frontendScopeId: "local-task",
     });
   });
 
@@ -1671,6 +1809,7 @@ describe("host bridge server phase 1", function () {
     const result = await buildSkillRunnerHostBridgeRuntimeEnv({
       token: "runtime-token",
       backendUrl: "http://192.168.1.20:8030",
+      scope: { kind: "skillrunner-run", frontendScopeId: "remote-task" },
       detectAdvertisedHost: async () => {
         reflectionCalled = true;
         throw new Error("manual advertised host should not call reflection");
@@ -1710,10 +1849,14 @@ describe("host bridge server phase 1", function () {
       return;
     }
     assert.strictEqual(result.connectionMode, "remote");
-    assert.deepEqual(result.env, {
-      ZOTERO_BRIDGE_ENDPOINT: "http://192.0.2.25:27655/bridge/v2",
-      ZOTERO_BRIDGE_TOKEN: "runtime-token",
-      ZOTERO_BRIDGE_CONNECTION_MODE: "remote",
+    assert.equal(
+      result.env.ZOTERO_BRIDGE_ENDPOINT,
+      "http://192.0.2.25:27655/bridge/v2",
+    );
+    assert.notEqual(result.env.ZOTERO_BRIDGE_TOKEN, "runtime-token");
+    assert.deepEqual(JSON.parse(result.env.ZOTERO_BRIDGE_SCOPE), {
+      kind: "skillrunner-run",
+      frontendScopeId: "remote-task",
     });
     assert.isFalse(reflectionCalled);
   });
@@ -1722,6 +1865,8 @@ describe("host bridge server phase 1", function () {
     const result = await buildSkillRunnerHostBridgeRuntimeEnv({
       token: "runtime-token",
       backendUrl: "http://192.168.13.10:9813",
+      scope: { kind: "skillrunner-run", frontendScopeId: "reflected-task" },
+      scope: { kind: "skillrunner-run", frontendScopeId: "reflected-task" },
       detectAdvertisedHost: async ({ backendUrl }) => ({
         ok: true,
         host: "192.168.13.12",
@@ -1770,10 +1915,14 @@ describe("host bridge server phase 1", function () {
       return;
     }
     assert.strictEqual(result.connectionMode, "remote");
-    assert.deepEqual(result.env, {
-      ZOTERO_BRIDGE_ENDPOINT: "http://192.168.13.12:27655/bridge/v2",
-      ZOTERO_BRIDGE_TOKEN: "runtime-token",
-      ZOTERO_BRIDGE_CONNECTION_MODE: "remote",
+    assert.equal(
+      result.env.ZOTERO_BRIDGE_ENDPOINT,
+      "http://192.168.13.12:27655/bridge/v2",
+    );
+    assert.notEqual(result.env.ZOTERO_BRIDGE_TOKEN, "runtime-token");
+    assert.deepEqual(JSON.parse(result.env.ZOTERO_BRIDGE_SCOPE), {
+      kind: "skillrunner-run",
+      frontendScopeId: "reflected-task",
     });
   });
 

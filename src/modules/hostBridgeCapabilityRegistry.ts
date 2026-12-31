@@ -1,5 +1,6 @@
 import { getHostBridgeApprovalRequirement } from "./hostBridge/permissions/hostBridgePermissionManager";
 import { createCancellationController } from "../utils/wait";
+import { sha256PrefixedHex } from "../utils/sha256";
 import { ACQUISITION_SCHEMAS } from "../schemas/zoteroHostAcquisitionSchemas";
 import {
   AcquisitionError,
@@ -268,13 +269,16 @@ function paginateCapabilityRows<T>(args: {
   section: string;
   input: Record<string, unknown>;
   rows: readonly T[];
+  basis?: string;
   result?: Record<string, unknown>;
 }) {
   const page = paginateHostBridgeRows({
     scope: args.scope,
     criteria: capabilityPageCriteria(args.input),
     rows: args.rows,
-    key: capabilityPageRowKey,
+    key: args.basis
+      ? (row) => args.basis + "/" + capabilityPageRowKey(row)
+      : capabilityPageRowKey,
     cursor: args.input.cursor,
     limit: args.input.limit,
   });
@@ -1846,8 +1850,14 @@ async function applySynthesisOutputBoundary(
         : [];
     const boundedResult = { ...object };
     delete boundedResult.artifacts;
+    const basis = await sha256PrefixedHex(
+      new TextEncoder().encode(JSON.stringify(papers)),
+    );
+    if (!basis)
+      throw new Error("Cannot verify the paper artifact manifest revision");
     return paginateCapabilityRows({
       scope: "synthesis artifact manifest",
+      basis,
       section: "papers",
       input,
       rows: papers,

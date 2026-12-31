@@ -63,10 +63,20 @@ export const DEFAULT_HOST_HTTP_REQUEST_READ_LIMITS: Readonly<HostHttpRequestRead
     totalTimeoutMs: 30_000,
   });
 
+const HOST_HTTP_REQUEST_STREAM_CHUNK_BYTES = 64 * 1024;
+const HOST_HTTP_REQUEST_DEFER_ADMISSION_TIMEOUT_MS = 10_000;
+
 type ReadOptions = {
   limits?: HostHttpRequestReadLimits;
   deferBody?: boolean;
   keepInputOpenOnSuccess?: boolean;
+};
+
+export type HostHttpRequestBodyStreamOptions = {
+  maxBodyBytes: number;
+  onChunk: (chunk: Uint8Array) => Promise<void>;
+  idleTimeoutMs: number;
+  totalTimeoutMs: number;
 };
 
 type ReadCompletion = Promise<HostHttpRequestReadResult>;
@@ -74,6 +84,7 @@ type ReadCompletion = Promise<HostHttpRequestReadResult>;
 export type HostHttpRequestReadOperation = {
   head: Promise<HostHttpRequestReadHead>;
   completion: ReadCompletion;
+  streamBody: (options: HostHttpRequestBodyStreamOptions) => Promise<void>;
   continue: (maxBodyBytes: number) => void;
   abort: () => void;
 };
@@ -289,6 +300,28 @@ function concatPrefix(chunks: readonly Uint8Array[], prefixLength: number) {
   return output;
 }
 
+function copyByteRange(
+  chunks: readonly Uint8Array[],
+  start: number,
+  length: number,
+) {
+  const output = new Uint8Array(length);
+  let chunkStart = 0;
+  let outputOffset = 0;
+  for (const chunk of chunks) {
+    const chunkEnd = chunkStart + chunk.byteLength;
+    if (chunkEnd > start && outputOffset < length) {
+      const sourceStart = Math.max(0, start - chunkStart);
+      const sourceEnd = Math.min(chunk.byteLength, start + length - chunkStart);
+      const included = chunk.subarray(sourceStart, sourceEnd);
+      output.set(included, outputOffset);
+      outputOffset += included.byteLength;
+    }
+    chunkStart = chunkEnd;
+  }
+  return output;
+}
+
 function parseFraming(headerBytes: Uint8Array):
   | { ok: true; contentLength: number }
   | {
@@ -395,13 +428,24 @@ export function beginHostHttpRequestRead(
   let mainThread: any;
   let abortRead: () => void = () => undefined;
   let continueRead: (maxBodyBytes: number) => void = () => undefined;
+  let startBodyStream: (
+    options: HostHttpRequestBodyStreamOptions,
+  ) => Promise<void> = () =>
+    Promise.reject(new Error("stream not initialized"));
   let resolveHead: (head: HostHttpRequestReadHead) => void = () => undefined;
   let rejectHead: (error: unknown) => void = () => undefined;
+  let resolveBodyStream: () => void = () => undefined;
+  let rejectBodyStream: (error: unknown) => void = () => undefined;
   const head = new Promise<HostHttpRequestReadHead>((resolve, reject) => {
     resolveHead = resolve;
     rejectHead = reject;
   });
   void head.catch(() => undefined);
+  const bodyStreamCompletion = new Promise<void>((resolve, reject) => {
+    resolveBodyStream = resolve;
+    rejectBodyStream = reject;
+  });
+  void bodyStreamCompletion.catch(() => undefined);
 
   const stats = (): HostHttpRequestReadStats => ({
     inputBytes: totalLength,
@@ -436,11 +480,15 @@ export function beginHostHttpRequestRead(
       }
     };
 
-    const cleanup = () => {
+    const stopTimers = () => {
       if (idleTimer) clearTimeout(idleTimer);
       if (totalTimer) clearTimeout(totalTimer);
       idleTimer = null;
       totalTimer = null;
+    };
+
+    const cleanup = () => {
+      stopTimers();
       try {
         asyncStream?.asyncWait?.(null, 0, 0, null);
       } catch {
@@ -483,8 +531,326 @@ export function beginHostHttpRequestRead(
       resolve(result);
     };
 
+    let bodyStreamStarted = false;
+    let bodyStreamFinished = false;
+    let bodyStreamEmitted = 0;
+    let bodyStreamPendingSink: Promise<void> | null = null;
+    let bodyStreamTerminal: ReadOutcome | null = null;
+    let deferredAdmissionOpen = false;
+
+    const completeBodyStream = () => {
+      if (bodyStreamFinished || !bodyStreamTerminal || bodyStreamPendingSink) {
+        return;
+      }
+      bodyStreamFinished = true;
+      const outcome = bodyStreamTerminal;
+      settled = true;
+      chunks.length = 0;
+      cleanup();
+      closeInputOnce();
+      if (outcome.kind === "success") {
+        resolveBodyStream();
+      } else {
+        rejectBodyStream(
+          new HostHttpRequestReadError(outcome.code, outcome.message, stats(), {
+            cause: outcome.cause,
+          }),
+        );
+      }
+    };
+
+    const finishBodyStream = (outcome: ReadOutcome) => {
+      if (bodyStreamTerminal || bodyStreamFinished) return;
+      bodyStreamTerminal = outcome;
+      stopTimers();
+      completeBodyStream();
+    };
+
+    const resetBodyStreamIdleTimer = (idleTimeoutMs: number) => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (bodyStreamTerminal || bodyStreamFinished) return;
+      idleTimer = setTimeout(
+        () =>
+          finishBodyStream({
+            kind: "error",
+            code: "idle_timeout",
+            message: "Host HTTP request body stream exceeded its idle timeout",
+          }),
+        idleTimeoutMs,
+      );
+    };
+
+    const registerBodyStreamWait = () => {
+      if (
+        settled ||
+        bodyStreamTerminal ||
+        bodyStreamFinished ||
+        bodyStreamPendingSink
+      ) {
+        return;
+      }
+      waits += 1;
+      try {
+        asyncStream.asyncWait(bodyStreamCallback, 0, 0, mainThread);
+      } catch (error) {
+        finishBodyStream({
+          kind: "error",
+          code: "read_failed",
+          message: "Host HTTP request body readiness registration failed",
+          cause: error,
+        });
+      }
+    };
+
+    const finishBodyStreamAtBoundary = () => {
+      if (!framing) return;
+      let extraBytes = 0;
+      try {
+        extraBytes = Number(binaryStream.available?.() || 0);
+      } catch (error) {
+        if (!isClosedStreamError(error)) {
+          finishBodyStream({
+            kind: "error",
+            code: "read_failed",
+            message: "Host HTTP request body availability check failed",
+            cause: error,
+          });
+          return;
+        }
+      }
+      finishBodyStream(
+        extraBytes > 0
+          ? {
+              kind: "error",
+              code: "invalid_framing",
+              message: "Host HTTP request contains bytes beyond Content-Length",
+            }
+          : { kind: "success", framing },
+      );
+    };
+
+    const consumeBodyChunk = (chunk: Uint8Array) => {
+      if (bodyStreamTerminal || bodyStreamFinished) return;
+      let resolveSink: () => void = () => undefined;
+      let rejectSink: (error: unknown) => void = () => undefined;
+      const sink = new Promise<void>((resolve, reject) => {
+        resolveSink = resolve;
+        rejectSink = reject;
+      });
+      bodyStreamPendingSink = sink;
+      try {
+        Promise.resolve(streamBodyOptions.onChunk(chunk)).then(
+          resolveSink,
+          rejectSink,
+        );
+      } catch (error) {
+        rejectSink(error);
+      }
+      void sink.then(
+        () => {
+          bodyStreamPendingSink = null;
+          bodyStreamEmitted += chunk.byteLength;
+          if (bodyStreamTerminal) {
+            completeBodyStream();
+          } else if (framing && bodyStreamEmitted === framing.contentLength) {
+            finishBodyStreamAtBoundary();
+          } else {
+            registerBodyStreamWait();
+          }
+        },
+        (error) => {
+          bodyStreamPendingSink = null;
+          finishBodyStream({
+            kind: "error",
+            code: "read_failed",
+            message: "Host HTTP request body sink failed",
+            cause: error,
+          });
+        },
+      );
+    };
+
+    const bodyStreamCallback = {
+      onInputStreamReady() {
+        if (
+          settled ||
+          bodyStreamTerminal ||
+          bodyStreamFinished ||
+          bodyStreamPendingSink ||
+          !framing
+        ) {
+          return;
+        }
+        const callbackStartedAt = Date.now();
+        let chunk: Uint8Array | null = null;
+        let outcome: ReadOutcome | null = null;
+        try {
+          const available = Number(binaryStream.available?.() || 0);
+          if (available > 0) {
+            const remaining = framing.contentLength - bodyStreamEmitted;
+            if (remaining <= 0) {
+              outcome = {
+                kind: "error",
+                code: "invalid_framing",
+                message:
+                  "Host HTTP request contains bytes beyond Content-Length",
+              };
+            } else {
+              const readLength = Math.min(
+                available,
+                remaining,
+                HOST_HTTP_REQUEST_STREAM_CHUNK_BYTES,
+              );
+              chunk = Uint8Array.from(
+                binaryStream.readByteArray(readLength) || [],
+              );
+              if (!chunk.byteLength) {
+                outcome = {
+                  kind: "error",
+                  code: "read_failed",
+                  message: "Host HTTP request body read returned no bytes",
+                };
+              } else {
+                totalLength += chunk.byteLength;
+                fragments += 1;
+              }
+            }
+          }
+        } catch (error) {
+          outcome = isClosedStreamError(error)
+            ? {
+                kind: "error",
+                code: "early_eof",
+                message: "Host HTTP request ended before framing completed",
+                cause: error,
+              }
+            : {
+                kind: "error",
+                code: "read_failed",
+                message: "Host HTTP request body input read failed",
+                cause: error,
+              };
+        } finally {
+          maxCallbackDurationMs = Math.max(
+            maxCallbackDurationMs,
+            Math.max(0, Date.now() - callbackStartedAt),
+          );
+        }
+        if (outcome) {
+          finishBodyStream(outcome);
+        } else if (chunk) {
+          consumeBodyChunk(chunk);
+        } else {
+          resetBodyStreamIdleTimer(streamIdleTimeoutMs);
+          registerBodyStreamWait();
+        }
+      },
+    };
+
+    let streamBodyOptions: HostHttpRequestBodyStreamOptions;
+    let streamIdleTimeoutMs: number;
+    startBodyStream = (requestedOptions) => {
+      if (
+        !options.deferBody ||
+        !framing ||
+        bodyStreamStarted ||
+        settled ||
+        bodyLimit !== null
+      ) {
+        return Promise.reject(
+          new HostHttpRequestReadError(
+            "read_failed",
+            "Host HTTP request body streaming is unavailable",
+            stats(),
+          ),
+        );
+      }
+      bodyStreamStarted = true;
+      streamBodyOptions = requestedOptions;
+      const requestedMaxBodyBytes = Number(requestedOptions.maxBodyBytes);
+      const maxBodyBytes = Number.isFinite(requestedMaxBodyBytes)
+        ? Math.max(0, Math.floor(requestedMaxBodyBytes))
+        : 0;
+      const requestedIdleTimeoutMs = Number(requestedOptions.idleTimeoutMs);
+      streamIdleTimeoutMs = Number.isFinite(requestedIdleTimeoutMs)
+        ? Math.max(0, Math.floor(requestedIdleTimeoutMs))
+        : 0;
+      const requestedTotalTimeoutMs = Number(requestedOptions.totalTimeoutMs);
+      const totalTimeoutMs = Number.isFinite(requestedTotalTimeoutMs)
+        ? Math.max(0, Math.floor(requestedTotalTimeoutMs))
+        : 0;
+      deferredAdmissionOpen = false;
+      stopTimers();
+
+      if (framing.contentLength > maxBodyBytes) {
+        finishBodyStream({
+          kind: "error",
+          code: "body_too_large",
+          message: "Host HTTP request body is too large",
+        });
+        return bodyStreamCompletion;
+      }
+
+      const bufferedBodyBytes = Math.max(0, totalLength - framing.headerBytes);
+      if (bufferedBodyBytes > framing.contentLength) {
+        finishBodyStream({
+          kind: "error",
+          code: "invalid_framing",
+          message: "Host HTTP request contains bytes beyond Content-Length",
+        });
+        return bodyStreamCompletion;
+      }
+
+      const remainingTotalTimeoutMs =
+        totalTimeoutMs - Math.max(0, Date.now() - startedAt);
+      if (remainingTotalTimeoutMs <= 0) {
+        finishBodyStream({
+          kind: "error",
+          code: "total_timeout",
+          message: "Host HTTP request read exceeded its total timeout",
+        });
+        return bodyStreamCompletion;
+      }
+      totalTimer = setTimeout(
+        () =>
+          finishBodyStream({
+            kind: "error",
+            code: "total_timeout",
+            message: "Host HTTP request read exceeded its total timeout",
+          }),
+        remainingTotalTimeoutMs,
+      );
+
+      if (framing.contentLength === 0) {
+        finishBodyStreamAtBoundary();
+        return bodyStreamCompletion;
+      }
+
+      if (bufferedBodyBytes > 0) {
+        const prefix = copyByteRange(
+          chunks,
+          framing.headerBytes,
+          bufferedBodyBytes,
+        );
+        chunks.length = 0;
+        consumeBodyChunk(prefix);
+      } else {
+        resetBodyStreamIdleTimer(streamIdleTimeoutMs);
+        registerBodyStreamWait();
+      }
+      return bodyStreamCompletion;
+    };
+
     function onAbort() {
-      settleError("aborted", "Host HTTP request read was aborted");
+      if (bodyStreamStarted) {
+        finishBodyStream({
+          kind: "error",
+          code: "aborted",
+          message: "Host HTTP request read was aborted",
+        });
+      } else {
+        settleError("aborted", "Host HTTP request read was aborted");
+      }
     }
 
     abortRead = onAbort;
@@ -499,6 +865,43 @@ export function beginHostHttpRequestRead(
           ),
         limits.idleTimeoutMs,
       );
+    };
+
+    const armDeferredAdmissionTimer = () => {
+      // A deferred body has no budget until the route admits it through
+      // `continue` or `streamBody`; only the head is bounded at this stage.
+      stopTimers();
+      deferredAdmissionOpen = true;
+      idleTimer = setTimeout(
+        () =>
+          settleError(
+            "idle_timeout",
+            "Host HTTP request body admission timed out",
+          ),
+        HOST_HTTP_REQUEST_DEFER_ADMISSION_TIMEOUT_MS,
+      );
+    };
+
+    const armLegacyReadTimers = () => {
+      const remainingTotalTimeoutMs =
+        limits.totalTimeoutMs - Math.max(0, Date.now() - startedAt);
+      if (remainingTotalTimeoutMs <= 0) {
+        settleError(
+          "total_timeout",
+          "Host HTTP request read exceeded its total timeout",
+        );
+        return false;
+      }
+      totalTimer = setTimeout(
+        () =>
+          settleError(
+            "total_timeout",
+            "Host HTTP request read exceeded its total timeout",
+          ),
+        remainingTotalTimeoutMs,
+      );
+      resetIdleTimer();
+      return true;
     };
 
     const inspectChunk = (
@@ -527,7 +930,10 @@ export function beginHostHttpRequestRead(
             if (!parsed.ok) {
               return { kind: "error", ...parsed };
             }
-            if (parsed.contentLength > limits.maxBodyBytes) {
+            if (
+              !options.deferBody &&
+              parsed.contentLength > limits.maxBodyBytes
+            ) {
               return {
                 kind: "error",
                 code: "body_too_large",
@@ -540,6 +946,7 @@ export function beginHostHttpRequestRead(
               headerBytes,
               contentLength: parsed.contentLength,
             });
+            if (options.deferBody) armDeferredAdmissionTimer();
             break;
           } else {
             headerMatch = value === 13 ? 1 : 0;
@@ -660,7 +1067,7 @@ export function beginHostHttpRequestRead(
     };
 
     continueRead = (maxBodyBytes) => {
-      if (settled || !framing) return;
+      if (settled || bodyStreamStarted || !framing) return;
       bodyLimit = Math.max(0, Math.min(limits.maxBodyBytes, maxBodyBytes));
       const bodyBytes = totalLength - framing.headerBytes;
       if (framing.contentLength > bodyLimit || bodyBytes > bodyLimit) {
@@ -668,6 +1075,11 @@ export function beginHostHttpRequestRead(
       } else if (bodyBytes === framing.contentLength) {
         settleSuccess();
       } else {
+        if (deferredAdmissionOpen) {
+          deferredAdmissionOpen = false;
+          stopTimers();
+          if (!armLegacyReadTimers()) return;
+        }
         registerWait();
       }
     };
@@ -712,6 +1124,9 @@ export function beginHostHttpRequestRead(
   return {
     head,
     completion,
+    streamBody(options) {
+      return startBodyStream(options);
+    },
     continue(maxBodyBytes: number) {
       continueRead(maxBodyBytes);
     },

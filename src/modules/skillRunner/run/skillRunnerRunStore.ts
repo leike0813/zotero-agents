@@ -35,6 +35,7 @@ import {
   normalizeAssistantMessageCounts,
   type AssistantMessageCountsSnapshot,
 } from "../../assistant/publication/assistantMessageCounts";
+import { revokeHostBridgeTaskCredentialsForOwner } from "../../hostBridge/server/hostBridgeAuth";
 
 export type SkillRunnerRunApplyState =
   | "idle"
@@ -85,6 +86,7 @@ export type SkillRunnerRunRecord = {
   backendId: string;
   workflowId: string;
   workflowRunId: string;
+  workflowExecutionRef?: string;
   submissionId?: string;
   submissionUnitId?: string;
   jobId: string;
@@ -114,6 +116,7 @@ export type SkillRunnerRunInit = {
   backendId: string;
   workflowId: string;
   workflowRunId: string;
+  workflowExecutionRef?: string;
   submissionId?: string;
   submissionUnitId?: string;
   jobId: string;
@@ -563,6 +566,19 @@ export function buildSkillRunnerRunKey(args: {
   return buildSkillRunnerLocalRunKey(args.localRunId);
 }
 
+export function skillRunnerWorkflowRunKey(context: {
+  workflowRunId?: string;
+  jobId?: string;
+  sequenceStepId?: string;
+}) {
+  const step = context.sequenceStepId;
+  const sequenceJobId =
+    step && context.jobId?.endsWith(`:${step}`)
+      ? context.jobId.slice(0, -step.length - 1)
+      : undefined;
+  return buildSkillRunnerRunKey({ ...context, sequenceJobId });
+}
+
 export function buildSkillRunnerLocalRunKey(localRunIdRaw: unknown) {
   const localRunId = normalizeString(localRunIdRaw);
   return localRunId ? `local:${localRunId}` : "";
@@ -677,6 +693,8 @@ function parseRecord(payload: string): SkillRunnerRunRecord | null {
       backendId,
       workflowId,
       workflowRunId,
+      workflowExecutionRef:
+        normalizeString(parsed.workflowExecutionRef) || undefined,
       submissionId: normalizeString(parsed.submissionId) || undefined,
       submissionUnitId: normalizeString(parsed.submissionUnitId) || undefined,
       jobId,
@@ -826,8 +844,10 @@ function upsertSkillRunnerRunRecord(
     },
   };
   upsertPluginRunStoreEntry("skillrunner", recordToEntry(next));
-  if (isTerminalRunStatus(next.status))
+  if (isTerminalRunStatus(next.status)) {
     revokeAcquisitionGrantsForOwner("skillrunner-run", next.runKey);
+    revokeHostBridgeTaskCredentialsForOwner("skillrunner-run", next.runKey);
+  }
   if (event) {
     appendSkillRunnerRunEventInternal({
       runKey: next.runKey,
@@ -935,6 +955,9 @@ export function applySkillRunnerRunEvent(
     case "backend.snapshot": {
       const existing = resolveEventRunRecord(event);
       if (!existing) return null;
+      if (existing.workflowExecutionRef) {
+        return updateManagedBackendSnapshot(existing, event);
+      }
       return event.runKey
         ? updateSkillRunnerRunStateByRunKey({
             runKey: existing.runKey,
@@ -1052,7 +1075,10 @@ export function applySkillRunnerRunEvent(
       return settleSkillRunnerRun({
         runKey: existing.runKey,
         status: event.status,
-        backendStatus: event.status,
+        backendStatus:
+          existing.workflowExecutionRef && isObject(event.payload)
+            ? normalizeStatus(event.payload.backendStatus, event.status)
+            : event.status,
         result: event.result,
         error: event.error,
         updatedAt: event.updatedAt,
@@ -1128,6 +1154,23 @@ export function applySkillRunnerRunEvent(
   }
 }
 
+export function bindSkillRunnerWorkflowExecution(
+  runKey: string,
+  executionRef: string,
+): SkillRunnerRunRecord | null {
+  const existing = getSkillRunnerRunRecord(normalizeString(runKey));
+  const normalizedRef = normalizeString(executionRef);
+  if (!existing || !normalizedRef) return null;
+  if (existing.workflowExecutionRef) {
+    return existing.workflowExecutionRef === normalizedRef ? existing : null;
+  }
+  return upsertSkillRunnerRunRecord({
+    ...existing,
+    workflowExecutionRef: normalizedRef,
+    updatedAt: nowIso(),
+  });
+}
+
 function createSkillRunnerRun(args: SkillRunnerRunInit) {
   const runKey =
     normalizeString(args.runKey) ||
@@ -1153,6 +1196,9 @@ function createSkillRunnerRun(args: SkillRunnerRunInit) {
     workflowId: normalizeString(args.workflowId) || existing?.workflowId || "",
     workflowRunId:
       normalizeString(args.workflowRunId) || existing?.workflowRunId || "",
+    workflowExecutionRef:
+      normalizeString(args.workflowExecutionRef) ||
+      existing?.workflowExecutionRef,
     submissionId: normalizeString(args.submissionId) || existing?.submissionId,
     submissionUnitId:
       normalizeString(args.submissionUnitId) || existing?.submissionUnitId,
@@ -1787,6 +1833,46 @@ function updateSkillRunnerRunStateByRequest(args: {
     args.eventType
       ? { type: args.eventType, payload: args.eventPayload }
       : undefined,
+  );
+}
+
+function updateManagedBackendSnapshot(
+  existing: SkillRunnerRunRecord,
+  event: Extract<SkillRunnerRunEvent, { type: "backend.snapshot" }>,
+) {
+  const observedState = normalizeStatus(event.state, existing.status);
+  const backendStatus = normalizeStatus(
+    event.backendStatus || observedState,
+    existing.backendStatus || existing.status,
+  );
+  const settled =
+    isTerminalRunStatus(existing.status) ||
+    existing.apply.state === "succeeded" ||
+    existing.apply.state === "failed" ||
+    existing.apply.state === "skipped";
+  const status = settled
+    ? existing.status
+    : isTerminalRunStatus(observedState)
+      ? "running"
+      : observedState;
+  const unchanged =
+    existing.status === status &&
+    existing.backendStatus === backendStatus &&
+    !normalizeString(event.error);
+  return upsertSkillRunnerRunRecord(
+    {
+      ...existing,
+      status,
+      backendStatus,
+      observerState: observerStateForObservedStatus(status, existing),
+      updatedAt: unchanged
+        ? existing.updatedAt
+        : normalizeString(event.updatedAt) || nowIso(),
+    },
+    {
+      type: event.type,
+      payload: event.payload,
+    },
   );
 }
 

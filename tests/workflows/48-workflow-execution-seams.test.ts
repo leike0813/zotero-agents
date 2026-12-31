@@ -33,6 +33,11 @@ import {
 } from "../../src/modules/workflowExecution/preparationSeam";
 import { runWorkflowApplySeam } from "../../src/modules/workflowExecution/applySeam";
 import { runWorkflowExecutionSeam } from "../../src/modules/workflowExecution/runSeam";
+import {
+  getHostBridgeToken,
+  issueHostBridgeTaskCredential,
+  isHostBridgeTaskCredentialBound,
+} from "../../src/modules/hostBridge/server/hostBridgeAuth";
 import { resolveWorkflowJobTerminalResolution } from "../../src/modules/workflowExecution/terminalResolution";
 import {
   executePreparedWorkflowUnit,
@@ -206,10 +211,284 @@ async function createWorkflowRoot(args: {
 }
 
 describe("workflow execution seams", function () {
+  it("settles a submitted step during an open run and reuses its durable receipt", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    let finish!: () => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const barrier = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let writes = 0;
+    let authorized = true;
+    const adapter = {
+      executionRef: "test-open-run/step",
+      authorize: async () => {
+        if (!authorized) throw new Error("revoked");
+        return { step: 1 };
+      },
+      prepare: async (result: string) => ({
+        identity: result,
+        resource: { value: result },
+        discard: async () => {},
+      }),
+      apply: async () => {
+        writes++;
+        started();
+        await barrier;
+        return { status: "succeeded" as const };
+      },
+    };
+    const execution = openWorkflowAgentExecution(adapter);
+    assert.deepEqual((await execution.acquire()).context, { step: 1 });
+    const accepted = await execution.submitResult("validated-result");
+    assert.equal(accepted.status, "accepted");
+    await entered;
+    const duplicate = await execution.submitResult("validated-result");
+    assert.equal(duplicate.submissionId, accepted.submissionId);
+    assert.equal(duplicate.status, "applying");
+    finish();
+    assert.equal((await execution.waitForProcessing())?.nextAction, "complete");
+    const reopened = openWorkflowAgentExecution(adapter);
+    assert.equal(
+      (await reopened.reportFailure("backend exited"))?.status,
+      "succeeded",
+    );
+    assert.equal(
+      (await reopened.submitResult("validated-result")).status,
+      "succeeded",
+    );
+    assert.equal(writes, 1);
+    authorized = false;
+    let denied = false;
+    try {
+      await reopened.getSubmission();
+    } catch {
+      denied = true;
+    }
+    assert.isTrue(denied);
+  });
+
+  it("waits for an authorized in-flight submission before resolving its bundle", async function () {
+    const {
+      getWorkflowExecutionBundleForConsumer,
+      openWorkflowAgentExecution,
+    } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const prepared = deferred<any>();
+    const entered = deferred<void>();
+    const ref = "bundle-awaits-submission";
+    const execution = openWorkflowAgentExecution({
+      executionRef: ref,
+      authorize: async () => ({}),
+      prepare: async () => {
+        entered.resolve();
+        return prepared.promise;
+      },
+      apply: async () => ({ status: "succeeded" as const }),
+    });
+    const submitting = execution.submitResult("result");
+    await entered.promise;
+    assert.isUndefined(await execution.getSubmission());
+    let bundleResolved = false;
+    const bundle = getWorkflowExecutionBundleForConsumer(ref).then((value) => {
+      bundleResolved = true;
+      return value;
+    });
+    await flushMicrotasks();
+    assert.isFalse(bundleResolved);
+    prepared.resolve({
+      identity: "result",
+      resource: { kind: "managed-bundle", path: "/tmp/result" },
+      discard: async () => {},
+    });
+    assert.equal((await submitting).status, "accepted");
+    assert.equal(await bundle, "/tmp/result");
+  });
+
+  it("does not let an unauthorized submission hold bundle lookup open", async function () {
+    const {
+      getWorkflowExecutionBundleForConsumer,
+      openWorkflowAgentExecution,
+    } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const rejectAuthorization = deferred<void>();
+    const ref = "bundle-unauthorized-submit";
+    const execution = openWorkflowAgentExecution({
+      executionRef: ref,
+      authorize: async (action: string) => {
+        if (action === "submit_result") {
+          await rejectAuthorization.promise;
+          throw new Error("revoked");
+        }
+      },
+      prepare: async () => ({
+        identity: "x",
+        resource: "x",
+        discard: async () => {},
+      }),
+      apply: async () => ({ status: "succeeded" as const }),
+    });
+    const pendingSubmission = execution.submitResult("x");
+    assert.isUndefined(await getWorkflowExecutionBundleForConsumer(ref));
+    rejectAuthorization.resolve();
+    try {
+      await pendingSubmission;
+      assert.fail("authorization should reject");
+    } catch (error) {
+      assert.match(String(error), /revoked/);
+    }
+  });
+
+  it("resumes accepted custody after revalidation and keeps a corrected submission linked to its predecessor", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    let definitionAvailable = false;
+    let sourceAvailable = true;
+    const applied: string[] = [];
+    const adapter = {
+      executionRef: "test-recovery/step",
+      authorize: async (action: string) => {
+        if (action === "apply" && !definitionAvailable)
+          throw new Error("definition unavailable");
+      },
+      prepare: async (value: string) => {
+        if (!sourceAvailable) throw new Error("source removed");
+        return { identity: value, resource: value, discard: async () => {} };
+      },
+      apply: async (value: string) => {
+        applied.push(value);
+        return value === "first"
+          ? {
+              status: "failed" as const,
+              correction: "safe-to-revise" as const,
+              evidence: { effects: "rolled_back" },
+            }
+          : { status: "succeeded" as const };
+      },
+    };
+    const first = openWorkflowAgentExecution(adapter);
+    const accepted = await first.submitResult("first");
+    assert.equal((await first.waitForProcessing())?.nextAction, "needs_user");
+    sourceAvailable = false;
+    definitionAvailable = true;
+    const reopened = openWorkflowAgentExecution(adapter);
+    const failed = await reopened.resumeAccepted();
+    assert.equal(failed?.nextAction, "revise");
+    sourceAvailable = true;
+    const second = await reopened.submitResult("fixed");
+    assert.equal(second.supersedes, accepted.submissionId);
+    await reopened.waitForProcessing();
+    assert.deepEqual(await reopened.submitResult("first"), failed);
+    assert.deepEqual(applied, ["first", "fixed"]);
+  });
+
+  it("retries a never-started submission only after verifying the retained result", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const { upsertPluginTaskContextEntry } =
+      await import("../../src/modules/pluginStateStore");
+    for (const intact of [true, false]) {
+      const ref = "restart-before-apply/" + intact;
+      const receipt = {
+        executionRef: ref,
+        submissionId: ref + "/1",
+        status: "accepted",
+        nextAction: "wait",
+      };
+      upsertPluginTaskContextEntry("workflow-agent-execution.v1", {
+        contextId: ref,
+        requestId: ref,
+        backendId: "workflow-agent-execution.v1",
+        state: "1",
+        updatedAt: new Date().toISOString(),
+        payload: JSON.stringify({
+          revision: 1,
+          current: { receipt, identity: "digest", resource: "protected-copy" },
+          history: [],
+        }),
+      });
+      let writes = 0;
+      const execution = openWorkflowAgentExecution({
+        executionRef: ref,
+        authorize: async () => {},
+        prepare: async () => ({
+          identity: "digest",
+          resource: "retry-copy",
+          discard: async () => {},
+        }),
+        verifyAccepted: async (resource: string, identity: string) => {
+          assert.equal(resource, "protected-copy");
+          assert.equal(identity, "digest");
+          if (!intact) throw new Error("Stored result changed");
+        },
+        apply: async (resource: string) => {
+          assert.equal(resource, "protected-copy");
+          writes++;
+          return { status: "succeeded" as const };
+        },
+      });
+      assert.deepEqual(await execution.getSubmission(), receipt);
+      assert.equal(writes, 0);
+      assert.equal(
+        (await execution.submitResult(undefined)).submissionId,
+        receipt.submissionId,
+      );
+      assert.equal(
+        (await execution.waitForProcessing())?.nextAction,
+        intact ? "complete" : "needs_user",
+      );
+      assert.equal(writes, intact ? 1 : 0);
+    }
+  });
+
+  it("preserves an indeterminate write across recovery and subsequent failure reports", async function () {
+    const { openWorkflowAgentExecution, recoverWorkflowAgentExecutions } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    let effects = 0;
+    const execution = openWorkflowAgentExecution({
+      executionRef: "test-unknown/step",
+      authorize: async () => {},
+      prepare: async (value: string) => ({
+        identity: value,
+        resource: value,
+        discard: async () => {},
+      }),
+      apply: async () => {
+        effects++;
+        throw new Error("effect acknowledgment lost");
+      },
+    });
+    await execution.submitResult("result");
+    const unknown = await execution.waitForProcessing();
+    assert.equal(unknown?.status, "outcome_unknown");
+    assert.equal(unknown?.nextAction, "needs_user");
+    recoverWorkflowAgentExecutions();
+    assert.deepEqual(await execution.resumeAccepted(), unknown);
+    assert.deepEqual(
+      await execution.reportFailure("connection closed"),
+      unknown,
+    );
+    assert.equal(effects, 1);
+  });
   for (const sequence of [false, true])
     it(`binds acquisition to SkillRunner ${sequence ? "sequence" : "single"} dispatch and revokes it on submission failure`, async function () {
       let scope: ReturnType<typeof acquisitionScopeFromPermission>;
       let validAtDispatch = false;
+      let scopedCredential = "";
+      let finalScope: Record<string, unknown> | undefined;
+      const initialScope = {
+        kind: "skillrunner-run",
+        frontendScopeId: "preparation-owner",
+      };
+      const initialCredential = await issueHostBridgeTaskCredential(
+        initialScope,
+        "http://127.0.0.1:27655/bridge/v2",
+        getHostBridgeToken(),
+      );
       const run = runWorkflowExecutionSeam(
         {
           prepared: {
@@ -226,6 +505,14 @@ describe("workflow execution seams", function () {
               sequence
                 ? {
                     kind: "skillrunner.sequence.v1",
+                    runtime_options: {
+                      env: {
+                        ZOTERO_BRIDGE_ENDPOINT:
+                          "http://127.0.0.1:27655/bridge/v2",
+                        ZOTERO_BRIDGE_TOKEN: initialCredential,
+                        ZOTERO_BRIDGE_SCOPE: JSON.stringify(initialScope),
+                      },
+                    },
                     steps: [
                       {
                         id: "ingest",
@@ -241,10 +528,10 @@ describe("workflow execution seams", function () {
                     skill_id: "literature-search-ingest",
                     runtime_options: {
                       env: {
-                        ZOTERO_BRIDGE_SCOPE: JSON.stringify({
-                          kind: "skillrunner-run",
-                          frontendScopeId: "caller-chosen",
-                        }),
+                        ZOTERO_BRIDGE_ENDPOINT:
+                          "http://127.0.0.1:27655/bridge/v2",
+                        ZOTERO_BRIDGE_TOKEN: initialCredential,
+                        ZOTERO_BRIDGE_SCOPE: JSON.stringify(initialScope),
                       },
                     },
                   },
@@ -266,13 +553,21 @@ describe("workflow execution seams", function () {
         },
         {
           executeWithProvider: async ({ request }) => {
+            const scopedEnv = (request as any).runtime_options.env;
+            scopedCredential = scopedEnv.ZOTERO_BRIDGE_TOKEN;
+            finalScope = JSON.parse(scopedEnv.ZOTERO_BRIDGE_SCOPE);
             scope = acquisitionScopeFromPermission(
-              JSON.parse(
-                (request as any).runtime_options.env.ZOTERO_BRIDGE_SCOPE,
-              ),
+              finalScope,
             );
             validAtDispatch = hasAcquisitionGrant(scope);
             assert.notEqual(scope?.ownerId, "caller-chosen");
+            assert.isTrue(
+              await isHostBridgeTaskCredentialBound(
+                scopedCredential,
+                finalScope,
+                getHostBridgeToken(),
+              ),
+            );
             throw new Error("synthetic dispatch failure");
           },
           openAssistantWorkspaceSidebar: () => undefined,
@@ -280,10 +575,431 @@ describe("workflow execution seams", function () {
         },
       );
       await run.idlePromise;
+      await run.terminalPromise;
       assert.isOk(scope);
       assert.isTrue(validAtDispatch);
       assert.isFalse(hasAcquisitionGrant(scope));
+      assert.isFalse(
+        await isHostBridgeTaskCredentialBound(
+          scopedCredential,
+          finalScope,
+          getHostBridgeToken(),
+        ),
+      );
     });
+
+  it("revokes SkillRunner task credentials on terminal failure without an acquisition grant", async function () {
+    const scope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "terminal-owned-task",
+    };
+    const token = await issueHostBridgeTaskCredential(
+      scope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    let dispatchedToken = "";
+    let dispatchedScope: Record<string, unknown> | undefined;
+    const run = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "terminal-revoke",
+              execution: { zoteroHostAccess: { required: true } },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "skillrunner.job.v1",
+              skill_id: "test-skill",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT: "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: token,
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(scope),
+                },
+              },
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "skillrunner",
+            requestKind: "skillrunner.job.v1",
+            providerOptions: {},
+            backend: {
+              id: "terminal-backend",
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8030",
+            },
+          },
+        } as any,
+      },
+      {
+        executeWithProvider: async ({ request }) => {
+          const env = (request as any).runtime_options.env;
+          dispatchedToken = env.ZOTERO_BRIDGE_TOKEN;
+          dispatchedScope = JSON.parse(env.ZOTERO_BRIDGE_SCOPE);
+          assert.isTrue(
+            await isHostBridgeTaskCredentialBound(
+              dispatchedToken,
+              dispatchedScope,
+              getHostBridgeToken(),
+            ),
+          );
+          throw new Error("terminal failure");
+        },
+        openAssistantWorkspaceSidebar: () => undefined,
+        focusSkillRunnerWorkspace: () => undefined,
+      },
+    );
+    await run.idlePromise;
+    await run.terminalPromise;
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(
+        token,
+        scope,
+        getHostBridgeToken(),
+      ),
+    );
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(
+        dispatchedToken,
+        dispatchedScope,
+        getHostBridgeToken(),
+      ),
+    );
+  });
+
+  it("revokes runKey-owned task credentials when the persisted SkillRunner run becomes terminal", async function () {
+    const run = applySkillRunnerRunEvent({
+      type: "submit.local_created",
+      init: {
+        backendId: "credential-terminal-backend",
+        workflowId: "credential-terminal-workflow",
+        workflowRunId: "credential-terminal-run",
+        jobId: "credential-terminal-job",
+        taskName: "credential terminal",
+      },
+    });
+    assert.isOk(run);
+    const scope = {
+      kind: "skillrunner-run",
+      frontendScopeId: run!.runKey,
+    };
+    const token = await issueHostBridgeTaskCredential(
+      scope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    assert.isTrue(
+      await isHostBridgeTaskCredentialBound(token, scope, getHostBridgeToken()),
+    );
+
+    applySkillRunnerRunEvent({
+      type: "backend.terminal",
+      runKey: run!.runKey,
+      status: "failed",
+      error: "terminal test",
+    });
+
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(token, scope, getHostBridgeToken()),
+    );
+  });
+
+  it("does not reissue or revoke credentials for an unbound caller supplied scope", async function () {
+    const otherScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "another-live-task",
+    };
+    const otherToken = await issueHostBridgeTaskCredential(
+      otherScope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    const callerScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "another-live-task",
+    };
+    const run = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "unbound-task-credential",
+              execution: { zoteroHostAccess: { required: true } },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "skillrunner.job.v1",
+              skill_id: "test-skill",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT:
+                    "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: "zbrt1." + "0".repeat(48),
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(callerScope),
+                },
+              },
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "skillrunner",
+            requestKind: "skillrunner.job.v1",
+            providerOptions: {},
+            backend: {
+              id: "unbound-backend",
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8030",
+            },
+          },
+        } as any,
+      },
+      {
+        executeWithProvider: async ({ request }) => {
+          const env = (request as any).runtime_options.env;
+          assert.equal(env.ZOTERO_BRIDGE_TOKEN, "zbrt1." + "0".repeat(48));
+          assert.deepEqual(JSON.parse(env.ZOTERO_BRIDGE_SCOPE), callerScope);
+          throw new Error("terminal failure");
+        },
+        openAssistantWorkspaceSidebar: () => undefined,
+        focusSkillRunnerWorkspace: () => undefined,
+      },
+    );
+    await run.idlePromise;
+    await run.terminalPromise;
+    assert.isTrue(
+      await isHostBridgeTaskCredentialBound(
+        otherToken,
+        otherScope,
+        getHostBridgeToken(),
+      ),
+    );
+  });
+
+  it("retains the preparation credential across sequence steps and revokes every step credential at terminal", async function () {
+    const preparationScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "sequence-preparation-owner",
+    };
+    const preparationToken = await issueHostBridgeTaskCredential(
+      preparationScope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    const dispatched: Array<{
+      token: string;
+      scope: Record<string, unknown>;
+    }> = [];
+    const run = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "sequence-credential-lifecycle",
+              execution: { zoteroHostAccess: { required: true } },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "skillrunner.sequence.v1",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT:
+                    "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: preparationToken,
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(preparationScope),
+                },
+              },
+              steps: [
+                {
+                  id: "first",
+                  skill_id: "first-skill",
+                  mode: "auto",
+                  workspace: "new",
+                },
+                {
+                  id: "second",
+                  skill_id: "second-skill",
+                  mode: "auto",
+                  workspace: "reuse-workflow",
+                },
+              ],
+              final_step_id: "second",
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "skillrunner",
+            requestKind: "skillrunner.sequence.v1",
+            providerOptions: {},
+            backend: {
+              id: "sequence-credential-backend",
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8030",
+            },
+          },
+        } as any,
+      },
+      {
+        executeWithProvider: async ({ request }) => {
+          const env = (request as any).runtime_options.env;
+          const token = env.ZOTERO_BRIDGE_TOKEN;
+          const scope = JSON.parse(env.ZOTERO_BRIDGE_SCOPE);
+          assert.notEqual(token, preparationToken);
+          assert.isTrue(
+            await isHostBridgeTaskCredentialBound(
+              token,
+              scope,
+              getHostBridgeToken(),
+            ),
+          );
+          assert.isTrue(
+            await isHostBridgeTaskCredentialBound(
+              preparationToken,
+              preparationScope,
+              getHostBridgeToken(),
+            ),
+          );
+          dispatched.push({ token, scope });
+          return {
+            status: "succeeded",
+            requestId: `sequence-request-${dispatched.length}`,
+            fetchType: "result",
+            resultJson: { ok: true },
+          };
+        },
+        openAssistantWorkspaceSidebar: () => undefined,
+        focusSkillRunnerWorkspace: () => undefined,
+      },
+    );
+    await run.idlePromise;
+    await run.terminalPromise;
+    assert.lengthOf(dispatched, 2);
+    for (const credential of dispatched) {
+      assert.isFalse(
+        await isHostBridgeTaskCredentialBound(
+          credential.token,
+          credential.scope,
+          getHostBridgeToken(),
+        ),
+      );
+    }
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(
+        preparationToken,
+        preparationScope,
+        getHostBridgeToken(),
+      ),
+    );
+  });
+
+  it("revokes only verified preparation credentials when a queued SkillRunner run terminates before dispatch", async function () {
+    const preparedScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "queued-preparation-owner",
+    };
+    const preparedToken = await issueHostBridgeTaskCredential(
+      preparedScope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    const unrelatedScope = {
+      kind: "skillrunner-run",
+      frontendScopeId: "unrelated-owner",
+    };
+    const unrelatedToken = await issueHostBridgeTaskCredential(
+      unrelatedScope,
+      "http://127.0.0.1:27655/bridge/v2",
+      getHostBridgeToken(),
+    );
+    let dispatchCount = 0;
+    const run = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "queued-credential-cleanup",
+              execution: { zoteroHostAccess: { required: true } },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "skillrunner.job.v1",
+              skill_id: "prepared-skill",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT:
+                    "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: preparedToken,
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(preparedScope),
+                },
+              },
+            },
+            {
+              kind: "skillrunner.job.v1",
+              skill_id: "untrusted-skill",
+              runtime_options: {
+                env: {
+                  ZOTERO_BRIDGE_ENDPOINT:
+                    "http://127.0.0.1:27655/bridge/v2",
+                  ZOTERO_BRIDGE_TOKEN: "zbrt1." + "f".repeat(48),
+                  ZOTERO_BRIDGE_SCOPE: JSON.stringify(unrelatedScope),
+                },
+              },
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "skillrunner",
+            requestKind: "skillrunner.job.v1",
+            providerOptions: {},
+            backend: {
+              id: "queued-cleanup-backend",
+              type: "skillrunner",
+              baseUrl: "http://127.0.0.1:8030",
+            },
+          },
+        } as any,
+      },
+      {
+        createQueue: () =>
+          ({
+            enqueue: () => "queued-job",
+            waitForIdle: () => Promise.resolve(),
+            getJob: () => ({ id: "queued-job", state: "canceled" }),
+          }) as any,
+        resolveWorkflowJobTerminalResolution: () =>
+          ({ kind: "canonical-ready", slotStatus: "canceled" }) as any,
+        executeWithProvider: async () => {
+          dispatchCount++;
+          throw new Error("must remain queued");
+        },
+        openAssistantWorkspaceSidebar: () => undefined,
+        focusSkillRunnerWorkspace: () => undefined,
+      },
+    );
+    await run.idlePromise;
+    await run.terminalPromise;
+    assert.equal(dispatchCount, 0);
+    assert.isFalse(
+      await isHostBridgeTaskCredentialBound(
+        preparedToken,
+        preparedScope,
+        getHostBridgeToken(),
+      ),
+    );
+    assert.isTrue(
+      await isHostBridgeTaskCredentialBound(
+        unrelatedToken,
+        unrelatedScope,
+        getHostBridgeToken(),
+      ),
+    );
+  });
 
   for (const backendStatus of [
     "waiting_user",
@@ -2304,7 +3020,7 @@ describe("workflow execution seams", function () {
         resolveWorkflowExecutionContext: async () =>
           fakeExecutionContext as any,
         buildSkillRunnerHostBridgeEnv: async (args) => {
-          assert.deepEqual(args, { backendUrl: "http://127.0.0.1:8030" });
+          assert.equal(args.backendUrl, "http://127.0.0.1:8030");
           return {
             ok: true,
             endpoint: "http://127.0.0.1:27655/bridge/v2",
@@ -2327,41 +3043,48 @@ describe("workflow execution seams", function () {
     if (result.status !== "ready") {
       return;
     }
+    const issuedScopes: Array<{ kind: string; frontendScopeId: string }> = [];
     const built = await buildPreparedWorkflowUnitExecution(
       {
         prepared: result.prepared,
         unit: result.prepared.plan.units[0],
       },
       {
-        executeBuildRequests: async () =>
-          [
-            {
-              kind: "skillrunner.job.v1",
-              skill_id: "literature-search-ingest",
-              runtime_options: {
-                execution_mode: "interactive",
-                env: {
-                  KEEP_ME: "yes",
-                  ZOTERO_BRIDGE_ENDPOINT: "http://old.example/bridge/v2",
-                  ZOTERO_BRIDGE_CONNECTION_MODE: "local",
-                },
-                zotero_host_access: {
-                  required: true,
-                  auto_approve_writes: true,
-                },
+        executeBuildRequests: async () => {
+          const request = {
+            kind: "skillrunner.job.v1",
+            skill_id: "literature-search-ingest",
+            runtime_options: {
+              execution_mode: "interactive",
+              env: {
+                KEEP_ME: "yes",
+                ZOTERO_BRIDGE_ENDPOINT: "http://old.example/bridge/v2",
+                ZOTERO_BRIDGE_CONNECTION_MODE: "local",
               },
-              parameter: { query: "exact paper" },
+              zotero_host_access: {
+                required: true,
+                auto_approve_writes: true,
+              },
             },
-          ] as any,
+            parameter: { query: "exact paper" },
+          };
+          return [
+            request,
+            { ...request, parameter: { query: "second paper" } },
+          ] as any;
+        },
         buildSkillRunnerHostBridgeEnv: async (args) => {
-          assert.deepEqual(args, { backendUrl: "http://127.0.0.1:8030" });
+          assert.equal(args.backendUrl, "http://127.0.0.1:8030");
+          assert.equal(args.scope.kind, "skillrunner-run");
+          assert.match(args.scope.frontendScopeId, /^skillrunner-scope-/);
+          issuedScopes.push(args.scope);
           return {
             ok: true,
             endpoint: "http://127.0.0.1:27655/bridge/v2",
             connectionMode: "local",
             env: {
               ZOTERO_BRIDGE_ENDPOINT: "http://127.0.0.1:27655/bridge/v2",
-              ZOTERO_BRIDGE_TOKEN: "runtime-token",
+              ZOTERO_BRIDGE_TOKEN: `runtime-token-${args.scope.frontendScopeId}`,
               ZOTERO_BRIDGE_CONNECTION_MODE: "local",
             },
           };
@@ -2381,12 +3104,18 @@ describe("workflow execution seams", function () {
     assert.notProperty(runtimeOptions, "workspace");
     const env = runtimeOptions.env;
     const scope = JSON.parse(env.ZOTERO_BRIDGE_SCOPE);
+    const secondEnv = (built.built.requests[1] as any).runtime_options.env;
+    const secondScope = JSON.parse(secondEnv.ZOTERO_BRIDGE_SCOPE);
+    assert.deepEqual(scope, issuedScopes[0]);
+    assert.deepEqual(secondScope, issuedScopes[1]);
+    assert.notEqual(scope.frontendScopeId, secondScope.frontendScopeId);
+    assert.notEqual(env.ZOTERO_BRIDGE_TOKEN, secondEnv.ZOTERO_BRIDGE_TOKEN);
     assert.deepEqual(
       { ...env, ZOTERO_BRIDGE_SCOPE: undefined },
       {
         KEEP_ME: "yes",
         ZOTERO_BRIDGE_ENDPOINT: "http://127.0.0.1:27655/bridge/v2",
-        ZOTERO_BRIDGE_TOKEN: "runtime-token",
+        ZOTERO_BRIDGE_TOKEN: `runtime-token-${scope.frontendScopeId}`,
         ZOTERO_BRIDGE_CONNECTION_MODE: "local",
         ZOTERO_BRIDGE_SCOPE: undefined,
       },
@@ -5378,6 +6107,299 @@ describe("workflow execution seams", function () {
         ),
       ),
     ]);
+  });
+
+  it("settles a managed SkillRunner Host success from its receipt after a late backend failure", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const { bindSkillRunnerWorkflowExecution, buildSkillRunnerSingleRunKey } =
+      await import("../../src/modules/skillRunner/run/skillRunnerRunStore");
+    resetSkillRunnerRunStoreForTests();
+    const workflowRunId = "managed-terminal-run";
+    const jobId = "managed-terminal-job";
+    const requestId = "managed-terminal-request";
+    const backendId = "managed-terminal-backend";
+    const executionRef = "managed-terminal-assignment/request";
+    const runKey = buildSkillRunnerSingleRunKey({ workflowRunId, jobId });
+    applySkillRunnerRunEvent({
+      type: "submit.local_created",
+      backendId,
+      init: {
+        runKey,
+        backendId,
+        workflowId: "managed-terminal-workflow",
+        workflowRunId,
+        jobId,
+        taskName: "managed result",
+      } as any,
+    });
+    applySkillRunnerRunEvent({
+      type: "request.created",
+      runKey,
+      requestId,
+    });
+    assert.isOk(bindSkillRunnerWorkflowExecution(runKey, executionRef));
+    applySkillRunnerRunEvent({
+      type: "backend.terminal",
+      runKey,
+      status: "failed",
+      backendStatus: "failed",
+    });
+
+    const execution = openWorkflowAgentExecution({
+      executionRef,
+      authorize: async () => ({}),
+      prepare: async () => ({
+        identity: "bundle-id",
+        resource: "bundle",
+        discard: async () => {},
+      }),
+      apply: async () => ({ status: "succeeded" as const }),
+    });
+    await execution.submitResult("bundle");
+    const receipt = await execution.waitForProcessing();
+
+    const resolution = resolveWorkflowJobTerminalResolution({
+      workflowRunId,
+      jobId,
+      queue: {
+        getJob: () => ({
+          id: jobId,
+          state: "failed",
+          request: { kind: "skillrunner.job.v1" },
+          meta: { backendId, backendType: "skillrunner", requestId },
+          result: {
+            status: "failed",
+            requestId,
+            workflowExecutionRef: executionRef,
+          },
+        }),
+      } as any,
+    });
+    assert.deepEqual(resolution, {
+      kind: "canonical-ready",
+      slotStatus: "succeeded",
+      outcome: {
+        terminalState: "succeeded",
+        requestId,
+        submissionId: receipt?.submissionId,
+      },
+    });
+    applySkillRunnerRunEvent({
+      type: "backend.terminal",
+      runKey,
+      status: "succeeded",
+      backendStatus: "succeeded",
+    });
+    const deferredRecovery = resolveWorkflowJobTerminalResolution({
+      workflowRunId,
+      jobId,
+      queue: {
+        getJob: () => ({
+          id: jobId,
+          state: "succeeded",
+          request: { kind: "skillrunner.job.v1" },
+          meta: { backendId, backendType: "skillrunner", requestId },
+          result: {
+            status: "deferred",
+            requestId,
+          },
+        }),
+      } as any,
+    });
+    assert.deepEqual(deferredRecovery, resolution);
+    let duplicateApplyCalls = 0;
+    const summary = await runWorkflowApplySeam(
+      {
+        runState: {
+          workflow: {
+            manifest: {
+              id: "managed-terminal-workflow",
+              label: "Managed terminal workflow",
+              provider: "skillrunner",
+              request: { kind: "skillrunner.job.v1" },
+              hooks: { applyResult: "hooks/applyResult.js" },
+            },
+          } as any,
+          requests: [{ kind: "skillrunner.job.v1" }],
+          queue: {
+            getJob: () => ({
+              id: jobId,
+              state: "failed",
+              request: { kind: "skillrunner.job.v1" },
+              meta: { backendId, backendType: "skillrunner", requestId },
+              result: {
+                status: "failed",
+                requestId,
+                workflowExecutionRef: executionRef,
+              },
+            }),
+          } as any,
+          jobIds: [jobId],
+          runId: workflowRunId,
+          totalJobs: 1,
+          idlePromise: Promise.resolve(),
+        },
+        messageFormatter: createLocalizedMessageFormatter(),
+      },
+      {
+        appendRuntimeLog: () => undefined,
+        executeApplyResult: async () => {
+          duplicateApplyCalls += 1;
+          return { ok: true };
+        },
+      },
+    );
+    assert.equal(duplicateApplyCalls, 0);
+    assert.equal(summary.succeeded, 1);
+    assert.deepInclude(summary.jobOutcomes[0], {
+      terminalState: "succeeded",
+      structuredApplyResult: { submissionId: receipt?.submissionId },
+    });
+    const settledRun = (
+      await import("../../src/modules/skillRunner/run/skillRunnerRunStore")
+    ).getSkillRunnerRunRecord(runKey);
+    assert.equal(settledRun?.apply.state, "succeeded");
+  });
+
+  it("keeps managed aggregate child receipts on the aggregate apply path", async function () {
+    const { openWorkflowAgentExecution } =
+      await import("../../src/modules/workflowExecution/workflowAgentExecution");
+    const { bindSkillRunnerWorkflowExecution, buildSkillRunnerSingleRunKey } =
+      await import("../../src/modules/skillRunner/run/skillRunnerRunStore");
+    resetSkillRunnerRunStoreForTests();
+    const workflowRunId = "managed-aggregate-run";
+    const jobId = "managed-aggregate-job";
+    const requestId = "managed-aggregate-request";
+    const backendId = "managed-aggregate-backend";
+    const executionRef = "managed-aggregate-assignment/request";
+    const runKey = buildSkillRunnerSingleRunKey({ workflowRunId, jobId });
+    applySkillRunnerRunEvent({
+      type: "submit.local_created",
+      backendId,
+      init: {
+        runKey,
+        backendId,
+        workflowId: "managed-aggregate-workflow",
+        workflowRunId,
+        jobId,
+        taskName: "aggregate child",
+      } as any,
+    });
+    applySkillRunnerRunEvent({ type: "request.created", runKey, requestId });
+    assert.isOk(bindSkillRunnerWorkflowExecution(runKey, executionRef));
+    applySkillRunnerRunEvent({
+      type: "backend.terminal",
+      runKey,
+      status: "failed",
+      backendStatus: "failed",
+    });
+    const execution = openWorkflowAgentExecution({
+      executionRef,
+      authorize: async () => ({}),
+      prepare: async () => ({
+        identity: "child-id",
+        resource: "child-bundle",
+        discard: async () => {},
+      }),
+      apply: async () => ({
+        status: "succeeded" as const,
+        evidence: { effect: "step-output" },
+      }),
+    });
+    await execution.submitResult("child-bundle");
+    await execution.waitForProcessing();
+
+    const job = {
+      id: jobId,
+      state: "succeeded",
+      request: { kind: "skillrunner.job.v1" },
+      meta: { backendId, backendType: "skillrunner", requestId },
+      result: {
+        status: "succeeded",
+        requestId,
+        workflowExecutionRef: executionRef,
+        resultJson: { artifact: "ready" },
+      },
+    };
+    assert.deepEqual(
+      resolveWorkflowJobTerminalResolution({
+        workflowRunId,
+        jobId,
+        queue: { getJob: () => job } as any,
+      }),
+      { kind: "local-ready", slotStatus: "succeeded" },
+    );
+    assert.deepEqual(
+      resolveWorkflowJobTerminalResolution({
+        workflowRunId,
+        jobId,
+        queue: {
+          getJob: () => ({
+            ...job,
+            request: { kind: "skillrunner.sequence.v1" },
+          }),
+        } as any,
+      }),
+      { kind: "pending", slotStatus: "succeeded" },
+    );
+
+    let aggregateApplyCalls = 0;
+    const summary = await runWorkflowApplySeam(
+      {
+        runState: {
+          workflow: {
+            manifest: {
+              id: "managed-aggregate-workflow",
+              label: "Managed aggregate workflow",
+              provider: "skillrunner",
+              request: { kind: "skillrunner.job.v1" },
+              hooks: { applyResult: "hooks/applyResult.js" },
+            },
+          } as any,
+          requests: [{ targetParentRef: { libraryId: 1, key: "PARENT01" } }],
+          preflight: {
+            requestUnits: [{ unitId: "child-1", unitOrder: 1 }],
+            aggregates: [
+              {
+                id: "group-1",
+                mode: "single-apply",
+                applyWhen: "all-succeeded",
+                orderBy: "unit.order",
+                requestIndexes: [0],
+              },
+            ],
+          },
+          queue: { getJob: () => job } as any,
+          jobIds: [jobId],
+          runId: workflowRunId,
+          totalJobs: 1,
+          idlePromise: Promise.resolve(),
+        },
+        messageFormatter: createLocalizedMessageFormatter(),
+      },
+      {
+        appendRuntimeLog: () => undefined,
+        openRunResultBundleReader: async () =>
+          ({
+            bundleReader: {},
+            dispose: async () => {},
+          }) as any,
+        createWorkflowResultContext: async ({ runResult }: any) =>
+          ({
+            resultJson: runResult.resultJson,
+            responseJson: runResult.responseJson,
+          }) as any,
+        createUnavailableBundleReader: () => ({}) as any,
+        executeApplyResult: async () => {
+          aggregateApplyCalls += 1;
+          return { ok: true };
+        },
+      },
+    );
+    assert.equal(aggregateApplyCalls, 1);
+    assert.equal(summary.succeeded, 1);
+    assert.deepEqual(summary.failureReasons, []);
   });
 
   it("skips apply when terminal resolution is already canonically canceled", async function () {

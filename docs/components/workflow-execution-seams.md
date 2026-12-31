@@ -248,6 +248,45 @@ not require that handoff.
 
 ## Apply Ownership
 
+The shared workflow agent execution owner tracks one assigned step attempt per
+`executionRef`. Its adapter checks the current caller and assignment for
+acquire, submit, receipt lookup and failure reporting. Acceptance pins the
+validated result and its managed artifacts in Host storage. The receipt can
+advance during the backend run. A repeated delivery of equivalent content
+returns its existing submission identity, including after reconnecting.
+
+Managed built-in Pi Skill Runs bind their request ID before the first turn.
+The Pi gateway projects the four MCP workflow operations in process, with the
+assigned reference fixed in each tool schema. The Host derives the owner from
+the active Pi request. No CLI process or external MCP credential is needed.
+Standalone Skill Runs continue to use `submit_skill_result`.
+
+Pi seals validated business JSON before handing it to the Host. Only declared
+workspace-relative artifacts enter the managed bundle. After acceptance Pi
+waits for the Host receipt. The apply seam verifies the assignment and records
+the outcome without repeating the hook. On restart a successful Host receipt
+can settle an interrupted Pi claim. A step-output receipt proves delivery
+only, so the sequence or aggregate still owns its final apply.
+
+The Host Bridge agent-run adapter takes custody of the whole approved batch
+before dispatching individual package hooks. A repeat POST for an identical
+batch returns its recorded result or a receipt URL while processing. After a
+restart, GET on the same apply URL reads the durable evidence. An explicit POST
+with `{"resumeAccepted":true}` checks the caller, approval, inputs and contract
+again and processes only results whose apply never started. An interrupted
+write requires domain reconciliation. Completed per-request effects survive
+recovery of the batch.
+
+Inline results are limited to 768 KiB. The adapter also accepts a local result
+directory or ZIP and validates its files against the assigned output schema
+and any supplied file manifest. Apply reads the accepted Host copy. Retention
+releases successful copies after consumption and failed copies after seven
+days. Pending writes and indeterminate outcomes keep their recovery material.
+
+Clients sharing a persistent bridge bearer share its execution identity.
+Managed sessions use a live Host-issued grant. Receipt reads and operation
+replays revalidate that identity, including after credential rotation.
+
 Single SkillRunner apply is foreground workflow work:
 
 - terminal success triggers provider result or bundle fetch

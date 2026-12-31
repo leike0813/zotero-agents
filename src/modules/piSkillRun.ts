@@ -260,6 +260,7 @@ type State = PiTranscriptState & {
   turnId: string;
   workflow: ProviderExecuteArgs["orchestrationContext"];
   prepared?: PreparedSkillRun;
+  workflowExecutionRef?: string;
   /** Admission-time workspace binding, present even when preparation fails. */
   workspace?: AcpSkillRunnerWorkspace;
   model?: PiModelSelectionSnapshot;
@@ -711,6 +712,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           cycles: Array.isArray(payload.cycles) ? payload.cycles : [],
           stall: (payload as PiRuntimeLoopGuardState).stall,
         };
+      else if (
+        entry.kind === "skill_run_prepared" &&
+        typeof payload.workflowExecutionRef === "string"
+      )
+        state.workflowExecutionRef = payload.workflowExecutionRef;
       else if (entry.kind === "skill_run_result_sealed")
         state.sealed = payload as unknown as State["sealed"];
       else if (entry.kind === "skill_run_outcome") {
@@ -1416,14 +1422,26 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           ).prepared;
       if (state.outcome) return state.outcome;
       state.prepared = prepared;
+      const prepareExecution =
+        args.orchestrationContext?.prepareWorkflowExecution;
+      if (prepareExecution) {
+        state.workflowExecutionRef = await prepareExecution(requestId);
+        if (!state.workflowExecutionRef?.trim())
+          throw new Error("workflow_assignment_missing");
+      }
       await fact(requestId, "skill_run_prepared", {
+        ...(state.workflowExecutionRef
+          ? { workflowExecutionRef: state.workflowExecutionRef }
+          : {}),
         runtimeDir: prepared.workspace.runtimeDir,
         workspaceDir: prepared.workspace.workspaceDir,
         snapshotDigest: prepared.provenance.snapshotDigest,
       });
       return await start(
         state,
-        "Execute the prepared Skill and submit its output with submit_skill_result.",
+        state.workflowExecutionRef
+          ? `Call workflow_execution_acquire with executionRef ${JSON.stringify(state.workflowExecutionRef)}. Use the prepared workspace. Submit business JSON with workflow_execution_submit_result using that reference and workspace-relative artifact paths. The Host copies declared artifacts. Check uncertain delivery with workflow_execution_get_submission. Report failures with workflow_execution_report_failure.`
+          : "Execute the prepared Skill and submit its output with submit_skill_result.",
       );
     } catch {
       return (
@@ -1611,9 +1629,81 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       return (await native.resolveWorkspaceFile(path)).path;
     };
   }
-  async function resultDefinition(
+  function submitToolName(state: State) {
+    return state.workflowExecutionRef
+      ? "workflow_execution_submit_result"
+      : "submit_skill_result";
+  }
+  async function resultDefinitions(
     state: State,
-  ): Promise<PiGatewayToolDefinition> {
+  ): Promise<PiGatewayToolDefinition[]> {
+    const submit = resultDefinition(state);
+    const executionRef = state.workflowExecutionRef;
+    if (!executionRef) return [submit];
+    const { workflowExecutionToolDefinitions, executeWorkflowExecutionTool } =
+      await import("./hostBridge/workflow/hostBridgeWorkflowExecutionProjection");
+    const { trustedPiExecutionOwner } =
+      await import("./hostBridge/server/hostBridgeExecutionOwner");
+    return workflowExecutionToolDefinitions.map(
+      ({ name, description, inputSchema }) => {
+        const isSubmit = name === submitToolName(state);
+        const effect =
+          name === "workflow_execution_report_failure"
+            ? "workspace-mutation"
+            : "bounded-read";
+        return {
+          ...submit,
+          capabilityId: name,
+          name,
+          description: isSubmit
+            ? "Submit business JSON and declared workspace artifacts to the assigned workflow."
+            : description,
+          schema: {
+            ...inputSchema,
+            properties: {
+              ...inputSchema.properties,
+              executionRef: { type: "string", const: executionRef },
+              ...(isSubmit
+                ? { result: state.prepared!.schemas.output?.document || {} }
+                : {}),
+            },
+          },
+          ...(!isSubmit
+            ? ({
+                minimumEffects: [effect],
+                classify: () => ({
+                  effects: [effect],
+                  authorizationKeys: [],
+                  resourceKeys: [executionRef],
+                  cost: 1,
+                }),
+                async execute(args) {
+                  const value = await executeWorkflowExecutionTool(name, args, {
+                    getExecutionOwner: () =>
+                      trustedPiExecutionOwner(state.requestId),
+                  });
+                  if (name === "workflow_execution_report_failure")
+                    await sealOutcome(
+                      state,
+                      failureResult(
+                        state,
+                        "workflow_execution_failed",
+                        "execute",
+                      ),
+                    );
+                  return {
+                    status: "completed",
+                    effectCertainty: "confirmed_complete",
+                    value: json(value),
+                  };
+                },
+              } satisfies Partial<PiGatewayToolDefinition>)
+            : {}),
+        };
+      },
+    );
+  }
+  function resultDefinition(state: State): PiGatewayToolDefinition {
     const prepared = state.prepared!;
     const schema = prepared.schemas.output?.document || {};
     return {
@@ -1756,7 +1846,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       : undefined;
     const tools = [
       ...(repair?.definitions ?? (await definitions(state, signal))),
-      ...(!state.sealed ? [await resultDefinition(state)] : []),
+      ...(!state.sealed ? await resultDefinitions(state) : []),
       ...(state.mode === "interactive" && !repair ? [askDefinition] : []),
     ];
     // The owner lease owns the absolute turn deadline and the process-wide
@@ -1898,7 +1988,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   }
   function modelTools(tools: PiGatewayTurn["catalog"]["tools"], state: State) {
     return tools
-      .filter((tool) => !(state.sealed && tool.name === "submit_skill_result"))
+      .filter((tool) => !(state.sealed && tool.name === submitToolName(state)))
       .map((tool) => ({
         name: tool.name,
         description: tool.description,
@@ -1919,7 +2009,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       prepared.instructions.skillMd?.content,
       prepared.instructions.run?.content,
       state.repairRounds
-        ? `Submission repair ${state.repairRounds} of ${MAX_SUBMISSION_REPAIRS}. No result has been accepted. Check the prepared output schema and any rejection feedback. Only inspect or repair workspace files as needed, then call submit_skill_result alone with protocolVersion 1 and the complete result. Do not repeat the task or finish with text.`
+        ? `Submission repair ${state.repairRounds} of ${MAX_SUBMISSION_REPAIRS}. No result has been accepted. Check the prepared output schema and any rejection feedback. Only inspect or repair workspace files as needed, then call ${submitToolName(state)} alone with ${state.workflowExecutionRef ? "the assigned executionRef" : "protocolVersion 1"} and the complete result. Do not repeat the task or finish with text.`
         : state.pythonExecutable
           ? "Use the Shell tool's prepared Python interpreter and Skill root for all relative script examples in the Skill instructions. Keep the task workspace as the working directory."
           : undefined,
@@ -2317,7 +2407,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     allCalls = calls,
   ) {
     if (
-      allCalls.some((call) => call.name === "submit_skill_result") &&
+      allCalls.some((call) => call.name === submitToolName(state)) &&
       allCalls.length !== 1
     )
       return {
@@ -2326,8 +2416,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           name: call.name,
           text: JSON.stringify({
             code: "skill_result_batch_exclusive",
-            suggestion:
-              "No calls ran. Finish other work, then call submit_skill_result alone.",
+            suggestion: `No calls ran. Finish other work, then call ${submitToolName(state)} alone.`,
           }),
           isError: true,
         })),
@@ -2368,7 +2457,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       return { results, suspended: true };
     }
     if (state.status === "canceled") return { results, suspendedRun: true };
-    if (state.sealed) return { results, suspendedRun: true };
+    if (state.sealed || state.outcome) return { results, suspendedRun: true };
     if (!questionError && asks.length) {
       await createInteraction(state, asks);
       return { results, waitingUser: true };
@@ -2398,6 +2487,20 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       `result-${result.callId}`,
     );
     state.counts.tool++;
+  }
+  async function openPiExecution(
+    requestId: string,
+    executionRef: string,
+    piWorkspace?: import("./workflowExecution/managedSubmissionBundle").WorkflowArtifactWorkspace,
+  ) {
+    const { openAssignedWorkflowExecution } =
+      await import("./hostBridge/workflow/hostBridgeWorkflowControl");
+    const { trustedPiExecutionOwner } =
+      await import("./hostBridge/server/hostBridgeExecutionOwner");
+    return openAssignedWorkflowExecution(executionRef, {
+      getExecutionOwner: () => trustedPiExecutionOwner(requestId),
+      piWorkspace,
+    });
   }
   async function finalize(state: State): Promise<ProviderExecutionResult> {
     if (state.outcome) return state.outcome;
@@ -2439,7 +2542,34 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         workspaceDir: prepared.workspace.workspaceDir,
       });
     }
+    const { workflowExecutionRef } = state;
+    if (workflowExecutionRef) {
+      try {
+        const execution = await openPiExecution(
+          state.requestId,
+          workflowExecutionRef,
+          { root: result.workspaceDir, artifacts: result.artifacts },
+        );
+        const prior = await execution.getSubmission();
+        if (!prior) await execution.submitResult(result.resultJson);
+        const receipt =
+          prior?.status === "accepted" && prior.nextAction === "wait"
+            ? await execution.resumeAccepted()
+            : await execution.waitForProcessing();
+        if (receipt?.status !== "succeeded")
+          return sealOutcome(
+            state,
+            failureResult(state, "workflow_delivery_failed", "finalize"),
+          );
+      } catch {
+        return sealOutcome(
+          state,
+          failureResult(state, "workflow_delivery_unavailable", "finalize"),
+        );
+      }
+    }
     return sealOutcome(state, {
+      ...(workflowExecutionRef ? { workflowExecutionRef } : {}),
       status: "succeeded",
       requestId: state.requestId,
       fetchType: "result",
@@ -2662,7 +2792,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         async finishInvocation(calls) {
           if (
             calls.length &&
-            !calls.some((call) => call.name === "submit_skill_result")
+            !calls.some((call) => call.name === submitToolName(state))
           )
             return;
           if (
@@ -4060,7 +4190,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
    * Reattaches the existing Workflow apply/ack owners for a finalized run.
    * It reuses the same claim, receipt and ack identities the live path uses,
    * so both are idempotent: a run that was already applied is a no-op, and a
-   * run whose apply is still claimed stays a hold instead of being re-applied.
+   * claimed apply stays on hold unless the Host confirms the workflow effect.
    */
   async function reattachWorkflowApply(state: State) {
     const inputs = state.applyInputs;
@@ -4068,6 +4198,25 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       if (state.status !== "recovery_required" || state.failure !== code)
         await setStatus(state, "recovery_required", code);
     };
+    if (
+      inputs &&
+      state.outcome?.status === "succeeded" &&
+      state.workflowExecutionRef &&
+      (!state.applyReceipt || state.applyReceipt.status === "claimed")
+    ) {
+      const execution = await openPiExecution(
+        state.requestId,
+        state.workflowExecutionRef,
+      );
+      const receipt = await execution.getSubmission();
+      if (
+        receipt?.status === "succeeded" &&
+        receipt.evidence?.effect !== "step-output"
+      ) {
+        if (!state.applyReceipt) await claimApply(state.requestId);
+        await recordApplyReceipt(state.requestId, { status: "succeeded" });
+      }
+    }
     if (state.applyReceipt?.status === "claimed")
       return hold("skill_run_apply_claimed");
     if (!inputs) return hold("skill_run_apply_input_unavailable");
@@ -4075,9 +4224,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const ackId = [inputs.workflowRunId, inputs.jobId]
       .filter(Boolean)
       .join(":");
-    // Read the committed receipt first. Claiming here would manufacture a
-    // claimed effect for apply work that was never attempted, so an existing
-    // receipt is only ever completed, never re-issued.
+    // Only a committed apply receipt can release the restored slot.
     if (state.applyReceipt) {
       if (!state.terminalAck) await acknowledgeTerminal(state.requestId, ackId);
       await releaseRestoredSlot(state);

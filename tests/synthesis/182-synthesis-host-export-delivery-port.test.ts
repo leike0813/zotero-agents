@@ -17,7 +17,6 @@ import {
   resetHostBridgeFileRegistryForTests,
   resolveHostBridgeFileDownload,
 } from "../../src/modules/runtimeFileRegistry";
-import { collectRuntimeFileSourceBytesForTests } from "../../src/modules/runtimeFileTransfer";
 import {
   createSynthesisHostExportDeliveryPort,
   createSynthesisHostRunWorkspaceMaterializationPort,

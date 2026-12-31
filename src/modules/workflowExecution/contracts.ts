@@ -140,6 +140,8 @@ export type WorkflowRunState = {
   totalJobs: number;
   idlePromise: Promise<void>;
   terminalPromise: Promise<void>;
+  /** Present only for explicitly Host-assigned work with durable business settlement. */
+  agentSubmissionCompletion?: Promise<WorkflowApplySummary>;
   runtime?: Partial<WorkflowRuntimeContext>;
   executionOptions?: PreparedWorkflowExecution["executionOptions"];
 };

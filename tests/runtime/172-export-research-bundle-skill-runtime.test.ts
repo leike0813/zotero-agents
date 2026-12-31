@@ -60,7 +60,6 @@ async function writeJson(target: string, value: unknown) {
 async function createBridgeHarness(
   runRoot: string,
   options: {
-    remote?: boolean;
     topicInventory?: "ok" | "error";
     topicContext?: TopicContextMode;
     topicContextByTopic?: Record<string, TopicContextMode>;
@@ -87,7 +86,6 @@ function itemSummary(key, title, creator, year) {
     date: year, year, publicationTitle: "",
   };
 }
-fs.appendFileSync(path.resolve("bridge-calls.jsonl"), JSON.stringify({ command, input }) + "\n");
 let data = {};
 if (command === "synthesis topic list") {
   if (topicInventoryMode === "error") { console.error("topic inventory unavailable"); process.exit(2); }
@@ -161,21 +159,18 @@ else if (command === "synthesis artifact manifest") {
 else if (command === "synthesis artifact export-filtered") {
   const refs = input.paper_refs || [];
   const manifest_file = "runtime/payloads/paper-artifacts-manifest.json";
-  if (${JSON.stringify(options.remote === true)} && !fs.existsSync(path.resolve(manifest_file))) {
-    data = { paper_refs: refs, manifest_file, delivery: { mode: "bridge-download", downloadCommand: "download fixture", unpackHint: "unpack fixture" } };
-    console.log(JSON.stringify(data));
-    process.exit(0);
-  }
   const papers = refs.map((paper_ref, index) => {
     if (index === refs.length - 1) return { paper_ref, artifacts: [] };
     const content_file = "runtime/payloads/artifacts/digest-" + (index + 1) + ".md";
     const absolute = path.resolve(content_file);
     fs.mkdirSync(path.dirname(absolute), { recursive: true });
     fs.writeFileSync(absolute, "# Digest " + paper_ref + "\nGraph evidence and research relevance.\n");
-    return { paper_ref, artifacts: [{ artifact_type: "digest", payload_type: "digest-markdown", status: "available", content_file }] };
+    const content = fs.readFileSync(absolute);
+    const crypto = require("crypto");
+    return { paper_ref, artifacts: [{ artifact_type: "digest", payload_type: "digest-markdown", status: "available", content_file, content_hash: "sha256:" + crypto.createHash("sha256").update(content).digest("hex") }] };
   });
   fs.mkdirSync(path.dirname(path.resolve(manifest_file)), { recursive: true });
-  fs.writeFileSync(path.resolve(manifest_file), JSON.stringify({ schema_id: "synthesis.filtered_paper_artifacts_manifest", papers }));
+  fs.writeFileSync(path.resolve(manifest_file), JSON.stringify({ schema_id: "synthesis.filtered_paper_artifacts_manifest", schema_version: "1.0.0", exported_by: "paper_artifacts.export_filtered", papers }));
   data = { paper_refs: refs, manifest_file, artifact_statuses: [] };
 }
 else if (command === "library item get") {
@@ -193,6 +188,7 @@ console.log(JSON.stringify(data));
 `;
   await fs.writeFile(provider, source, "utf8");
   const harness = await startHostBridgeCliFixtureHarness({
+    restOnly: true,
     commands: [
       "synthesis topic list",
       "library items list",
@@ -268,16 +264,6 @@ async function advanceToEvidenceStage(
     runGate(runRoot, [...common, "--action", "run"], env).stage,
     "stage_20_discovery_collect",
   );
-  const discoveryCalls = (
-    await fs.readFile(path.join(runRoot, "bridge-calls.jsonl"), "utf8")
-  )
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  assert.notInclude(
-    discoveryCalls.map((call) => call.command),
-    "library items list",
-  );
 
   if (options.automaticTopicSkip) {
     if (verifyGateLifecycle) {
@@ -326,7 +312,7 @@ describe("export research bundle skill runtime", function () {
     );
   });
 
-  it("runs discovery through the CLI fixture, batched assessment, scoring, and rendering", async function () {
+  it("runs discovery through the Host REST peer, batched assessment, scoring, and rendering", async function () {
     this.timeout(60_000);
     const runRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "export-research-bundle-runtime-"),
@@ -445,29 +431,14 @@ describe("export research bundle skill runtime", function () {
       ),
       { "1:AAAA1111": 1, "1:BBBB2222": 0.8 },
     );
-    const bridgeCalls = (
-      await fs.readFile(path.join(runRoot, "bridge-calls.jsonl"), "utf8")
-    )
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    const searchCalls = bridgeCalls.filter(
-      (call) => call.command === "library items list",
-    );
-    assert.isNotEmpty(searchCalls);
+    const bridgeCalls = await harness.readRequests();
     const topicContextIndex = bridgeCalls.findIndex(
-      (call) => call.command === "synthesis topic get-context",
+      (call) => call.capability === "topics.get_context",
     );
-    const firstSearchIndex = bridgeCalls.findIndex(
-      (call) => call.command === "library items list",
+    const searchCalls = bridgeCalls.filter(
+      (call) => call.capability === "library.list_items",
     );
-    assert.isAtLeast(topicContextIndex, 0);
-    assert.isAbove(firstSearchIndex, topicContextIndex);
     assert.equal(bridgeCalls[topicContextIndex].input.view, "semantic");
-    assert.notInclude(
-      bridgeCalls.map((call) => call.command),
-      "synthesis graph query-cluster",
-    );
     for (const call of searchCalls) {
       assert.isString(call.input.filter);
       assert.notProperty(call.input, "query");
@@ -483,14 +454,11 @@ describe("export research bundle skill runtime", function () {
       searchCalls.map((call) => call.input.filter),
       "citation graph",
     );
-    const itemGetCalls = bridgeCalls.filter(
-      (call) => call.command === "library item get",
+    assert.isNotEmpty(
+      bridgeCalls.filter(
+        (call) => call.capability === "paper_artifacts.export_filtered",
+      ),
     );
-    assert.isNotEmpty(itemGetCalls);
-    for (const call of itemGetCalls) {
-      assert.isString(call.input.key);
-      assert.equal(call.input.libraryId, 1);
-    }
   });
 
   it("retains low-score Topic papers beyond the non-Topic related limit", async function () {
@@ -760,22 +728,6 @@ describe("export research bundle skill runtime", function () {
     );
     assert.equal(receipt.result.discovery_summary.status, "ready");
     assert.equal(receipt.result.candidate_count, 2);
-    const calls = (
-      await fs.readFile(path.join(runRoot, "bridge-calls.jsonl"), "utf8")
-    )
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line))
-      .filter((call) => call.command === "library items list");
-    assert.deepEqual(
-      calls.map((call) => call.input.filter),
-      [
-        "graph evidence",
-        "citation graph",
-        "evidence selection",
-        "selection methods",
-      ],
-    );
   });
 
   it("keeps discovered candidates while recording the two-page anchor boundary", async function () {
@@ -818,6 +770,16 @@ describe("export research bundle skill runtime", function () {
     );
     assert.equal(graphAnchor.pages, 2);
     assert.isFalse(graphAnchor.complete);
+    const candidates = JSON.parse(
+      await fs.readFile(
+        path.join(runRoot, "runtime/views/04-library-search-candidates.json"),
+        "utf8",
+      ),
+    ).papers;
+    assert.notInclude(
+      candidates.map((candidate: any) => candidate.paper_ref),
+      "1:AAAA1111",
+    );
   });
 
   it("cancels only after Topic-free discovery is confirmed empty", async function () {
@@ -1028,7 +990,7 @@ describe("export research bundle skill runtime", function () {
     );
   });
 
-  it("pauses for remote artifact delivery and resumes the same stage", async function () {
+  it("automatically materializes the filtered artifact export", async function () {
     const runRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "export-research-bundle-remote-"),
     );
@@ -1038,7 +1000,7 @@ describe("export research bundle skill runtime", function () {
       "export-research-bundle.sqlite",
     );
     const inputPath = path.join(runRoot, "runtime", "input.json");
-    const harness = await createBridgeHarness(runRoot, { remote: true });
+    const harness = await createBridgeHarness(runRoot);
     await writeJson(inputPath, {
       parameter: {
         paperTitle: "Remote graph review",
@@ -1056,61 +1018,18 @@ describe("export research bundle skill runtime", function () {
       env,
     );
 
-    const blocked = runGateProcess(
-      runRoot,
-      [...common, "--action", "run"],
-      env,
-    );
-    assert.equal(blocked.status, 3);
-    const gate = runGate(runRoot, common, env);
-    assert.equal(gate.status, "external_action_required");
-    assert.equal(gate.next_action, "complete_bridge_download");
-
-    const candidates = JSON.parse(
-      await fs.readFile(
-        path.join(
-          runRoot,
-          "runtime",
-          "views",
-          "04-library-search-candidates.json",
-        ),
-        "utf8",
-      ),
-    ).papers;
-    const digestPath = path.join(
-      runRoot,
-      "runtime",
-      "payloads",
-      "artifacts",
-      "remote-digest.md",
-    );
-    await fs.mkdir(path.dirname(digestPath), { recursive: true });
-    await fs.writeFile(digestPath, "# Remote digest\n", "utf8");
-    await writeJson(
-      path.join(
-        runRoot,
-        "runtime",
-        "payloads",
-        "paper-artifacts-manifest.json",
-      ),
-      {
-        papers: candidates.map((candidate: any) => ({
-          paper_ref: candidate.paper_ref,
-          artifacts: [
-            {
-              artifact_type: "digest",
-              status: "available",
-              content_file: path.relative(runRoot, digestPath),
-            },
-          ],
-        })),
-      },
-    );
     const resumed = runGate(runRoot, [...common, "--action", "run"], env);
-    assert.isTrue(resumed.result.resumed_delivery);
+    assert.equal(resumed.stage, "stage_40_evidence_prepare");
     assert.equal(
       runGate(runRoot, common, env).stage,
       "stage_50_paper_assessment",
+    );
+    const requests = await harness.readRequests();
+    assert.equal(
+      requests.filter(
+        (request) => request.capability === "paper_artifacts.export_filtered",
+      ).length,
+      1,
     );
   });
 

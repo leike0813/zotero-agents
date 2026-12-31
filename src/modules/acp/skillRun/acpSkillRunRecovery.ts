@@ -14,7 +14,15 @@ import {
   getLoadedWorkflowEntries,
   rescanWorkflowRegistry,
 } from "../../workflow/catalog/workflowRuntime";
-import { createUnavailableBundleReader } from "../../workflowExecution/bundleIO";
+import { workflowExecutionInstructions } from "./acpSkillRunPromptBuilder";
+import {
+  prepareRecoveredAcpSequenceExecution,
+  readManagedWorkflowExecutionResult,
+} from "../../hostBridge/workflow/hostBridgeWorkflowControl";
+import {
+  createDirectoryBundleReader,
+  createUnavailableBundleReader,
+} from "../../workflowExecution/bundleIO";
 import { createWorkflowResultContext } from "../../workflowExecution/resultContext";
 import { resolveTargetParentRefFromRequest } from "../../workflowExecution/requestMeta";
 import { executeSequenceStepApply } from "../../workflowExecution/sequenceStepApply";
@@ -184,7 +192,8 @@ export function configureAcpSkillRunRecoveryHost(
 const runPrompt: typeof orchestratorRunPrompt = (args) => host.runPrompt(args);
 const classifyAcpPromptFailure: typeof orchestratorClassifyAcpPromptFailure = (
   outcome,
-) => host.classifyAcpPromptFailure(outcome);
+  managedRequestId,
+) => host.classifyAcpPromptFailure(outcome, managedRequestId);
 const classifyAcpPromptError: typeof orchestratorClassifyAcpPromptError = (
   error,
 ) => host.classifyAcpPromptError(error);
@@ -285,6 +294,41 @@ async function applyRecoveredAcpSkillResult(args: {
   force?: boolean;
   reason?: string;
 }) {
+  const ref = args.record.workflowExecutionRef;
+  const delivery =
+    ref &&
+    (await readManagedWorkflowExecutionResult(ref, args.record.requestId));
+  if (
+    delivery &&
+    (delivery.receipt?.status !== "succeeded" || !delivery.bundleDir)
+  ) {
+    throw new Error("Recovered workflow execution has no successful delivery");
+  }
+  if (
+    delivery &&
+    (delivery.effect === "workflow" || !args.record.sequenceStepId)
+  ) {
+    markAcpSkillRunApplyResult({
+      requestId: args.record.requestId,
+      state: "succeeded",
+    });
+    await detachAcpSkillRunControllerAfterApplyResult({
+      requestId: args.record.requestId,
+      state: "succeeded",
+    });
+    updateWorkflowTaskStateByRequest({
+      backendId: args.record.backendId,
+      backendType: args.record.backendType,
+      requestId: args.record.requestId,
+      state: "succeeded",
+    });
+    return {
+      ok: true,
+      status: "succeeded",
+      requestId: args.record.requestId,
+      workflowId: args.record.workflowId,
+    };
+  }
   if (args.record.applyResultState === "succeeded" && !args.force) {
     return {
       ok: true,
@@ -327,8 +371,10 @@ async function applyRecoveredAcpSkillResult(args: {
     backendType: args.record.backendType,
     runId: args.record.runId,
     resultJson: args.resultJson,
-    resultJsonPath: args.record.resultJsonPath,
-    workspaceDir: args.record.workspaceDir,
+    resultJsonPath: delivery
+      ? delivery.resultJsonPath
+      : args.record.resultJsonPath,
+    workspaceDir: delivery ? delivery.bundleDir : args.record.workspaceDir,
     responseJson: {
       provider: "acp",
       backendId: args.record.backendId,
@@ -338,7 +384,10 @@ async function applyRecoveredAcpSkillResult(args: {
       resultJsonPath: args.record.resultJsonPath,
     },
   };
-  const bundleReader = createUnavailableBundleReader(args.record.requestId);
+  const bundleReader =
+    delivery && delivery.bundleDir
+      ? createDirectoryBundleReader(delivery.bundleDir)
+      : createUnavailableBundleReader(args.record.requestId);
   const resultContext = await createWorkflowResultContext({
     runResult,
     bundleReader,
@@ -509,6 +558,17 @@ export async function continueRecoveredSequenceStep(args: {
       `sequence step not found for recovered ACP step: requestId=${args.record.requestId}; workflowId=${normalizeString(args.record.workflowId) || "(empty)"}; skillId=${normalizeString(args.record.skillId) || "(empty)"}; sequenceStepId=${sequenceStepId}`,
     );
   }
+  const ref = args.record.workflowExecutionRef;
+  const delivery =
+    ref &&
+    (await readManagedWorkflowExecutionResult(ref, args.record.requestId));
+  if (
+    ref &&
+    (!delivery ||
+      delivery.receipt?.status !== "succeeded" ||
+      !isJsonObject(delivery.resultJson))
+  )
+    throw new Error("Sequence step has no accepted workflow result");
   const recoveredResult: Extract<
     ProviderExecutionResult,
     { status: "succeeded" }
@@ -516,7 +576,14 @@ export async function continueRecoveredSequenceStep(args: {
     status: "succeeded",
     requestId: args.record.requestId,
     fetchType: "result",
-    resultJson: args.resultJson,
+    resultJson: delivery ? delivery.resultJson : args.resultJson,
+    ...(delivery
+      ? {
+          workflowExecutionRef: ref || undefined,
+          bundleDir: delivery.bundleDir,
+          resultJsonPath: delivery.resultJsonPath,
+        }
+      : {}),
     responseJson: {
       provider: "acp",
       recovered: true,
@@ -553,6 +620,20 @@ export async function continueRecoveredSequenceStep(args: {
       executeWithProvider: (input) =>
         executeAcpSkillRunnerJob({
           ...input,
+          orchestrationContext:
+            ref && input.orchestrationContext?.sequenceStepId
+              ? {
+                  ...input.orchestrationContext,
+                  prepareWorkflowExecution: (id) =>
+                    prepareRecoveredAcpSequenceExecution(
+                      ref,
+                      args.record.requestId,
+                      id,
+                      input.orchestrationContext!.sequenceStepId!,
+                      input.request,
+                    ),
+                }
+              : input.orchestrationContext,
           dependencies: args.dependencies,
         }),
       onProgress: (event) => {
@@ -735,6 +816,10 @@ export async function reapplyAcpSkillRunResult(args: {
   if (!record) {
     throw new Error(`ACP skill run not found: ${requestId}`);
   }
+  if (record.workflowExecutionRef)
+    throw new Error(
+      "Managed workflow results are settled through their Host receipt",
+    );
   let resultJson = args.resultJson
     ? cloneJsonObject(args.resultJson, "resultJson")
     : await readAcpSkillRunResultJson(record);
@@ -930,6 +1015,11 @@ async function buildRecoveredContinuationPrompt(args: {
   userMessage: string;
   record: NonNullable<ReturnType<typeof getAcpSkillRunRecord>>;
 }) {
+  if (args.record.workflowExecutionRef)
+    return [
+      args.userMessage,
+      workflowExecutionInstructions(args.record.workflowExecutionRef),
+    ].join("\n\n");
   const executionMode =
     normalizeString(args.record.executionMode) || "interactive";
   const workspaceDir =
@@ -984,6 +1074,35 @@ export async function recoverAcpSkillRunConversation(args: {
   const record = getAcpSkillRunRecord(requestId);
   if (!record) {
     throw new Error(`ACP skill run not found: ${requestId}`);
+  }
+  if (
+    record.workflowExecutionRef &&
+    record.applyResultState !== "succeeded" &&
+    record.applyResultState !== "failed" &&
+    record.status !== "canceled" &&
+    record.status !== "succeeded"
+  ) {
+    const delivery = await readManagedWorkflowExecutionResult(
+      record.workflowExecutionRef,
+      requestId,
+    );
+    if (
+      delivery.effect === "workflow" &&
+      delivery.receipt?.status === "succeeded" &&
+      isJsonObject(delivery.resultJson)
+    ) {
+      upsertAcpSkillRun({
+        requestId,
+        resultJson: delivery.resultJson,
+        validationStatus: "valid",
+        outputConvergenceState: "final",
+      });
+      await applyRecoveredAcpSkillResult({
+        record,
+        resultJson: delivery.resultJson,
+      });
+      return;
+    }
   }
   const postTerminalConversation =
     isEligibleForPostTerminalAcpSkillRunConversation(record);
@@ -1097,8 +1216,12 @@ export async function recoverAcpSkillRunConversation(args: {
         reason: args.reason || "reply",
         sessionId,
         hostAccess: {
-          primary: "host_bridge_cli",
-          mcpCompatibility: "disabled_by_default",
+          primary: record.workflowExecutionRef
+            ? "workflow_mcp"
+            : "host_bridge_cli",
+          mcpCompatibility: record.workflowExecutionRef
+            ? "task_scoped"
+            : "disabled_by_default",
           requiredMcpTools: recoveredRequiredMcpTools,
         },
       },
@@ -1128,6 +1251,7 @@ export async function recoverAcpSkillRunConversation(args: {
   >;
   try {
     hostBridgePreparation = await prepareAcpSkillRunHostBridgeCli({
+      workflowExecutionRef: record.workflowExecutionRef,
       requestId,
       workspaceDir,
       request: effectiveRecoveredRequest,
@@ -1290,6 +1414,9 @@ export async function recoverAcpSkillRunConversation(args: {
   const auditFiles = resolveAcpSkillRunAuditTrailFiles(runtimeDir);
   const detailedAuditEnabled = shouldWriteDetailedAcpAuditArtifacts();
   const adapter = await createAdapter({
+    workflowMcpEnv: record.workflowExecutionRef
+      ? hostBridgePreparation.hostBridgeCliInjection.env
+      : undefined,
     backend: dependencyPlan.wrappedBackend,
     agentWorkspaceDir: workspaceDir,
     sessionCwd: workspaceDir,
@@ -1739,6 +1866,33 @@ export async function recoverAcpSkillRunConversation(args: {
       throw new Error(`ACP skill run not found: ${requestId}`);
     }
     const shouldContinueWorkflow = canContinueRecoveredWorkflowTask(latest);
+    const managedExecution = latest.workflowExecutionRef
+      ? { executionRef: latest.workflowExecutionRef, requestId }
+      : undefined;
+    if (shouldContinueWorkflow && managedExecution) {
+      const delivery = await readManagedWorkflowExecutionResult(
+        managedExecution.executionRef,
+        requestId,
+      );
+      if (delivery.receipt) {
+        if (
+          delivery.receipt.status !== "succeeded" ||
+          !isJsonObject(delivery.resultJson)
+        )
+          throw new Error("workflow_delivery_" + delivery.receipt.status);
+        await settleRecoveredFinal(
+          {
+            kind: "final",
+            resultJson: delivery.resultJson,
+            candidateText: "",
+            warnings: [],
+          },
+          latest.repairRounds || 0,
+          latest.repairRounds || 0,
+        );
+        return;
+      }
+    }
     const runnerJsonForConvergence = latest.runnerJson || contextRunnerJson;
     const primarySkillDir =
       normalizeString(latest.primarySkillDir) ||
@@ -1755,6 +1909,7 @@ export async function recoverAcpSkillRunConversation(args: {
         return;
       }
       if (
+        !managedExecution &&
         ownedWorkspaceCreatedAt !== undefined &&
         runnerJsonForConvergence &&
         primarySkillDir
@@ -1853,6 +2008,18 @@ export async function recoverAcpSkillRunConversation(args: {
               details: { recovered: true, reason: errorMessage(error) },
             },
           });
+        }
+        if (managedExecution && shouldContinueWorkflow) {
+          return {
+            sessionId: liveSessionId,
+            stopReason: "error",
+            assistantText: "",
+            observedAcpActivity: currentTurnObservedAcpActivity,
+            backendError: {
+              source: "request_error",
+              message: errorMessage(error),
+            },
+          };
         }
         if (shouldContinueWorkflow) {
           await failRecoveredAcpPrompt(classifyAcpPromptError(error));
@@ -2036,7 +2203,10 @@ export async function recoverAcpSkillRunConversation(args: {
     );
     let repairRound = Math.max(0, latest.repairRounds || 0);
     while (true) {
-      const promptFailure = classifyAcpPromptFailure(promptOutcome);
+      const promptFailure = classifyAcpPromptFailure(
+        promptOutcome,
+        managedExecution?.requestId,
+      );
       let convergence: AcpSkillOutputConvergenceResult;
       let promptOutcomeForDiagnostics = promptOutcome;
       if (promptFailure?.stage === "acp-prompt-no-output") {
@@ -2110,6 +2280,7 @@ export async function recoverAcpSkillRunConversation(args: {
         throw new Error(promptFailure.error);
       } else {
         convergence = await convergeAcpSkillTurnOutput({
+          managedExecution,
           assistantText: promptOutcome.assistantText,
           executionMode,
           runnerJson: runnerJsonForConvergence,

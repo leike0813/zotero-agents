@@ -164,6 +164,12 @@ This command has no separate field-mapping program. Its binding mode is executab
     "contents": {
       "type": "object"
     },
+    "executionRefs": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "expiresAt": {
       "type": "string"
     },
@@ -223,9 +229,9 @@ This closed descriptor is the machine-readable command contract returned by `sur
 ```json
 {
   "approvalContract": {
-    "kind": "none",
-    "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
-    "timing": "none"
+    "kind": "conditional",
+    "scope": "Assigning work to an external connection requires explicit approval in Zotero for the selected workflow and items.",
+    "timing": "before-command"
   },
   "arguments": [
     {
@@ -382,6 +388,13 @@ This closed descriptor is the machine-readable command contract returned by `sur
       "direction": "produce",
       "handle": "agentRequestId",
       "lifetime": "response",
+      "required": false
+    },
+    {
+      "condition": "Returned for assigned execution steps; the handoff contains the complete list.",
+      "direction": "produce",
+      "handle": "executionRef",
+      "lifetime": "caller-owned",
       "required": false
     },
     {
@@ -552,6 +565,12 @@ This closed descriptor is the machine-readable command contract returned by `sur
       "contents": {
         "type": "object"
       },
+      "executionRefs": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "expiresAt": {
         "type": "string"
       },
@@ -640,9 +659,9 @@ Parameter failures are returned as one JSON error envelope. Inspect `error.code`
 
 ```json
 {
-  "kind": "none",
-  "scope": "No Zotero UI approval; provider runtimes may still request their own permission.",
-  "timing": "none"
+  "kind": "conditional",
+  "scope": "Assigning work to an external connection requires explicit approval in Zotero for the selected workflow and items.",
+  "timing": "before-command"
 }
 ```
 
@@ -669,6 +688,13 @@ Parameter failures are returned as one JSON error envelope. Inspect `error.code`
     "direction": "produce",
     "handle": "agentRequestId",
     "lifetime": "response",
+    "required": false
+  },
+  {
+    "condition": "Returned for assigned execution steps; the handoff contains the complete list.",
+    "direction": "produce",
+    "handle": "executionRef",
+    "lifetime": "caller-owned",
     "required": false
   },
   {

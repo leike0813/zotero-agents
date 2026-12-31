@@ -949,6 +949,17 @@ export async function cleanupRuntimePersistenceRetention(args?: {
   const removedPaths: string[] = [];
   const { cleanupExpiredAcpSkillRunsForRetention } =
     await import("./acp/skillRun/acpSkillRunPersistence");
+  const { cleanupWorkflowAgentExecutionRetention } =
+    await import("./workflowExecution/workflowAgentExecution");
+  const { getAcceptedAgentBatchPaths } =
+    await import("./hostBridge/workflow/hostBridgeWorkflowAgentRunStore");
+  await cleanupWorkflowAgentExecutionRetention(
+    nowMs,
+    getAcceptedAgentBatchPaths(),
+  );
+  const { cleanupWorkflowFileTransfers } =
+    await import("./hostBridge/workflow/hostBridgeWorkflowFiles");
+  await cleanupWorkflowFileTransfers(nowMs);
   const cleanerResult = cleanupExpiredAcpSkillRunsForRetention({
     retentionMs: retention.retentionMs,
     nowMs,

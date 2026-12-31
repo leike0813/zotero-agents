@@ -33,6 +33,7 @@ import { resetPluginStateStoreForTests } from "../../src/modules/pluginStateStor
 import { setDebugModeOverrideForTests } from "../../src/modules/debugMode";
 import {
   applySkillRunnerRunEvent,
+  bindSkillRunnerWorkflowExecution,
   getSkillRunnerRunRecordByRequest,
   listSkillRunnerRunRecords,
   trackSkillRunnerForegroundWorkflowUnit,
@@ -352,6 +353,91 @@ export function registerSkillRunnerTaskReconcilerStateRestoreTests() {
         "waiting_auth",
       );
       assert.equal(mapSkillRunnerBackendStatusToJobState("unknown"), "running");
+    });
+
+    function runningTask(requestId: string) {
+      persistRun({ requestId, state: "running" });
+      const identity = { backendId: TEST_SKILLRUNNER_BACKEND_ID, requestId };
+      const read = () => getSkillRunnerRunRecordByRequest(identity)!;
+      return { identity, read, runKey: read().runKey };
+    }
+
+    it("persists an idempotent workflow execution binding on a run", function () {
+      const { runKey, read } = runningTask("req-execution-binding");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        assert.equal(
+          bindSkillRunnerWorkflowExecution(runKey, "execution-1")
+            ?.workflowExecutionRef,
+          "execution-1",
+        );
+      }
+      assert.isNull(bindSkillRunnerWorkflowExecution(runKey, "execution-2"));
+      assert.equal(read().workflowExecutionRef, "execution-1");
+    });
+
+    it("keeps a managed execution binding and apply receipt across a late backend terminal", function () {
+      const { identity, runKey, read } = runningTask("req-managed-terminal");
+      assert.isOk(bindSkillRunnerWorkflowExecution(runKey, "managed/ref"));
+      applySkillRunnerRunEvent({
+        type: "apply.succeeded",
+        runKey,
+        ...identity,
+      });
+      applySkillRunnerRunEvent({
+        type: "backend.terminal",
+        runKey,
+        status: "failed",
+        backendStatus: "failed",
+      });
+      const record = read();
+      assert.equal(record.workflowExecutionRef, "managed/ref");
+      assert.equal(record.status, "failed");
+      assert.equal(record.apply.state, "succeeded");
+    });
+
+    it("keeps managed business state separate from backend snapshots", function () {
+      const { identity, runKey, read } = runningTask("req-managed-snapshot");
+      assert.isOk(bindSkillRunnerWorkflowExecution(runKey, "managed/snapshot"));
+      for (const [waiting, observed] of [
+        ["waiting_user", "failed"],
+        ["waiting_user", "running"],
+        ["waiting_auth", "canceled"],
+      ] as const) {
+        applySkillRunnerRunEvent({
+          type: "backend.snapshot",
+          ...identity,
+          state: waiting,
+          backendStatus: waiting,
+        });
+        assert.equal(read().status, waiting);
+        applySkillRunnerRunEvent({
+          type: "backend.snapshot",
+          runKey,
+          state: observed,
+          backendStatus: observed,
+          error:
+            observed === "failed" ? "remote terminal observation" : undefined,
+        });
+        const record = read();
+        assert.equal(record.status, "running");
+        assert.equal(record.backendStatus, observed);
+        assert.isUndefined(record.error);
+      }
+      applySkillRunnerRunEvent({
+        type: "backend.terminal",
+        runKey,
+        status: "succeeded",
+        backendStatus: "succeeded",
+      });
+      for (const state of ["running", "failed"] as const) {
+        applySkillRunnerRunEvent({
+          type: "backend.snapshot",
+          ...identity,
+          state,
+          backendStatus: state,
+        });
+        assert.include(read(), { status: "succeeded", backendStatus: state });
+      }
     });
 
     it("checks waiting runs on recovery but not on ordinary health probes", async function () {

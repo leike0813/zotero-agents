@@ -20,9 +20,8 @@ async function readJsonBody(request: http.IncomingMessage) {
 }
 
 /**
- * The generated Topic Skill invokes the real Host Bridge CLI. Route those
- * commands through the production client so the Python runtime consumes what
- * the current native Synthesis route actually returns.
+ * Route the generated Skill's REST calls through the production client.
+ * The Host writes to a separate ACP workspace before the Skill downloads it.
  */
 export async function startTopicSynthesisPrepareProducerHarness(args: {
   harness: SynthesisProductionRouteHarness;
@@ -104,6 +103,8 @@ console.log(source);
   let cli: HostBridgeCliFixtureHarness | undefined;
   try {
     cli = await startHostBridgeCliFixtureHarness({
+      restOnly: true,
+      exportRoot: path.join(args.root, "acp-skill-host-export"),
       commands: [
         "synthesis resolver resolve",
         "synthesis graph get-metrics",
