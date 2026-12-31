@@ -494,6 +494,7 @@ async function waitForFixtureServer(child: ChildProcess, stderr: () => string) {
 
 export async function startHostBridgeCliFixtureHarness(options: {
   restOnly?: boolean;
+  exportRoot?: string;
   commands: readonly string[];
   providerPath: string;
   cwd: string;
@@ -540,7 +541,7 @@ export async function startHostBridgeCliFixtureHarness(options: {
     kind: "acp-skill-run",
     requestId: "fixture-run",
   });
-  const exportRoot = path.join(tempRoot, "host");
+  const exportRoot = options.exportRoot ?? path.join(tempRoot, "host");
   if (options.restOnly)
     await fs.mkdir(path.join(exportRoot, "runtime/payloads"), {
       recursive: true,

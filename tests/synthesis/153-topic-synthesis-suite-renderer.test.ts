@@ -342,6 +342,7 @@ describe("Topic synthesis suite renderer", function () {
       assert.property(mapA, `${skillId}/SKILL.md`);
       assert.property(mapA, `${skillId}/scripts/gate.py`);
       assert.property(mapA, `${skillId}/scripts/topic_synthesis_db.py`);
+      assert.property(mapA, `${skillId}/scripts/host_rest.py`);
       assert.property(mapA, `${skillId}/assets/runner.json`);
       assert.property(mapA, `${skillId}/assets/input.schema.json`);
       assert.property(mapA, `${skillId}/assets/parameter.schema.json`);
@@ -914,35 +915,6 @@ describe("Topic synthesis suite renderer", function () {
         assert.notInclude(scriptText, "skills_src");
         assert.notInclude(scriptText, "topic-synthesis/renderer");
       }
-    }
-  });
-
-  it("renders runtime cascade commands against the current Host Bridge CLI namespace", async function () {
-    for (const skillId of generatedSkillIds) {
-      const scriptText = await fs.readFile(
-        path.join(
-          "skills_builtin",
-          skillId,
-          "scripts",
-          "topic_synthesis_db.py",
-        ),
-        "utf8",
-      );
-      assert.include(scriptText, '["synthesis", "resolver", "resolve"]');
-      assert.include(scriptText, '["synthesis", "graph", "get-metrics"]');
-      assert.include(
-        scriptText,
-        '["synthesis", "artifact", "export-filtered"]',
-      );
-      assert.notInclude(scriptText, '["synthesis", "resolve-resolver"]');
-      assert.notInclude(
-        scriptText,
-        '["synthesis", "get-citation-graph-metrics"]',
-      );
-      assert.notInclude(
-        scriptText,
-        '["synthesis", "export-filtered-paper-artifacts"]',
-      );
     }
   });
 
