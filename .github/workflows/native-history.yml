@@ -1,0 +1,26 @@
+name: Native artifact policy
+
+on:
+  push:
+    branches: [main, "dev**"]
+  pull_request:
+    branches: [main, "dev**"]
+
+permissions:
+  contents: read
+
+jobs:
+  native-history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check native assets across all incoming commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          node scripts/check-native-git.mjs
+          if [[ "$BASE" =~ ^0+$ ]]; then BASE=origin/main; fi
+          node scripts/check-native-git.mjs "$BASE" HEAD

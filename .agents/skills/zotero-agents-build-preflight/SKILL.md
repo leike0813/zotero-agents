@@ -81,6 +81,12 @@ git submodule status -- skills_builtin/literature-analysis skills_builtin/litera
 
 ## 2. 先完成原生预构建
 
+干净检出缺少原生程序时，先在已授权的准备流程中运行
+`node --import tsx scripts/restore-native.ts`。可在命令末尾传入本地正式 XPI。
+只读模式只报告缺失。恢复后逐一执行三项 freshness 检查，保留现有本地产物。
+需要新构建时走对应组件流程。预构建分支记录清单与运行身份，开发包由
+Actions 限期保存。正式组件按已验证摘要从 Release 恢复。
+
 在本地渲染产生改动前处理需要同步的原生组件。两套原生同步串行执行，
 优先 Host Bridge CLI：其预构建要求干净工作区；Synthesis 允许无关改动。
 

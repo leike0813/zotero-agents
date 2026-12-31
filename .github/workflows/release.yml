@@ -10,9 +10,6 @@ permissions:
   issues: write
   pull-requests: write
 
-env:
-  HOST_BRIDGE_CLI_PREBUILD_BRANCH: host-bridge-cli-prebuilds
-
 jobs:
   prepare-release:
     runs-on: ubuntu-24.04
@@ -38,12 +35,8 @@ jobs:
         with:
           toolchain: nightly-2026-07-25
 
-      - name: Restore exact Host Bridge CLI prebuild set
-        run: |
-          aggregate="$(jq -r .binaryAggregateSha256 releases/host-bridge/cli-release.json)"
-          npm run sync:host-bridge-cli-prebuilds -- \
-            --aggregate="$aggregate" \
-            --branch="${HOST_BRIDGE_CLI_PREBUILD_BRANCH}"
+      - name: Restore verified native executables
+        run: node --import tsx scripts/restore-native.ts
 
       - name: Verify Host Bridge CLI prebuilds
         run: |

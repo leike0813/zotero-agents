@@ -36,43 +36,33 @@ function runGit(cwd: string, args: string[], allowFailure = false) {
   return result;
 }
 
-async function exactFiles(root: string) {
-  const entries = await fs.readdir(root, { withFileTypes: true });
-  if (entries.some((entry) => !entry.isFile() || entry.isSymbolicLink())) {
-    throw new Error("Immutable prebuild set contains an unexpected entry");
-  }
-  return Promise.all(
-    entries
-      .map((entry) => entry.name)
-      .sort()
-      .map(async (file) => ({
-        file,
-        sha256: await sha256File(path.join(root, file)),
-      })),
-  );
-}
-
 async function copyOrVerifySet(
   candidate: string,
   store: string,
   label: string,
 ) {
-  const existing = await fs.stat(store).catch(() => null);
-  if (existing) {
-    const [candidateFiles, existingFiles] = await Promise.all([
-      exactFiles(candidate),
-      exactFiles(store),
-    ]);
-    if (JSON.stringify(candidateFiles) !== JSON.stringify(existingFiles)) {
+  const filename = "manifest.json";
+  const source = path.join(candidate, filename);
+  const target = path.join(store, filename);
+  if (!(await fs.lstat(source)).isFile()) {
+    throw new Error("Invalid native manifest");
+  }
+  await fs.mkdir(store, { recursive: true });
+  try {
+    await fs.copyFile(source, target, fs.constants.COPYFILE_EXCL);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (
+      !(await fs.lstat(target)).isFile() ||
+      (await sha256File(source)) !== (await sha256File(target))
+    ) {
       throw new Error(
         `Immutable prebuild ${label} already exists with other bytes`,
       );
     }
     return false;
   }
-  await fs.mkdir(path.dirname(store), { recursive: true });
-  await fs.cp(candidate, store, { recursive: true, errorOnExist: true });
-  return true;
 }
 
 async function readTargetEvidence(args: {
@@ -188,9 +178,11 @@ export async function publishImmutableSynthesisSidecarRuntimeSet(args: {
         )
       : false;
     if (setChanged || symbolsChanged) {
-      const paths = [`sets/${args.aggregate}`];
+      const paths = [`sets/${args.aggregate}/manifest.json`];
       if (symbolsChanged) {
-        paths.push(`symbols/${args.candidateSymbols?.sourceSha}/win32-x64`);
+        paths.push(
+          `symbols/${args.candidateSymbols?.sourceSha}/win32-x64/manifest.json`,
+        );
       }
       runGit(store, ["add", ...paths]);
       runGit(store, [
@@ -237,6 +229,7 @@ export async function publishSynthesisSidecarRuntimePrebuild(args: {
   evidenceRoot: string;
   symbolRoot: string;
   outputPath?: string;
+  artifactRoot: string;
   remoteUrl?: string;
 }) {
   const temporaryRoot = await fs.mkdtemp(
@@ -284,6 +277,14 @@ export async function publishSynthesisSidecarRuntimePrebuild(args: {
       symbolManifest.archive.bytes !== symbolArchiveStat.size
     ) {
       throw new Error("Windows symbol artifact identity mismatch");
+    }
+    await fs.mkdir(args.artifactRoot, { recursive: true });
+    for (const archive of set.archives) {
+      await fs.copyFile(
+        path.join(staged.setDirectory, archive.file),
+        path.join(args.artifactRoot, archive.file),
+        fs.constants.COPYFILE_EXCL,
+      );
     }
     const prebuildCommit = await publishImmutableSynthesisSidecarRuntimeSet({
       remote: args.remoteUrl || defaultRemote(args.repository),
@@ -340,7 +341,7 @@ function required(name: string) {
 
 function help() {
   process.stdout.write(
-    "Usage: tsx scripts/synthesis/publish-synthesis-sidecar-runtime-prebuild.ts --repo=<owner/name> --source-sha=<sha> --request-id=<id> --run-id=<id> --source-fingerprint=<sha256> --build-fingerprint=<sha256> --prebuild-pipeline-revision=<sha256> --archive-root=<path> --evidence-root=<path> --symbol-root=<path> --output=<path> [--remote-url=<url>]\n",
+    "Usage: tsx scripts/synthesis/publish-synthesis-sidecar-runtime-prebuild.ts --repo=<owner/name> --source-sha=<sha> --request-id=<id> --run-id=<id> --source-fingerprint=<sha256> --build-fingerprint=<sha256> --prebuild-pipeline-revision=<sha256> --archive-root=<path> --evidence-root=<path> --symbol-root=<path> --artifact-root=<path> --output=<path> [--remote-url=<url>]\n",
   );
 }
 
@@ -359,6 +360,7 @@ async function main() {
     symbolRoot: path.resolve(required("symbol-root")),
     outputPath: path.resolve(required("output")),
     remoteUrl: option("remote-url"),
+    artifactRoot: required("artifact-root"),
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

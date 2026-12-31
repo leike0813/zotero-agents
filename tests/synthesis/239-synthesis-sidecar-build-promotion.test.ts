@@ -208,6 +208,7 @@ describe("Synthesis sidecar build promotion", function () {
     fs.mkdirSync(second);
     fs.mkdirSync(path.join(root, "attempt-first"));
     fs.writeFileSync(path.join(first, "manifest.json"), "first\n");
+    fs.writeFileSync(path.join(first, "candidate.tar.gz"), "payload");
     fs.writeFileSync(path.join(second, "manifest.json"), "second\n");
 
     const firstCommit = await publishImmutableSynthesisSidecarRuntimeSet({
@@ -229,6 +230,7 @@ describe("Synthesis sidecar build promotion", function () {
       ["--git-dir", remote, "ls-tree", "-r", "--name-only", secondCommit],
       { encoding: "utf8" },
     );
+    assert.notInclude(tree, "candidate.tar.gz");
     assert.include(tree, `sets/${"a".repeat(64)}/manifest.json`);
     assert.include(tree, `sets/${"b".repeat(64)}/manifest.json`);
 

@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path, { dirname } from "node:path";
+import { ensureNativeArchives } from "../native-artifacts";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -603,6 +604,22 @@ export async function syncHostBridgeCliPrebuilds(args: {
     cliVersion: expectedCliVersion,
     buildFingerprint: expectedBuildFingerprint,
   };
+  const runFile = path.join(downloadDir, "runs", aggregate);
+  if (existsSync(runFile)) {
+    const runId = Number(await readFile(runFile, "utf8"));
+    if (identity && identity.runId !== runId)
+      throw new Error("Host Bridge candidate run mismatch");
+    const candidate = JSON.parse(
+      await readFile(path.join(setDirectory, "manifest.json"), "utf8"),
+    ) as PrebuildManifest;
+    ensureNativeArchives(
+      setDirectory,
+      args.repo,
+      runId,
+      aggregate,
+      candidate.archives,
+    );
+  }
   const manifest = await verifyArchiveSet(
     setDirectory,
     aggregate,

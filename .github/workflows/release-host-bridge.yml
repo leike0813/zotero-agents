@@ -34,6 +34,7 @@ env:
   HOST_BRIDGE_SOURCE_BRANCH: ${{ inputs.channel == 'dev' && 'dev' || 'main' }}
 
 permissions:
+  actions: read
   contents: write
   id-token: write
   attestations: write
@@ -63,6 +64,10 @@ jobs:
           node-version: ${{ env.RELEASE_NODE_VERSION }}
           cache: npm
       - run: npm ci
+      - name: Restore CLI for release planning
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run sync:host-bridge-cli-prebuilds -- --aggregate="$(jq -r .cli.binaryAggregateSha256 releases/host-bridge/release-set.json)"
       - id: plan
         shell: bash
         run: |
@@ -103,17 +108,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          store="host-bridge-artifacts/prebuild-store"
-          mkdir -p "$store"
-          git -C "$store" init
-          git -C "$store" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git -C "$store" fetch --depth=1 origin "refs/heads/${PREBUILD_BRANCH}:refs/remotes/origin/${PREBUILD_BRANCH}"
-          git -C "$store" checkout -B "$PREBUILD_BRANCH" "origin/$PREBUILD_BRANCH"
+          mkdir -p host-bridge-artifacts
+          store=".scaffold/host-bridge-cli-prebuilds-sync"
           aggregate="${{ needs.plan.outputs.cli_aggregate }}"
-          test -f "$store/sets/$aggregate/manifest.json"
           npm run sync:host-bridge-cli-prebuilds -- --aggregate="$aggregate" --branch="$PREBUILD_BRANCH"
           npm run check:host-bridge-cli-prebuild-freshness
           git -C "$store" rev-parse HEAD > host-bridge-artifacts/prebuild.commit
+          mkdir host-bridge-artifacts/archives
+          cp "$store/sets/$aggregate/"*.zip host-bridge-artifacts/archives/
       - name: Bind and verify the materialized release set
         shell: bash
         run: |
@@ -141,6 +143,7 @@ jobs:
           # Keep the profile's .gitignore without uploading the prebuild checkout.
           include-hidden-files: true
           path: |
+            host-bridge-artifacts/archives
             host-bridge-artifacts/surfaces
             host-bridge-artifacts/finalize
             host-bridge-artifacts/prebuild.commit
@@ -166,6 +169,12 @@ jobs:
         with:
           name: host-bridge-release-${{ needs.plan.outputs.release_set_id }}
           path: host-bridge-artifacts
+      - name: Restore materialized CLI and retain verified release assets
+        run: |
+          cp -a host-bridge-artifacts/finalize/addon/bin/. addon/bin/
+          chmod +x addon/bin/{linux,darwin}-*/zotero-bridge
+          npm run check:host-bridge-cli-prebuild-freshness
+          bash scripts/publish-native-assets.sh bridge "${{ needs.plan.outputs.cli_aggregate }}" host-bridge-artifacts/archives/*.zip
       - name: Initialize resumable release receipt
         shell: bash
         run: |
@@ -322,13 +331,8 @@ jobs:
           cp host-bridge-artifacts/finalize/host-bridge/release-set.json .finalize/releases/host-bridge/release-set.json
           cp releases/host-bridge/release-set.json ".finalize/releases/host-bridge/$HOST_BRIDGE_RELEASE_CHANNEL/release-set.json"
           cp release-receipt.json ".finalize/releases/host-bridge/$HOST_BRIDGE_RELEASE_CHANNEL/latest-complete-release-receipt.json"
-          git -C .finalize add \
-            addon/bin releases/host-bridge
-          while IFS=$'\t' read -r platform binary; do
-            git -C .finalize update-index --chmod=+x "addon/bin/$platform/$binary"
-          done < <(
-            jq -r '.cli.binaries[] | select(.platform | startswith("win32-") | not) | [.platform, .binary] | @tsv' .finalize/releases/host-bridge/release-set.json
-          )
+          git -C .finalize add addon/bin/zotero-bridge-release.json 'addon/bin/*/zotero-bridge*.sha256' releases/host-bridge
+          (cd .finalize && node scripts/check-native-git.mjs)
           git -C .finalize diff --cached --check
           git -C .finalize config user.name github-actions[bot]
           git -C .finalize config user.email 41898282+github-actions[bot]@users.noreply.github.com

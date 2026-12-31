@@ -316,6 +316,14 @@ describe("Synthesis sidecar native runtime packaging", function () {
       inputs.build,
       "scripts/synthesis/package-synthesis-sidecar-runtime-symbols.ts",
     );
+    for (const file of [
+      "scripts/native-artifacts.ts",
+      "scripts/publish-native-assets.sh",
+      "scripts/check-native-git.mjs",
+    ]) {
+      assert.include(inputs.releasePipeline, file);
+      assert.notInclude(inputs.build, file);
+    }
     const identities = await computeSynthesisSidecarRuntimeIdentities(ROOT);
     for (const value of [
       identities.sourceFingerprint,
@@ -663,10 +671,9 @@ describe("Synthesis sidecar native runtime packaging", function () {
         fs.readFileSync(path.join(symbolRoot, "manifest.json"), "utf8"),
       ) as Record<string, unknown>;
       assert.equal(symbolManifest.sourceCommit, sourceSha);
-      assert.deepEqual(fs.readdirSync(symbolRoot).sort(), [
-        "manifest.json",
-        "synthesis-sidecar.pdb.gz",
-      ]);
+      assert.isFalse(
+        fs.existsSync(path.join(symbolRoot, "synthesis-sidecar.pdb.gz")),
+      );
     }
 
     fs.writeFileSync(pdbPath, bytes("conflicting first pdb"));

@@ -189,7 +189,9 @@ The workflow must:
 8. run freshness;
 9. advance the receipt in order;
 10. revalidate identities against the latest `origin/main` before finalizing;
-11. commit the seven bundles, release set, and complete receipt together.
+11. retain the verified archives, source-specific Windows symbols and `native.zip`
+    as Release assets, then commit the seven bundle manifests, licenses,
+    provenance, release set, and complete receipt together.
 
 Branch-head advancement is normal. It does not invalidate the recorded exact
 commit.

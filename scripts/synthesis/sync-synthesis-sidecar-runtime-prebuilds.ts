@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { ensureNativeArchives } from "../native-artifacts";
 import { fileURLToPath } from "node:url";
 import { SYNTHESIS_SIDECAR_RUNTIME_TARGETS } from "../../packages/synthesis-contracts/src/sidecarRuntimeBundle";
 import {
@@ -88,6 +89,13 @@ export async function syncSynthesisSidecarRuntimePrebuilds(args: {
     ...(args.expected || {}),
   });
   assertSynthesisSidecarRuntimePrebuildResultSet(result, manifest);
+  ensureNativeArchives(
+    setRoot,
+    result.repository,
+    result.runId,
+    args.aggregate,
+    manifest.archives,
+  );
   const staging = `${addonRoot}.staging-${process.pid}`;
   const bundleStaging = `${addonRoot}.bundle-staging-${process.pid}`;
   const backup = `${addonRoot}.backup-${process.pid}`;

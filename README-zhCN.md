@@ -578,6 +578,7 @@ npm run test:node         # 分片运行 Node 单元与契约测试（快速本�
 npm run test:lite         # 真实 Zotero lite 回归（core / ui / workflow）
 npm run test:full         # 完整 Zotero 回归 + System E2E
 npm test                  # 完整常规门禁（治理 + native stage1 + Node + Rust + Zotero full/E2E）
+node --import tsx scripts/restore-native.ts  # 首次构建前恢复缺少的原生程序
 npm run build             # freshness 核验 + 内嵌帮助文档 + 插件/XPI 构建 + 全量类型检查
 ```
 

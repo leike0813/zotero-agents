@@ -87,6 +87,24 @@ jobs:
           git -C prebuild-store cat-file -e "$commit:sets/$aggregate/manifest.json"
           npm run sync:synthesis-sidecar-runtime-prebuilds -- --aggregate="$aggregate" --store-root=prebuild-store --result=prebuild-result.json --repo="$GITHUB_REPOSITORY" --source-sha="${{ inputs.source_sha }}"
           npm run check:synthesis-sidecar-runtime-freshness
+      - name: Retain verified archives and Windows symbols
+        run: |
+          set -euo pipefail
+          aggregate=$(jq -r .aggregate prebuild-result.json)
+          source=$(jq -r .sourceSha prebuild-result.json)
+          symbols="prebuild-store/symbols/$source/win32-x64"
+          file=synthesis-sidecar.pdb.gz
+          if ! test -f "$symbols/$file"; then
+            if gh run download "$(jq -r .runId prebuild-result.json)" --name "native-$aggregate" --dir candidate-symbols; then
+              cp "candidate-symbols/$file" "$symbols/$file"
+            else
+              gh release download "native-$aggregate" --pattern "$source-$file" --output "$symbols/$file"
+            fi
+          fi
+          echo "$(jq -r .archive.sha256 "$symbols/manifest.json")  $symbols/$file" | sha256sum -c -
+          cp "$symbols/$file" "$source-$file"
+          cp "$symbols/manifest.json" "$source-symbols.json"
+          bash scripts/publish-native-assets.sh sidecar "$aggregate" prebuild-store/sets/"$aggregate"/*.tar.gz "$source-$file" "$source-symbols.json"
       - name: Record complete release evidence
         shell: bash
         run: |
@@ -115,7 +133,8 @@ jobs:
           npm run sync:synthesis-sidecar-runtime-prebuilds -- --aggregate="$aggregate" --store-root=prebuild-store --result=prebuild-result.json --repo="$GITHUB_REPOSITORY" --source-sha="${{ inputs.source_sha }}" --addon-root=.finalize/addon/bin
           mkdir -p .finalize/releases/synthesis-sidecar
           cp releases/synthesis-sidecar/release-set.json releases/synthesis-sidecar/latest-complete-release-receipt.json .finalize/releases/synthesis-sidecar/
-          git -C .finalize add -A addon/bin releases/synthesis-sidecar
+          git -C .finalize add -A 'addon/bin/*/synthesis-sidecar/*.json' 'addon/bin/*/synthesis-sidecar/*.txt' releases/synthesis-sidecar
+          (cd .finalize && node scripts/check-native-git.mjs)
           git -C .finalize diff --cached --check
           git -C .finalize config user.name github-actions[bot]
           git -C .finalize config user.email 41898282+github-actions[bot]@users.noreply.github.com

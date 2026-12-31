@@ -14,6 +14,13 @@ yarn.lock
 # TSC
 *.tsbuildinfo
 
+# Native executables restored by node --import tsx scripts/restore-native.ts
+/addon/bin/*/zotero-bridge
+/addon/bin/*/zotero-bridge.exe
+/addon/bin/*/zotero-stdio-bridge.exe
+/addon/bin/*/synthesis-sidecar/synthesis-sidecar
+/addon/bin/*/synthesis-sidecar/synthesis-sidecar.exe
+
 # Rust
 rust/*/target/
 

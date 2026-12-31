@@ -1391,13 +1391,9 @@ describe("host bridge cli packaging and install", function () {
     assert.include(publishScript, "update-index --chmod=+x $entry.binaryPath");
     assert.include(releaseWorkflow, "restore_surface_executable_modes");
     assert.include(releaseWorkflow, 'update-index --chmod=+x "$relative_path"');
-    assert.include(
-      releaseWorkflow,
-      'update-index --chmod=+x "addon/bin/$platform/$binary"',
-    );
   });
 
-  it("keeps tracked POSIX Host Bridge artifacts executable", async function () {
+  it("keeps installed POSIX Host Bridge artifacts executable", async function () {
     if (process.platform === "win32") {
       this.skip();
     }

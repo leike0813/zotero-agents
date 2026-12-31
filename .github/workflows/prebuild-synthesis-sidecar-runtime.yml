@@ -245,17 +245,20 @@ jobs:
         with:
           name: synthesis-sidecar-runtime-${{ matrix.platform }}
           path: .scaffold/current-artifact/synthesis-sidecar-runtime-${{ matrix.platform }}.tar.gz
+          retention-days: 14
           if-no-files-found: error
       - if: ${{ matrix.platform == 'win32-x64' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: synthesis-sidecar-runtime-symbols-win32-x64
           path: .scaffold/current-symbols/win32-x64
+          retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: synthesis-sidecar-runtime-evidence-${{ matrix.platform }}
           path: .scaffold/evidence/${{ matrix.platform }}.json
+          retention-days: 14
           if-no-files-found: error
 
   publish-set:
@@ -300,9 +303,19 @@ jobs:
             --archive-root=.scaffold/prebuild \
             --evidence-root=.scaffold/evidence \
             --symbol-root=.scaffold/symbols/win32-x64 \
+            --artifact-root=.scaffold/candidate \
             --output=prebuild-result.json
+          cp .scaffold/symbols/win32-x64/synthesis-sidecar.pdb.gz .scaffold/candidate/
+          echo "AGGREGATE=$(jq -r .aggregate prebuild-result.json)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-${{ env.AGGREGATE }}
+          path: .scaffold/candidate
+          retention-days: 30
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: synthesis-sidecar-runtime-prebuild-result
           path: prebuild-result.json
+          retention-days: 30
           if-no-files-found: error

@@ -165,6 +165,11 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - 采用TDD模式：每一步开发前先写测试用例，再围绕测试实现
 - **切勿将Node.js环境中才能使用的代码用于插件环境**
 
+## 原生构建产物
+
+- Git 保存构建身份、清单、校验和与回执。插件原生可执行文件、预构建压缩包和调试符号留在工作区、限期 Actions 产物或正式组件 Release。提交前运行 `node scripts/check-native-git.mjs`，推送前用 `node scripts/check-native-git.mjs <base> HEAD` 检查中间提交。
+- 新检出先运行 `node --import tsx scripts/restore-native.ts [本地XPI路径]`，再核验三套 freshness。开发预构建只向预构建分支写清单和运行身份。正式资产、恢复与历史迁移边界见 [原生产物管理](docs/dev/native-artifacts.md)。
+
 ## 插件构建前准备
 
 - Agent 执行插件 build 前，必须使用 [zotero-agents-build-preflight](.agents/skills/zotero-agents-build-preflight/SKILL.md) 核验并同步所需原生二进制、Host Bridge 配套技能、内置技能与共享生成物；全部必需组件取得当前同步证据后再继续构建。

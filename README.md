@@ -578,6 +578,7 @@ npm run test:node         # Sharded Node unit & contract tests (fast local loop)
 npm run test:lite         # Real Zotero lite regression (core / ui / workflow)
 npm run test:full         # Full Zotero regression + System E2E
 npm test                  # Full routine gate (governance + native stage1 + Node + Rust + Zotero full/E2E)
+node --import tsx scripts/restore-native.ts  # Restore missing executables before the first build
 npm run build             # Freshness checks + help docs + plugin/XPI build + typechecks
 ```
 

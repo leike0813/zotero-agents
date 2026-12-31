@@ -95,9 +95,12 @@ The immutable set contains each target exactly once:
 - `linux-arm`
 - `linux-arm64`
 
-Sets live on `synthesis-sidecar-runtime-prebuilds` at
+Set manifests live on `synthesis-sidecar-runtime-prebuilds` at
 `sets/<aggregate>/`. The branch is append-only. A result binds the exact commit
-that contains its set; that commit does not need to remain branch HEAD.
+that contains its manifest. Resolve archives and Windows symbols from the exact
+run's `native-<aggregate>` artifact within 30 days. Verify archive digests
+against that manifest. After expiry use matching published assets or obtain
+authorization for a rebuild.
 
 ## Forbidden actions
 
@@ -205,7 +208,7 @@ reused bytes and current run/source for built bytes.
 
 The publisher validates the complete candidate before appending it. It retries
 bounded non-fast-forward races from the latest branch state, never force
-pushes, and accepts an existing set only when every byte matches.
+pushes, and accepts an existing manifest only when every byte matches.
 
 ## LLM vs script responsibilities
 

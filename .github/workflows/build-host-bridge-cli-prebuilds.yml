@@ -87,6 +87,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: zotero-bridge-${{ matrix.platform }}
+          retention-days: 14
           path: addon/bin/${{ matrix.platform }}
           if-no-files-found: error
 
@@ -128,9 +129,18 @@ jobs:
           }
           git -C prebuild-store config user.name github-actions[bot]
           git -C prebuild-store config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          npx tsx scripts/host-bridge/stage-host-bridge-cli-prebuilds.ts --output-root=prebuild-store
+          npx tsx scripts/host-bridge/stage-host-bridge-cli-prebuilds.ts --output-root=candidate
           aggregate="$(jq -r .binaryAggregateSha256 releases/host-bridge/cli-release.json)"
-          git -C prebuild-store add "sets/$aggregate"
+          mkdir -p "prebuild-store/sets/$aggregate" prebuild-store/runs
+          manifest="sets/$aggregate/manifest.json"
+          if test -e "prebuild-store/$manifest"; then
+            cmp "candidate/$manifest" "prebuild-store/$manifest"
+          else
+            cp "candidate/$manifest" "prebuild-store/$manifest"
+          fi
+          echo "$GITHUB_RUN_ID" > "prebuild-store/runs/$aggregate"
+          echo "AGGREGATE=$aggregate" >> "$GITHUB_ENV"
+          git -C prebuild-store add "$manifest" "runs/$aggregate"
           if ! git -C prebuild-store diff --cached --quiet; then
             git -C prebuild-store commit -m "Store Host Bridge CLI prebuild $aggregate"
             git -C prebuild-store push origin "HEAD:refs/heads/$PREBUILD_BRANCH"
@@ -170,6 +180,13 @@ jobs:
             }' > host-bridge-cli-prebuild-result.json
       - uses: actions/upload-artifact@v4
         with:
+          name: native-${{ env.AGGREGATE }}
+          path: candidate/sets/${{ env.AGGREGATE }}/*.zip
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: host-bridge-cli-prebuild-result
+          retention-days: 30
           path: host-bridge-cli-prebuild-result.json
           if-no-files-found: error

@@ -166,6 +166,9 @@ const VERIFICATION_PIPELINE_STATIC_INPUTS = [
 ] as const;
 const RELEASE_PIPELINE_STATIC_INPUTS = [
   ".github/workflows/release-synthesis-sidecar.yml",
+  "scripts/native-artifacts.ts",
+  "scripts/publish-native-assets.sh",
+  "scripts/check-native-git.mjs",
   "packages/synthesis-contracts/src/sidecarRuntimeRelease.ts",
   "scripts/synthesis/prepare-synthesis-sidecar-release.ts",
   "scripts/synthesis/resolve-synthesis-sidecar-verification.ts",

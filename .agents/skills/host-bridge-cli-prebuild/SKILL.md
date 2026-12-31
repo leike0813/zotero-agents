@@ -34,6 +34,8 @@ Produce and synchronize one exact seven-platform Host Bridge CLI prebuild set fo
 8. Require transactional synchronization of all seven binaries, sidecar checksums, and both release manifests, including the recorded `binariesVersion`. Finish only when `npm run check:host-bridge-cli-prebuild-freshness` passes.
 9. Hand control back to `$host-bridge-release-pipeline`; when preparation requested this prebuild, repeat the same preparation command. Do not continue into release preparation or dispatch under this Skill.
 
+The prebuild branch stores manifests and the run ID under `runs/<aggregate>`. Download `native-<aggregate>` from that exact run within 30 days. On expiry, use matching published archives with the recorded digests, or request an authorized rebuild. Keep executable files outside the source index.
+
 ## Hard Constraints
 
 - The source branch must be the selected channel's source branch: `main` for stable, `dev` for dev. The source SHA must be the full current `HEAD` and must equal the upstream tip and requested branch ref.
