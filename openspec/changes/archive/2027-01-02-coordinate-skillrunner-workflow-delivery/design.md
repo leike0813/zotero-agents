@@ -4,7 +4,7 @@ Bind each Host assignment to the plugin-owned SkillRunner run key before remote 
 
 Use the original receipt and protected bundle for workflow settlement and handoff. REST continues to own backend status, waiting, authentication and cancellation. Keep the source run's actual terminal status when deciding whether its workspace can be reused.
 
-Negotiate `skillrunner.workflow-delivery.v1` at dispatch. New workflows on stock backends continue using the existing REST contract. Persist the assigned reference when a backend opts in. A managed sequence successor requires a new positive negotiation. The provider and backend wire contract is documented in [SkillRunner workflow delivery](../../../docs/components/acp-skillrunner-parity.md#skillrunner-workflow-delivery).
+Negotiate `skillrunner.workflow-delivery.v1` at dispatch. New workflows on stock backends continue using the existing REST contract. Persist the assigned reference when a backend opts in. A managed sequence successor requires a new positive negotiation. The provider and backend wire contract is documented in [SkillRunner workflow delivery](../../../../docs/components/acp-skillrunner-parity.md#skillrunner-workflow-delivery).
 
 ## Pinned backend evidence
 

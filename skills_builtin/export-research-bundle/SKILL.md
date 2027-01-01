@@ -17,7 +17,7 @@ This skill does not transfer Zotero entries between libraries, package a user-se
 
 ## Inputs And Automation Contract
 
-The runtime reads `runtime/input.json`. If that file is absent, it searches the current run workspace for `.acp/*/input_manifest.json` and `.audit/*/input_manifest.json`. Do not reconstruct or replace runner input from the conversation.
+The runtime reads `runtime/input.json`. If that file is absent, it searches the current run workspace for the latest `.audit/export-research-bundle.<n>/input_manifest.json`. Do not reconstruct or replace runner input from the conversation.
 
 Required parameters:
 

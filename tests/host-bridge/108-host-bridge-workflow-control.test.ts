@@ -298,12 +298,16 @@ describe("host bridge workflow control", function () {
         {},
         reader,
       );
-    for (const folder of ["result", ".acp"]) {
+    for (const folder of ["result", ".acp", ".audit"]) {
       fs.mkdirSync(path.join(root, folder));
       fs.writeFileSync(path.join(root, folder, "report.html"), "review");
     }
     await validate("result/report.html");
-    for (const file of ["result/missing.html", ".acp/report.html"]) {
+    for (const file of [
+      "result/missing.html",
+      ".acp/report.html",
+      ".audit/report.html",
+    ]) {
       const error = await validate(file).catch((error) => error);
       assert.equal(error?.code, "invalid_bundle");
     }

@@ -1376,12 +1376,47 @@ describe("Pi Trusted Native execution", function () {
     }
   });
 
+  it("exposes only the assigned manifest for reading and keeps it out of delivery", async function () {
+    const root = await mkdtemp(join(tmpdir(), "pi-manifest-access-"));
+    try {
+      const dir = join(root, ".audit", "step.1");
+      await mkdir(dir, { recursive: true });
+      const inputManifestPath = join(dir, "input_manifest.json");
+      const snapshot = join(dir, "prepared-skill-run.json");
+      await writeFile(inputManifestPath, "{}");
+      await writeFile(snapshot, "{}");
+      const native = await createPiTrustedNativeExecution({
+        workspaceRoot: root,
+        ownerRoot: join(root, ".owner"),
+        inputManifestPath,
+        mode: "restricted",
+      });
+      const read = native.definitions.find((tool) => tool.name === "read")!;
+      const write = native.definitions.find((tool) => tool.name === "write")!;
+      await read.classify({ path: inputManifestPath });
+      await expectFailure(
+        () => read.classify({ path: snapshot }),
+        /pi_path_private_owner/,
+      );
+      await expectFailure(
+        () => write.classify({ path: inputManifestPath, content: "x" }),
+        /pi_path_private_owner/,
+      );
+      await expectFailure(
+        () => native.resolveWorkspaceFile(inputManifestPath),
+        /pi_path_private_owner/,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("counts owner runtime-audit bytes exactly once", async function () {
     const base = await mkdtemp(join(tmpdir(), "pi-native-audit-once-"));
     const ownerRoot = join(base, "owner");
     const root = join(ownerRoot, "workspace");
-    const audit = join(root, "runtime-audit", "audit.ndjson");
-    await mkdir(join(root, "runtime-audit"), { recursive: true });
+    const audit = join(root, ".audit", "pi", "audit.ndjson");
+    await mkdir(join(root, ".audit", "pi"), { recursive: true });
     await mkdir(ownerRoot, { recursive: true });
     await writeFile(audit, "");
     await truncate(audit, 600 * 1024 * 1024);
@@ -1449,8 +1484,8 @@ describe("Pi Trusted Native execution", function () {
     const base = await mkdtemp(join(tmpdir(), "pi-native-audit-quota-"));
     const ownerRoot = join(base, "owner");
     const root = join(ownerRoot, "workspace");
-    const audit = join(root, "runtime-audit", "audit.ndjson");
-    await mkdir(join(root, "runtime-audit"), { recursive: true });
+    const audit = join(root, ".audit", "pi", "audit.ndjson");
+    await mkdir(join(root, ".audit", "pi"), { recursive: true });
     await writeFile(audit, "");
     await truncate(audit, 100 * 1024 * 1024);
     let ran = false;
@@ -1488,8 +1523,11 @@ describe("Pi Trusted Native execution", function () {
     // so the reclaim the quota seam performs is the production one.
     const ownerRoot = piOwnerPaths(owner, base).dir;
     const root = join(ownerRoot, "workspace");
-    const audit = join(root, "runtime-audit", "audit.ndjson");
-    await mkdir(root, { recursive: true });
+    const audit = join(root, ".audit", "pi", "audit.ndjson");
+    const step = join(root, ".audit", "demo.1");
+    await mkdir(step, { recursive: true });
+    const snapshot = join(step, "prepared-skill-run.json");
+    await writeFile(snapshot, "keep");
     record({
       operation: "owner.terminal",
       origin: "conversation",
@@ -1538,6 +1576,7 @@ describe("Pi Trusted Native execution", function () {
         { path: source, displayName: "result.txt" },
       ]);
       assert.lengthOf(snaps, 1, "business allocation was not reclaimed into");
+      assert.equal(await readFile(snapshot, "utf8"), "keep");
       const after = await readFile(audit, "utf8");
       assert.isBelow(
         (await statRuntimePathStrict(audit)).size,

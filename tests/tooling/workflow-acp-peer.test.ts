@@ -39,7 +39,7 @@ async function runTopicPeer(args: {
 }) {
   const manifestPath = path.join(
     args.workspace,
-    ".acp",
+    ".audit",
     args.name,
     "input_manifest.json",
   );
@@ -130,7 +130,7 @@ describe("production workflow ACP peer", function () {
   ]) {
     it(`handles ${skillId} according to reviewed coverage`, async function () {
       const root = await mkdtemp(path.join(os.tmpdir(), "workflow-acp-peer-"));
-      const manifestDir = path.join(root, ".acp", "step");
+      const manifestDir = path.join(root, ".audit", "step");
       await mkdir(manifestDir, { recursive: true });
       const manifestPath = path.join(manifestDir, "input_manifest.json");
       const input = {

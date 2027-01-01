@@ -108,6 +108,8 @@ describe("runtime tree manifest", function () {
   it("keeps workspace result exclusions root-scoped", async function () {
     const io = fakeTree({
       "/root": { kind: "directory" },
+      "/root/.audit": { kind: "directory" },
+      "/root/runtime-audit": { kind: "directory" },
       "/root/.acp": { kind: "directory" },
       "/root/.acp/internal.json": { kind: "file", size: 3 },
       "/root/result": { kind: "directory" },

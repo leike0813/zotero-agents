@@ -1,5 +1,6 @@
 import { joinPath } from "../../../utils/path";
 import {
+  assertRuntimePathBudget,
   ensureRuntimeDirectory,
   getRuntimePersistencePaths,
   listRuntimeChildren,
@@ -28,10 +29,13 @@ function baseName(value: string) {
   );
 }
 
+export const SKILL_RUN_PREPARED_FILENAME = "prepared-skill-run.json";
+
 export type AcpSkillRunnerWorkspace = {
   requestId: string;
   workspaceDir: string;
   runtimeDir: string;
+  auditDir?: string;
   resultDir: string;
   resultJsonPath: string;
   inputManifestPath: string;
@@ -47,7 +51,7 @@ export type AcpSkillRunnerWorkflowWorkspaceIntent = {
 
 type AcpSkillRunnerWorkflowWorkspaceRecord = Pick<
   AcpSkillRunnerWorkspace,
-  "workspaceDir" | "runtimeDir"
+  "workspaceDir"
 > & {
   namespaceCountsBySkillId: Map<string, number>;
 };
@@ -90,6 +94,7 @@ async function scanRunnerFileNamespaces(args: { workspaceDir: string }) {
   const namespaceCountsBySkillId = new Map<string, number>();
   for (const parent of [
     joinPath(args.workspaceDir, "result"),
+    joinPath(args.workspaceDir, ".audit"),
     joinPath(args.workspaceDir, ".acp"),
   ]) {
     const parentStat = await statRuntimePath(parent);
@@ -110,19 +115,37 @@ async function scanRunnerFileNamespaces(args: { workspaceDir: string }) {
   return namespaceCountsBySkillId;
 }
 
-function resolveWorkspacePaths(args: {
+async function createWorkspacePaths(args: {
+  backendId: string;
   workspaceDir: string;
   fileNamespace: string;
 }) {
-  const runtimeDir = joinPath(args.workspaceDir, ".acp", args.fileNamespace);
+  const auditDir = joinPath(args.workspaceDir, ".audit", args.fileNamespace);
+  const runtimeDir =
+    args.backendId === "builtin-pi"
+      ? auditDir
+      : joinPath(args.workspaceDir, ".acp", args.fileNamespace);
   const resultDir = joinPath(args.workspaceDir, "result", args.fileNamespace);
-  return {
+  const paths = {
     workspaceDir: args.workspaceDir,
+    auditDir,
     runtimeDir,
     resultDir,
     resultJsonPath: joinPath(resultDir, "result.json"),
-    inputManifestPath: joinPath(runtimeDir, "input_manifest.json"),
+    inputManifestPath: joinPath(auditDir, "input_manifest.json"),
   };
+  assertRuntimePathBudget(paths.inputManifestPath);
+  assertRuntimePathBudget(
+    joinPath(auditDir, SKILL_RUN_PREPARED_FILENAME),
+    "file",
+    "native",
+  );
+  assertRuntimePathBudget(paths.resultJsonPath);
+  assertRuntimePathBudget(runtimeDir, "directory");
+  await ensureRuntimeDirectory(resultDir);
+  await ensureRuntimeDirectory(auditDir);
+  if (runtimeDir !== auditDir) await ensureRuntimeDirectory(runtimeDir);
+  return paths;
 }
 
 async function assertReusableWorkspace(args: {
@@ -154,7 +177,6 @@ export async function registerAcpWorkflowWorkspaceForReuse(args: {
   await assertReusableWorkspace({ workflowRunId, workspaceDir });
   workflowWorkspacesByRunId.set(workflowRunId, {
     workspaceDir,
-    runtimeDir: joinPath(workspaceDir, ".acp"),
     namespaceCountsBySkillId: await scanRunnerFileNamespaces({ workspaceDir }),
   });
 }
@@ -199,12 +221,11 @@ export async function createAcpSkillRunnerWorkspace(args: {
       skillId: args.skillId,
       namespaceCountsBySkillId: existing.namespaceCountsBySkillId,
     });
-    const paths = resolveWorkspacePaths({
+    const paths = await createWorkspacePaths({
+      backendId: args.backendId,
       workspaceDir: existing.workspaceDir,
       fileNamespace,
     });
-    await ensureRuntimeDirectory(paths.resultDir);
-    await ensureRuntimeDirectory(paths.runtimeDir);
     return {
       requestId,
       ...paths,
@@ -216,13 +237,14 @@ export async function createAcpSkillRunnerWorkspace(args: {
     skillId: args.skillId,
     namespaceCountsBySkillId,
   });
-  const paths = resolveWorkspacePaths({ workspaceDir, fileNamespace });
-  await ensureRuntimeDirectory(paths.resultDir);
-  await ensureRuntimeDirectory(paths.runtimeDir);
+  const paths = await createWorkspacePaths({
+    backendId: args.backendId,
+    workspaceDir,
+    fileNamespace,
+  });
   if (args.workflowWorkspace?.mode === "new" && workflowRunId) {
     workflowWorkspacesByRunId.set(workflowRunId, {
       workspaceDir: paths.workspaceDir,
-      runtimeDir: paths.runtimeDir,
       namespaceCountsBySkillId,
     });
   }

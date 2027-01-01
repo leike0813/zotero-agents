@@ -310,7 +310,7 @@ function renderReadme() {
     "# ACP run audit",
     "",
     "This directory contains developer-facing diagnostics for this ACP skill run.",
-    "It is not the result directory. The runner-owned input manifest for this skill run is stored here as `input_manifest.json`.",
+    "The run metadata identifies the input manifest. Shared preparation files live in the workspace under `.audit/<skillId>.<n>/`.",
     "",
     "Files:",
     "",

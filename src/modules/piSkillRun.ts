@@ -1524,6 +1524,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     return createPiTrustedNativeExecution({
       ownerRoot,
       workspaceRoot,
+      inputManifestPath:
+        state.workflowExecutionRef && !state.repairRounds
+          ? state.prepared!.workspace.inputManifestPath
+          : undefined,
       resolveSkill: skills?.resolve,
       mainSkill: skills && state.prepared!.skillId,
       gateRequestId:

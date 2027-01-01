@@ -1,4 +1,10 @@
-## ADDED Requirements
+# python-host-materialization Specification
+
+## Purpose
+
+Define how installed Python stages retrieve authorized Host data and verify exported files in the assigned workspace.
+
+## Requirements
 
 ### Requirement: Direct authorized stage reads
 Official collection, research bundle, deep reading and topic synthesis Python stages SHALL read Host capabilities and materialize required files using the task connection without a CLI or manual handoff.

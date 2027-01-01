@@ -17,7 +17,8 @@ export async function readOwnerAudit(root: string, owner: PiOwnerRef) {
       ? joinPath(
           piOwnerPaths(owner, root).dir,
           "workspace",
-          "runtime-audit",
+          ".audit",
+          "pi",
           "audit.ndjson",
         )
       : await resolveSkillRunAuditFile(owner, root);
@@ -37,9 +38,7 @@ async function resolveSkillRunAuditFile(owner: PiOwnerRef, root: string) {
     (entry) =>
       entry.kind === "skill_run_workspace" ||
       entry.kind === "skill_run_prepared",
-  )?.payload as { workspaceDir?: string; runtimeDir?: string } | undefined;
-  const workspace =
-    stored?.workspaceDir ||
-    (stored?.runtimeDir ? stored.runtimeDir.replace(/[\\/]\.acp$/, "") : "");
-  return joinPath(workspace, "runtime-audit", "audit.ndjson");
+  )?.payload as { workspaceDir?: string } | undefined;
+  if (!stored?.workspaceDir) throw new Error("missing_skill_run_workspace");
+  return joinPath(stored.workspaceDir, ".audit", "pi", "audit.ndjson");
 }

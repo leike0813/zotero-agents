@@ -146,7 +146,7 @@ describe("Pi subagent files", function () {
         () =>
           preparePiSubagentFiles(
             native,
-            { paths: ["runtime-audit/x"], temporary: false },
+            { paths: [".audit/pi/x"], temporary: false },
             "preview",
           ),
         /pi_path_invalid/,

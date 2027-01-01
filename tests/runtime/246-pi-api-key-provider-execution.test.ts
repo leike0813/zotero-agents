@@ -2489,7 +2489,8 @@ describe("Pi API-key Provider execution", function () {
       const path = joinPath(
         piOwnerPaths(owner, root).dir,
         "workspace",
-        "runtime-audit",
+        ".audit",
+        "pi",
         "audit.ndjson",
       );
       if (!(await runtimePathExists(path))) return [];

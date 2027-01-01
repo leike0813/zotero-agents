@@ -8,7 +8,7 @@ skills:
     handoff: prepare_analysis_context
     next_skill_id: topic-synthesis-core-enrichment
     required_runtime_inputs:
-      - .acp/<skill-namespace>/input_manifest.json 或 .audit/<skill-namespace>/input_manifest.json
+      - .audit/<skill-namespace>/input_manifest.json
       - runtime/input.json（可选）
     stages:
       - id: stage_00_runtime_setup
@@ -45,7 +45,7 @@ skills:
     handoff: prepare_analysis_context
     next_skill_id: topic-synthesis-core-enrichment
     required_runtime_inputs:
-      - .acp/<skill-namespace>/input_manifest.json 或 .audit/<skill-namespace>/input_manifest.json
+      - .audit/<skill-namespace>/input_manifest.json
       - runtime/input.json（可选）
     stages:
       - id: stage_00_runtime_setup

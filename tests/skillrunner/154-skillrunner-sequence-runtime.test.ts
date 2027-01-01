@@ -3674,7 +3674,7 @@ describe("skillrunner.sequence.v1 runtime", function () {
     );
     assert.match(
       first.inputManifestPath.replace(/\\/g, "/"),
-      /\/\.acp\/prepare-skill\.1\/input_manifest\.json$/,
+      /\/\.audit\/prepare-skill\.1\/input_manifest\.json$/,
     );
     assert.match(
       second.resultJsonPath.replace(/\\/g, "/"),
@@ -3705,11 +3705,9 @@ describe("skillrunner.sequence.v1 runtime", function () {
       "second",
     );
     assert.include(await fs.readFile(third.inputManifestPath, "utf8"), "third");
-    assert.isFalse(
-      await fs
-        .stat(path.join(first.workspaceDir, ".audit"))
-        .then(() => true)
-        .catch(() => false),
+    assert.notInclude(
+      await fs.readdir(first.runtimeDir),
+      "input_manifest.json",
     );
 
     try {
@@ -3738,6 +3736,9 @@ describe("skillrunner.sequence.v1 runtime", function () {
         mode: "new",
         workflowRunId: "workflow-run-restore",
       },
+    });
+    await fs.mkdir(path.join(first.workspaceDir, ".audit", "prepare-skill.3"), {
+      recursive: true,
     });
     await fs.mkdir(path.join(first.workspaceDir, "result", "core-skill.2"), {
       recursive: true,
@@ -3775,7 +3776,7 @@ describe("skillrunner.sequence.v1 runtime", function () {
     );
     assert.match(
       nextPrepare.inputManifestPath.replace(/\\/g, "/"),
-      /\/\.acp\/prepare-skill\.2\/input_manifest\.json$/,
+      /\/\.audit\/prepare-skill\.4\/input_manifest\.json$/,
     );
   });
 

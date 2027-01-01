@@ -318,7 +318,7 @@ describe("PiRuntime structural audit boundaries", function () {
   }
 
   const auditPath = (target: { kind: "conversation"; ownerId: string }) =>
-    joinPath(piOwnerPaths(target, root).dir, "workspace", "runtime-audit");
+    joinPath(piOwnerPaths(target, root).dir, "workspace", ".audit", "pi");
 
   it("emits turn boundaries around a turn without changing its events", async function () {
     const session = new PiRuntime().openSession({

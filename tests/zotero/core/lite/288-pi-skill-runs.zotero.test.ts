@@ -265,6 +265,14 @@ describe("Pi Skill Runs in real Zotero", function () {
           requestId: args.requestId,
           rootDir: joinPath(root, "runs"),
         });
+        assert.equal(
+          workspace.runtimeDir,
+          joinPath(workspace.workspaceDir, ".audit", "demo-skill.1"),
+        );
+        assert.notInclude(
+          await listRuntimeChildren(workspace.workspaceDir),
+          joinPath(workspace.workspaceDir, ".acp"),
+        );
         return prepareSkillRun({
           request: {
             kind: "skillrunner.job.v1",

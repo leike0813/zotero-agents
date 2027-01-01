@@ -172,10 +172,19 @@ def request_parameter_from_manifest(value: Any) -> dict[str, Any]:
 def provider_input_manifest_candidates(input_path: Path, skill_id: str) -> list[Path]:
     run_root = Path.cwd()
     candidates: list[Path] = []
-    for manifest_root in [run_root / ".acp", run_root / ".audit"]:
-        if skill_id:
-            candidates.extend(sorted(manifest_root.glob(f"{skill_id}*/input_manifest.json")))
-        candidates.extend(sorted(manifest_root.glob("*/input_manifest.json")))
+    roots = [run_root / ".audit", run_root / ".acp"]
+    for root in roots:
+        attempts = {}
+        for path in root.glob("*/input_manifest.json"):
+            name, _, index = path.parent.name.rpartition(".")
+            if name == skill_id and index.isdecimal():
+                attempts[int(index)] = path
+        if attempts:
+            candidates.append(attempts[max(attempts)])
+            break
+    else:
+        for root in roots:
+            candidates.extend(sorted(root.glob("*/input_manifest.json")))
     seen: set[Path] = set()
     unique: list[Path] = []
     for candidate in candidates:

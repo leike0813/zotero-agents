@@ -151,7 +151,7 @@ runtime dependency state, or validation state.
 directory only. ACP Chat private conversation storage and backend runtime
 state are plugin-private persistence directories and SHALL NOT be displayed
 as Workspace. ACP Skills `workspaceDir` remains a run-local agent workspace;
-its `.acp` and `result` children are runtime/input-manifest/result
+its `.acp`, `.audit` and `result` children are protocol, preparation and result
 artifacts, not separate workspaces. Runner-owned result and audit files may
 be nested under per-run child directories such as `result/<skillId>.n/` and
 `.acp/<skillId>.n/` when multiple ACP skill runs share one workspace.

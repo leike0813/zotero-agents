@@ -11,6 +11,7 @@ import type {
 import { scanPluginSkillRegistry } from "./workflow/catalog/pluginSkillRegistry";
 import {
   createAcpSkillRunnerWorkspace,
+  SKILL_RUN_PREPARED_FILENAME,
   writeAcpSkillRunnerInputManifest,
   type SkillRunWorkspace,
 } from "./acp/skillRun/acpSkillRunnerWorkspace";
@@ -46,7 +47,7 @@ export type SkillRunPipelineVersionOrLegacy =
   | typeof SKILL_RUN_PIPELINE_VERSION_LEGACY;
 
 export const SKILL_RUN_PREPARED_SCHEMA = "zotero-agents.skill-run-prepared.v1";
-export const SKILL_RUN_PREPARED_FILENAME = "prepared-skill-run.json";
+export { SKILL_RUN_PREPARED_FILENAME };
 export const SKILL_RUN_PREPARATION_PROTOCOL_VERSION = "v1" as const;
 export const SKILL_RUN_INPUTS_DIRNAME = ".skill-run-inputs";
 
@@ -547,7 +548,9 @@ export async function prepareSkillRun(args: {
     },
   });
   if (args.persist !== false) {
-    const path = resolvePreparedSkillRunPath(args.workspace.runtimeDir);
+    const path = resolvePreparedSkillRunPath(
+      args.workspace.auditDir ?? args.workspace.runtimeDir,
+    );
     if (path) {
       // The snapshot is durable provenance; a degraded runtime directory must
       // not fail an otherwise valid run, matching the ACP runtime-file policy.

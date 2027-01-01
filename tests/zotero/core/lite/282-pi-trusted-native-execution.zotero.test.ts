@@ -142,7 +142,7 @@ describe("Pi Trusted Native in real Zotero", function () {
       `pi-native-nested-${Date.now()}`,
     );
     const workspaceRoot = joinPath(ownerRoot, "workspace");
-    const auditRoot = joinPath(workspaceRoot, "runtime-audit");
+    const auditRoot = joinPath(workspaceRoot, ".audit", "pi");
     await ensureRuntimeDirectoryStrict(auditRoot);
     try {
       await writeRuntimeBytes(
@@ -165,12 +165,8 @@ describe("Pi Trusted Native in real Zotero", function () {
       // is rejected by the shared path verifier before any tool logic runs.
       const listPath = workspaceRoot;
       for (const [name, definition, args] of [
-        ["read", read, { path: "runtime-audit/audit.ndjson" }],
-        [
-          "write",
-          write,
-          { path: "runtime-audit/planted.ndjson", content: "x" },
-        ],
+        ["read", read, { path: ".audit/pi/audit.ndjson" }],
+        ["write", write, { path: ".audit/pi/planted.ndjson", content: "x" }],
         ["ls", list, { path: listPath }],
       ] as const) {
         let outcome: unknown;
@@ -196,7 +192,7 @@ describe("Pi Trusted Native in real Zotero", function () {
       );
       assert.notInclude(
         JSON.stringify(listed.value),
-        "runtime-audit",
+        ".audit",
         "the audit tree must stay out of the search walk",
       );
       const source = joinPath(workspaceRoot, "canary.txt");

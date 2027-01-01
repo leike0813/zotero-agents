@@ -1,3 +1,4 @@
+import { WORKSPACE_AUDIT_ROOTS } from "./runtimeTreeManifest";
 import type { JsonValue } from "../workflows/types";
 import {
   issuePiGateAccess,
@@ -68,10 +69,6 @@ const MAX_EDIT_BYTES = 50 * 1024 * 1024;
 const OWNER_QUOTA_BYTES = 2 * 1024 * 1024 * 1024;
 const WORKSPACE_SCAN_MAX_DEPTH = 32;
 const WORKSPACE_SCAN_MAX_ENTRIES = 20000;
-// Owner diagnostics live here and are lower priority than business data: the
-// owner quota counts their bytes exactly once, and an owner over quota may
-// reclaim them instead of losing managed results.
-const OWNER_RUNTIME_AUDIT_DIR = "runtime-audit";
 const textEncoder = new TextEncoder();
 const ownerLocks = new Map<string, Promise<void>>();
 const MANAGED_FILE_MAX_BYTES = 256 * 1024 * 1024;
@@ -288,20 +285,6 @@ async function walkByteTotal(
     }
   }
   return { bytes: total, entries: visited };
-}
-
-// Diagnostics are measured on their own so the workspace walk can exclude
-// them: the audit directory is counted exactly once, and its bytes are still
-// bounded and symlink-rejected like any other counted tree.
-async function auditByteTotal(scanRoot: string, auditRoot: string) {
-  if (!isWithin(scanRoot, auditRoot)) return 0;
-  const identity = await resolveRuntimePathIdentity({
-    root: scanRoot,
-    path: auditRoot,
-    allowMissing: true,
-  }).catch(() => null);
-  if (!identity?.exists) return 0;
-  return (await walkByteTotal(identity.path, () => false)).bytes;
 }
 
 function parentDirectory(pathRaw: string) {
@@ -555,6 +538,7 @@ export async function createPiTrustedNativeExecution(args: {
   resolveSkill?: SkillResolver;
   mainSkill?: string;
   gateRequestId?: string;
+  inputManifestPath?: string;
   python?: { executable: string; skillRoot: string };
 }) {
   let root: string;
@@ -643,30 +627,18 @@ export async function createPiTrustedNativeExecution(args: {
     allowMissing: true,
   }).catch(() => null);
   const privateKey = ownerIdentity?.canonicalKey.replace(/\\/g, "/");
-  // Owner diagnostics are private metadata: the agent may neither read nor
-  // write them, so the audit tree is excluded like the owner tree itself even
-  // when the workspace is nested inside the owner.
-  const auditKey = await resolveRuntimePathIdentity({
-    root,
-    path: joinPath(root, OWNER_RUNTIME_AUDIT_DIR),
-    allowMissing: true,
-  })
-    .then((identity) =>
-      identity.exists ? identity.canonicalKey.replace(/\\/g, "/") : "",
-    )
-    .catch(() => "");
+  const auditRoots = WORKSPACE_AUDIT_ROOTS.map((name) => joinPath(root, name));
+  const isAuditPath = (path: string) =>
+    auditRoots.some((dir) => isWithin(dir, path));
   // Shared owner quota key for in-flight private staging reservations.
   const stagedBytesKey = await resolveOwnerKey(root, args.ownerRoot);
   const managedRef = (path: string) => path.trim().startsWith("managed:");
   function assertWorkspacePath(path: string) {
     if (skillUri(path) || managedRef(path)) throw new Error("pi_path_invalid");
   }
-  function assertPublic(key: string) {
+  function assertPublic(key: string, assignedInput = false) {
     const normalized = key.replace(/\\/g, "/");
-    if (
-      auditKey &&
-      (normalized === auditKey || normalized.startsWith(auditKey + "/"))
-    )
+    if (!assignedInput && isAuditPath(normalized))
       throw new Error("pi_path_private_owner");
     if (
       privateKey &&
@@ -1424,7 +1396,6 @@ export async function createPiTrustedNativeExecution(args: {
             workspaceScanExclude({
               scanRoot: root,
               ownerRoot: args.ownerRoot,
-              auditRoot: joinPath(root, OWNER_RUNTIME_AUDIT_DIR),
             }),
           )
         ).entries;
@@ -1642,7 +1613,13 @@ export async function createPiTrustedNativeExecution(args: {
         path: inputPath,
         allowMissing: name === "write",
       });
-      assertPublic(identity.canonicalKey);
+      const assignedInput =
+        name === "read" &&
+        !args.workspaceOnly &&
+        !!args.inputManifestPath &&
+        getBaseName(identity.path) === "input_manifest.json" &&
+        ownerKey(identity.path) === ownerKey(args.inputManifestPath);
+      assertPublic(identity.canonicalKey, assignedInput);
       return identity;
     };
     return {
@@ -2005,13 +1982,7 @@ export async function createPiTrustedNativeExecution(args: {
         for (const child of children) {
           if (signal.aborted) throw new Error("pi_search_canceled");
           const name = getBaseName(child);
-          if (
-            name === ".git" ||
-            child === args.ownerRoot ||
-            (auditKey &&
-              (ownerKey(child) === ownerKey(auditKey) ||
-                ownerKey(child).startsWith(ownerKey(auditKey) + "/")))
-          )
+          if (name === ".git" || child === args.ownerRoot || isAuditPath(child))
             continue;
           const relative = item.relative ? `${item.relative}/${name}` : name;
           const inScope = relative.startsWith(prefix);
@@ -2777,16 +2748,10 @@ async function readOwnerManifestEntries(
 
 // One exclude predicate shared by the owner quota walk and the export
 // publication count so both measure the workspace the same way.
-function workspaceScanExclude(args: {
-  scanRoot: string;
-  ownerRoot: string;
-  auditRoot: string;
-}) {
-  const excludeAudit = (path: string) => isWithin(args.auditRoot, path);
-  const excludePrivateOwner = isWithin(args.scanRoot, args.ownerRoot)
+function workspaceScanExclude(args: { scanRoot: string; ownerRoot: string }) {
+  return isWithin(args.scanRoot, args.ownerRoot)
     ? (path: string) => isWithin(args.ownerRoot, path)
     : () => false;
-  return (path: string) => excludeAudit(path) || excludePrivateOwner(path);
 }
 
 async function ownerUsageBytesFor(args: {
@@ -2796,20 +2761,15 @@ async function ownerUsageBytesFor(args: {
   manifestBytes: number;
 }) {
   const { ownerRoot, workspaceRoot, stagedBytesKey } = args;
-  const auditRoot = joinPath(workspaceRoot, OWNER_RUNTIME_AUDIT_DIR);
-  // Private owner bytes are already counted by the manifest, so the walk skips
-  // them only when its root is an ancestor of the owner tree: a nested owner
-  // workspace is real content and must count. Diagnostics are measured apart
-  // so they are counted exactly once and can be reclaimed when over quota.
+  // The workspace walk counts both current and legacy logs once. Only
+  // reclaimPiRuntimeAudit may compact the owner's diagnostic file.
   const exclude = workspaceScanExclude({
     scanRoot: workspaceRoot,
     ownerRoot,
-    auditRoot,
   });
   return (
     args.manifestBytes +
     (await walkByteTotal(workspaceRoot, exclude)).bytes +
-    (await auditByteTotal(workspaceRoot, auditRoot)) +
     ownerStagedBytesFor(stagedBytesKey)
   );
 }

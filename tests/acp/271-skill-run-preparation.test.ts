@@ -151,15 +151,18 @@ describe("skill run preparation and finalization", function () {
     });
     assert.match(prepared.provenance.snapshotDigest, /^sha256:[0-9a-f]{64}$/);
     assert.equal(prepared.requestValidation.ok, true);
-    const persisted = await readPreparedSkillRun(workspace.runtimeDir);
+    const auditDir = path.dirname(workspace.inputManifestPath);
+    assert.equal(
+      auditDir,
+      path.join(workspace.workspaceDir, ".audit", entry.skillId + ".1"),
+    );
+    const persisted = await readPreparedSkillRun(auditDir);
     assert.isOk(persisted);
     assert.equal(
       persisted?.provenance.snapshotDigest,
       prepared.provenance.snapshotDigest,
     );
-    await fs.access(
-      path.join(workspace.runtimeDir, SKILL_RUN_PREPARED_FILENAME),
-    );
+    await fs.access(path.join(auditDir, SKILL_RUN_PREPARED_FILENAME));
   });
 
   it("validates a submitted payload before sealing and keeps one contract with the finalizer", async function () {
@@ -492,6 +495,19 @@ describe("skill run preparation and finalization", function () {
     );
   });
 
+  it("creates only shared audit storage for built-in Pi", async function () {
+    const workspace = await createAcpSkillRunnerWorkspace({
+      backendId: "builtin-pi",
+      skillId: "demo",
+      rootDir: root,
+    });
+    assert.equal(
+      workspace.runtimeDir,
+      path.join(workspace.workspaceDir, ".audit", "demo.1"),
+    );
+    assert.notInclude(await fs.readdir(workspace.workspaceDir), ".acp");
+  });
+
   it("rejects a durable snapshot whose stored digest no longer matches", async function () {
     const { entry } = await createSkill(root);
     const prepared = await prepareSkillRun({
@@ -510,7 +526,7 @@ describe("skill run preparation and finalization", function () {
     });
     assert.isTrue(await verifyPreparedSkillRun(prepared));
     const snapshotPath = path.join(
-      prepared.workspace.runtimeDir,
+      path.dirname(prepared.workspace.inputManifestPath),
       SKILL_RUN_PREPARED_FILENAME,
     );
     await fs.writeFile(
@@ -524,7 +540,11 @@ describe("skill run preparation and finalization", function () {
       }),
       "utf8",
     );
-    assert.isNull(await readPreparedSkillRun(prepared.workspace.runtimeDir));
+    assert.isNull(
+      await readPreparedSkillRun(
+        path.dirname(prepared.workspace.inputManifestPath),
+      ),
+    );
   });
 });
 

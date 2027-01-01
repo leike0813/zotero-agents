@@ -1,3 +1,7 @@
+## Purpose
+
+Define how the Host authorizes and streams workflow files, verifies complete transfers and preserves accepted results for recovery.
+
 ## ADDED Requirements
 
 ### Requirement: Execution-scoped file transfer

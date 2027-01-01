@@ -1,6 +1,7 @@
 import type { JsonValue } from "../workflows/types";
 import type { PiGatewayToolDefinition } from "./piToolGateway";
 import { joinPath } from "../utils/path";
+import { WORKSPACE_AUDIT_ROOTS } from "./runtimeTreeManifest";
 import { createPiTrustedNativeExecution } from "./piTrustedNativeExecution";
 import {
   assertManagedRelativePath,
@@ -31,7 +32,7 @@ function normalize(raw: string) {
         part === ".." ||
         part === ".git" ||
         part === ".owner" ||
-        part === "runtime-audit",
+        WORKSPACE_AUDIT_ROOTS.includes(part),
     )
   )
     throw new Error("pi_path_invalid");

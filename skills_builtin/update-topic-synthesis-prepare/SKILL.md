@@ -28,7 +28,7 @@ Topic Synthesis 是 Zotero 中的信息密集型 topic 知识窗口，也是 Int
 
 ## 必需运行输入
 
-- .acp/<skill-namespace>/input_manifest.json 或 .audit/<skill-namespace>/input_manifest.json
+- .audit/<skill-namespace>/input_manifest.json
 - runtime/input.json（可选）
 
 ## 执行合同

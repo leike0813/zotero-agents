@@ -160,7 +160,8 @@ describe("Pi Runtime Audit in Node", function () {
           path.join(
             piOwnerPaths(owner, root).dir,
             "workspace",
-            "runtime-audit",
+            ".audit",
+            "pi",
             "audit.ndjson",
           ),
         )
@@ -176,6 +177,27 @@ describe("Pi Runtime Audit in Node", function () {
       ),
     );
   });
+  it("continues a legacy owner log without creating a second sink", async function () {
+    const owner = { kind: "conversation" as const, ownerId: "legacy-log" };
+    await createPiOwner(owner, root);
+    const workspace = path.join(piOwnerPaths(owner, root).dir, "workspace");
+    const legacy = path.join(workspace, "runtime-audit");
+    await fs.mkdir(legacy, { recursive: true });
+    await fs.writeFile(path.join(legacy, "audit.ndjson"), "");
+    record({
+      operation: "owner.terminal",
+      origin: "conversation",
+      owner,
+      root,
+    });
+    await flushOwner(owner, root);
+    assert.lengthOf((await readPiAuditTail(owner, root)).entries, 1);
+    assert.notInclude(await fs.readdir(workspace), ".audit");
+    assert.include(
+      await fs.readFile(path.join(legacy, "audit.ndjson"), "utf8"),
+      "owner.terminal",
+    );
+  });
   it("rejects audit symlinks without writing outside the owner workspace", async function () {
     const owner = { kind: "conversation" as const, ownerId: "link-owner" };
     await createPiOwner(owner, root);
@@ -185,7 +207,7 @@ describe("Pi Runtime Audit in Node", function () {
     await fs.mkdir(outside);
     await fs.symlink(
       outside,
-      path.join(workspace, "runtime-audit"),
+      path.join(workspace, ".audit"),
       process.platform === "win32" ? "junction" : "dir",
     );
     record({
@@ -207,7 +229,8 @@ describe("Pi Runtime Audit in Node", function () {
     const auditDir = path.join(
       piOwnerPaths(owner, root).dir,
       "workspace",
-      "runtime-audit",
+      ".audit",
+      "pi",
     );
     await fs.mkdir(path.dirname(auditDir), { recursive: true });
     await fs.writeFile(auditDir, "blocked");

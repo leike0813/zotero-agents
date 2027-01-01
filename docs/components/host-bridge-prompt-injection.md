@@ -155,8 +155,9 @@ directory structure in the run workspace:
 
 This Host Bridge subtree is independent from ACP runner-owned result and audit
 files. When multiple ACP skill runs share one workspace, those runner files are
-stored under provider-managed namespaces such as `result/<skillId>.n/` and
-`.acp/<skillId>.n/`; the Host Bridge profile layout does not change.
+stored under `result/<skillId>.n/` for results, `.audit/<skillId>.n/` for
+shared inputs and snapshots, and `.acp/<skillId>.n/` for ACP diagnostics.
+The Host Bridge profile layout does not change.
 
 ### Profile JSON
 

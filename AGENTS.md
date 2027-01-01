@@ -15,6 +15,8 @@
 
 # 文件系统路径硬约束
 
+- 工作区的输入清单和准备快照统一写入 `.audit/<skillId>.<n>/`，仅 ACP 使用 `.acp/<skillId>.<n>/` 保存协议诊断。Pi 的 `.audit/pi/audit.ndjson` 独立回收。恢复沿用已记录的旧路径，业务产物扫描排除新旧审计根目录。详见 `docs/components/acp-skillrunner-parity.md`。
+
 - 修改文件写入、目录创建、移动、归档、附件暂存或相邻输出时，先读 `docs/components/runtime-persistence-governance-ssot.md` 的 Safe Operation Paths；完整路径预算与适配器选择统一由 `runtimePersistence.ts` 持有。
 - 操作须在修改旧数据前按实际消费者能力校验最终、暂存、备份及下游派生路径；内部名称长度有界，临时目录独占预留，清理仅限已取得的所有权。普通 Windows I/O 的扩展路径转换仅由 runtimePersistence 适配器持有；对外兼容路径使用短副本和独立预算，预算不足安全拒绝，不修改系统开关或迁移用户目录。
 

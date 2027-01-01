@@ -1,3 +1,4 @@
+import { WORKSPACE_AUDIT_ROOTS } from "../../runtimeTreeManifest";
 import { digestWorkflowJson } from "../../workflowExecution/managedSubmissionBundle";
 import type { LoadedWorkflow } from "../../../workflows/types";
 import {
@@ -231,7 +232,7 @@ export async function validateWorkflowSubmissionResult(
   // Sealed submissions can declare artifacts under result/, unlike workspace fallback scans.
   const tree = await scanRuntimeTree(dir, {
     ...RUNTIME_TREE_POLICIES["agent-run-bundle"],
-    excludedRootDirectories: [".acp"],
+    excludedRootDirectories: WORKSPACE_AUDIT_ROOTS,
   });
   if (tree.issues.length) throw invalid("Incomplete managed bundle");
   const files = new Set(

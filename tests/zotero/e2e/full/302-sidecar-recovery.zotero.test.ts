@@ -44,6 +44,7 @@ import {
 import { buildSubprocessEnvironment } from "../../../../src/platform/env";
 import { detectRuntimePlatform } from "../../../../src/platform/runtimePlatform";
 import { setSystemE2ELaunchFault } from "../../../../src/modules/systemE2ETestRun";
+import { resolveRuntimeCommandForLaunch } from "../../../../src/platform/command";
 import { executeOneShotSubprocess } from "../../../../src/platform/subprocess";
 import { joinPath } from "../../../../src/utils/path";
 import { getPref, setPref } from "../../../../src/utils/prefs";
@@ -923,7 +924,7 @@ describe("System E2E sidecar recovery", function () {
             const skill = (await scanPluginSkillRegistry()).entriesById["literature-deep-reading"];
             assert.exists(skill, "Installed deep-reading package");
             const python = await executeOneShotSubprocess({
-              command: "uv",
+              command: await resolveRuntimeCommandForLaunch("uv"),
               args: ["run", "--isolated", "--no-project", "--offline", "--", "python", "-B", "-c", [
                 "import json, sys",
                 "from pathlib import Path",

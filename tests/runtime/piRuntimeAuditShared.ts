@@ -61,7 +61,8 @@ export function piRuntimeAuditSharedTests(getRoot: () => string) {
     const auditPath = joinPath(
       piOwnerPaths(owner, root).dir,
       "workspace",
-      "runtime-audit",
+      ".audit",
+      "pi",
       "audit.ndjson",
     );
     const text = await readRuntimeTextFileStrict(auditPath);
@@ -140,7 +141,8 @@ export function piRuntimeAuditSharedTests(getRoot: () => string) {
       joinPath(
         piOwnerPaths(owner, root).dir,
         "workspace",
-        "runtime-audit",
+        ".audit",
+        "pi",
         "audit.ndjson",
       ),
     );
@@ -216,7 +218,8 @@ export function piRuntimeAuditSharedTests(getRoot: () => string) {
       joinPath(
         piOwnerPaths(owner, root).dir,
         "workspace",
-        "runtime-audit",
+        ".audit",
+        "pi",
         "audit.ndjson",
       ),
     );
@@ -239,7 +242,8 @@ export function piRuntimeAuditSharedTests(getRoot: () => string) {
     await createPiOwner(owner, root);
     const workspace = joinPath(piOwnerPaths(owner, root).dir, "workspace");
     await ensureRuntimeDirectoryStrict(workspace);
-    const auditDir = joinPath(workspace, "runtime-audit");
+    const auditDir = joinPath(workspace, ".audit", "pi");
+    await ensureRuntimeDirectoryStrict(joinPath(workspace, ".audit"));
     await writeRuntimeTextFile(auditDir, "blocked");
     for (let index = 0; index < 8; index++)
       record({
@@ -306,7 +310,8 @@ export function piRuntimeAuditSharedTests(getRoot: () => string) {
       joinPath(
         piOwnerPaths(owner, root).dir,
         "workspace",
-        "runtime-audit",
+        ".audit",
+        "pi",
         "audit.ndjson",
       ),
     );
@@ -356,7 +361,8 @@ export function piRuntimeAuditSharedTests(getRoot: () => string) {
     const audit = joinPath(
       piOwnerPaths(owner, root).dir,
       "workspace",
-      "runtime-audit",
+      ".audit",
+      "pi",
       "audit.ndjson",
     );
     const before = await readRuntimeTextFileStrict(audit);

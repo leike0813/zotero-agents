@@ -162,6 +162,16 @@ MinerU token。必需单元不会自动重试，Manifest 未 complete、失败�
 
 ## Phase 2 ACP 与 SkillRunner catalog
 
+<a id="workflow-delivery-acceptance"></a>
+
+### 工作流交付待验收项
+
+以下检查需要独立的部署和发布环境。记录实际平台、客户端及后端版本、包身份和运行回执。已有 WF-01 金例可继续用于离线回归。
+
+- [ ] 使用明确声明 `skillrunner.workflow-delivery.v1` 的已部署后端，在隔离 Zotero 中验证独立任务凭据、并发交付、恢复后回执复用及后端终态。固定的 v0.7.9 仅验证了 REST 路线。
+- [ ] 在预构建、XPI 与内容包匹配时，用真实 OpenCode 和 Hermes 检查跨传输查询同一回执及断开恢复，确认写回一次。Linux 源码 CLI 和本地内容包的 OpenCode 演练已完成。
+- [ ] 在 Linux、Windows 和 macOS 记录多 GiB 文件传输、真实 ZIP64 解包及远程 Host 验收结果。Linux SL-01 已验证小规模 Python 导出落盘，Node 已验证小型 ZIP64 样本。
+
 ### Production Workflow happy-path capture
 
 WF-01 离线整例限时 90 分钟。每次执行前，选库与选条目共用 60 秒时限，等待时 `current.json` 标记 `phase: "selection"`。私有 live 取证保留人工等待时间。

@@ -1748,6 +1748,12 @@ describe("Literature deep reading bootstrap skill", function () {
     await fs.mkdir(path.join(runRoot, ".audit", "literature-deep-reading.1"), {
       recursive: true,
     });
+    const previous = path.join(runRoot, ".acp", "literature-deep-reading.1");
+    await fs.mkdir(previous, { recursive: true });
+    await fs.writeFile(
+      path.join(previous, "input_manifest.json"),
+      '{"input":{"translator_status":"failed"}}',
+    );
     await fs.writeFile(
       path.join(runRoot, "runtime", "input.json"),
       JSON.stringify({ source_bundle_path: bundlePath }, null, 2),

@@ -61,6 +61,12 @@ export type RuntimeTreeIo = {
 
 const MIB = 1024 * 1024;
 
+export const WORKSPACE_AUDIT_ROOTS = Object.freeze([
+  ".audit",
+  ".acp",
+  "runtime-audit",
+]);
+
 export const RUNTIME_TREE_POLICIES: Readonly<
   Record<RuntimeTreePolicyName, RuntimeTreeScanPolicy>
 > = Object.freeze({
@@ -75,7 +81,10 @@ export const RUNTIME_TREE_POLICIES: Readonly<
   "workspace-result": Object.freeze({
     name: "workspace-result",
     warningBudget: Object.freeze({ depth: 64, entries: 20_000 }),
-    excludedRootDirectories: Object.freeze([".acp", "result"]),
+    excludedRootDirectories: Object.freeze([
+      ...WORKSPACE_AUDIT_ROOTS,
+      "result",
+    ]),
   }),
   "agent-run-bundle": Object.freeze({
     name: "agent-run-bundle",

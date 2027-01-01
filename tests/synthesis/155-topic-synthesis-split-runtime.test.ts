@@ -1069,10 +1069,17 @@ describe("topic synthesis split skill runtime", function () {
     const harness = await createBridgeHarness(runRoot);
     const dbPath = path.join(runRoot, "runtime", "topic-synthesis.sqlite");
     const env = harness.env;
+    for (const previous of [
+      ".acp/update-topic-synthesis-prepare.1",
+      ".audit/update-topic-synthesis-prepare.2",
+    ])
+      await writeJson(path.join(runRoot, previous, "input_manifest.json"), {
+        parameter: { topicId: "obsolete" },
+      });
     await writeJson(
       path.join(
         runRoot,
-        ".audit/update-topic-synthesis-prepare.1/input_manifest.json",
+        ".audit/update-topic-synthesis-prepare.10/input_manifest.json",
       ),
       {
         kind: "acp.skill.run.v1",

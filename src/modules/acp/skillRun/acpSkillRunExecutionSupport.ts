@@ -10,6 +10,7 @@ import {
   writeAcpSkillRunAuditPrompt,
 } from "./acpSkillRunAuditTrail";
 import type { AcpDiagnosticsEntry } from "../../acpTypes";
+import { WORKSPACE_AUDIT_ROOTS } from "../../runtimeTreeManifest";
 import { listRuntimeChildren, statRuntimePath } from "../../runtimePersistence";
 import { buildAcpSkillRunPrompt } from "./acpSkillRunPromptBuilder";
 import {
@@ -442,7 +443,7 @@ export async function findWorkspaceActivitySnapshot(rootDir: string) {
     const children = await listRuntimeChildren(current.path);
     for (const child of children) {
       const name = basename(child);
-      if (name === ".claude" || name === ".acp") {
+      if (name === ".claude" || WORKSPACE_AUDIT_ROOTS.includes(name)) {
         continue;
       }
       queue.push({ path: child, depth: current.depth + 1 });

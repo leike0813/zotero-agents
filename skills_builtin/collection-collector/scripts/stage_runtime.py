@@ -178,8 +178,19 @@ def load_input(run_root: Path, input_path: str | None) -> dict[str, Any]:
     if input_path:
         candidates.append(Path(input_path))
     candidates.append(run_root / "runtime/input.json")
-    candidates.extend(sorted(run_root.glob(".acp/*/input_manifest.json")))
-    candidates.extend(sorted(run_root.glob(".audit/*/input_manifest.json")))
+    roots = [run_root / ".audit", run_root / ".acp"]
+    for root in roots:
+        attempts = {}
+        for path in root.glob("*/input_manifest.json"):
+            name, _, index = path.parent.name.rpartition(".")
+            if name == SKILL_ID and index.isdecimal():
+                attempts[int(index)] = path
+        if attempts:
+            candidates.append(attempts[max(attempts)])
+            break
+    else:
+        for root in roots:
+            candidates.extend(sorted(root.glob("*/input_manifest.json")))
     for path in candidates:
         value = read_json(path)
         if isinstance(value, dict):

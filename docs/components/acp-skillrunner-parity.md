@@ -211,7 +211,17 @@ The result includes `primarySkillDir`, `runnerJson`, `sharedSkillCatalogPath`,
 by the ACP runner for the current skill run. They must not be treated as fixed
 workspace-relative locations. When a workflow reuses one ACP workspace, these
 paths are isolated under provider-owned namespaces such as
-`result/<skillId>.n/result.json` and `.acp/<skillId>.n/input_manifest.json`.
+`result/<skillId>.n/result.json` and `.audit/<skillId>.n/input_manifest.json`.
+Both ACP and built-in Pi store `prepared-skill-run.json` in that shared audit
+namespace. Only ACP creates `.acp/<skillId>.n/` for protocol diagnostics,
+transcripts and recovery context. Pi records its shared audit directory for
+snapshot recovery. Reopening a run uses its recorded paths. Reuse allocates
+the next number across all three roots, including legacy ACP manifests.
+
+Pi owner logs live at `.audit/pi/audit.ndjson`. An existing legacy
+`runtime-audit/audit.ndjson` continues in place if no current log exists.
+The workspace quota counts both locations once. Log compaction targets
+only the selected log and preserves the prepared run and input files.
 
 ### Thin Proxy Materializer
 
@@ -461,7 +471,7 @@ Flow:
 1. Read `runnerJson.entrypoint.result_json_filename` to determine the expected
    result file name pattern.
 2. Search the workspace directory for matching files, excluding runner-owned
-   `result/` and `.acp/` subtrees.
+   `result/`, `.audit/`, `.acp/` and legacy `runtime-audit/` subtrees.
 3. Select the newest candidate and validate it against the output schema using
    the provided validator function. With `rootResultCreatedAt`, only consider
    the expected root file with an mtime at or after run creation.

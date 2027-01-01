@@ -612,7 +612,7 @@ The ACP runner SHALL attempt package result-file fallback when assistant output 
 #### Scenario: Default result file recovers output
 
 - **WHEN** assistant output is invalid
-- **AND** the run workspace contains a valid `${skill_id}.result.json` outside `result/` and `.acp/`
+- **AND** the run workspace contains a valid `${skill_id}.result.json` outside `result/`, `.audit/`, `.acp/` and `runtime-audit/`
 - **THEN** ACP SHALL validate that file against the output schema and use it as the final result.
 
 #### Scenario: Declared result file name is used
@@ -905,7 +905,7 @@ file namespaces inside the run workspace.
 - **THEN** the runner result path SHALL end with
   `result/prepare-skill.1/result.json`
 - **AND** the input manifest path SHALL end with
-  `.acp/prepare-skill.1/input_manifest.json`
+  `.audit/prepare-skill.1/input_manifest.json`
 - **AND** the run-specific runtime audit directory SHALL end with
   `.acp/prepare-skill.1`
 - **AND** the run audit metadata path SHALL end with
@@ -929,6 +929,13 @@ file namespaces inside the run workspace.
 - **THEN** the second run SHALL allocate `core-skill.2`
 - **AND** the second run SHALL write audit files under `.acp/core-skill.2`
   without overwriting `.acp/core-skill.1`.
+
+#### Scenario: Shared preparation across providers
+
+- **WHEN** Pi or ACP allocates a new step
+- **THEN** the prepared snapshot and any input manifest SHALL use `.audit/<skillId>.<n>/` and only ACP SHALL create `.acp/`
+- **AND** reuse SHALL respect namespaces in result and both audit roots, and preserve recorded historical paths
+- **AND** workspace artifact discovery SHALL exclude both audit roots and legacy Pi logs.
 
 ### Requirement: ACP Skills detached running runs SHALL be recoverable by explicit connect
 

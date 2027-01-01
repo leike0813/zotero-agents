@@ -1,4 +1,5 @@
 import { joinPath } from "../utils/path";
+import { getParentPath } from "../platform/path";
 import type { JsonValue } from "../workflows/types";
 import type { PiOwnerRef, PiTranscriptEntry } from "./piTranscriptStore";
 import { piOwnerPaths, readPiTranscriptPage } from "./piTranscriptStore";
@@ -579,7 +580,7 @@ function stateFor(
       allowMissing: true,
     });
     created.workspace = identity.path;
-    created.path = joinPath(identity.path, "runtime-audit", "audit.ndjson");
+    created.path = await ownerAuditPath(identity.path);
     queue.bind({ key, owner: key, coordinatorOwner: key, path: created.path });
   })();
   void state.ready.catch(() => undefined);
@@ -678,6 +679,26 @@ async function readAudit(
   });
   return { entries, invalid };
 }
+async function ownerAuditPath(workspace: string) {
+  const current = joinPath(workspace, ".audit", "pi", "audit.ndjson");
+  const legacy = joinPath(workspace, "runtime-audit", "audit.ndjson");
+  return !(await runtimePathExists(current)) &&
+    (await runtimePathExists(legacy))
+    ? legacy
+    : current;
+}
+
+function workspaceFromBinding(payload?: {
+  workspaceDir?: string;
+  runtimeDir?: string;
+}) {
+  if (payload?.workspaceDir) return payload.workspaceDir;
+  return payload?.runtimeDir?.replace(
+    /[\\/]\.(?:acp|audit)(?:[\\/][^\\/]+\.\d+)?$/,
+    "",
+  );
+}
+
 export async function readPiAuditTail(owner: PiOwnerRef, root?: string) {
   const key = ownerKey(owner, root);
   const active = owners.get(key);
@@ -694,11 +715,10 @@ export async function readPiAuditTail(owner: PiOwnerRef, root?: string) {
     const payload = entry?.payload as
       | { workspaceDir?: string; runtimeDir?: string }
       | undefined;
-    workspace =
-      payload?.workspaceDir || payload?.runtimeDir?.replace(/[\\/]\.acp$/, "");
+    workspace = workspaceFromBinding(payload);
   }
   if (!workspace || active?.stopped) return { entries: [], incomplete: true };
-  const path = joinPath(workspace, "runtime-audit", "audit.ndjson");
+  const path = active?.path || (await ownerAuditPath(workspace));
   if (!(await runtimePathExists(path)))
     return { entries: [], incomplete: false };
   await resolveRuntimePathIdentity({
@@ -853,9 +873,7 @@ async function appendOwnerBatch(state: OwnerState, lines: readonly string[]) {
     },
     async () => {
       if (!(await ownerAvailable(state))) return;
-      await ensureRuntimeDirectoryStrict(
-        joinPath(state.workspace, "runtime-audit"),
-      );
+      await ensureRuntimeDirectoryStrict(getParentPath(state.path));
       if (
         state.bytes + bytes >= limits.fileBytes ||
         state.count + entries.length >= limits.fileEntries
@@ -1010,7 +1028,7 @@ export async function reclaimPiRuntimeAudit(
   workspaceRoot: string,
   requiredBytes: number,
 ): Promise<void> {
-  const path = joinPath(workspaceRoot, "runtime-audit", "audit.ndjson");
+  const path = await ownerAuditPath(workspaceRoot);
   await resolveRuntimePathIdentity({
     root: workspaceRoot,
     path,
@@ -1168,9 +1186,7 @@ async function canonicalDiagnostics(owner: PiOwnerRef, root?: string) {
           value.kind === "skill_run_workspace" ||
           value.kind === "skill_run_prepared"
         ) {
-          workspace =
-            value.payload?.workspaceDir ||
-            value.payload?.runtimeDir?.replace(/[\\/]\.acp$/, "");
+          workspace = workspaceFromBinding(value.payload);
         }
         if (value.kind === "failure_observed") {
           const projected = failureProjection([value]);
