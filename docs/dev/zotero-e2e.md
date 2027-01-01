@@ -171,7 +171,11 @@ WF-01 离线整例限时 90 分钟。每次执行前，选库与选条目共用 
 ACP peer，经真实工作流引擎、Host API、apply hook 和当前源码 Rust sidecar
 串行执行。显式 `live` 模式用于私有取证，不与 ACP transport 故障测试混用。
 
-`tests/fixtures/workflow-happy-path/contract.json` 固定工作流覆盖、20 篇转换、
+`tests/fixtures/workflow-happy-path/contract.json` 的 `managedSkills` 记录
+OpenCode 和内置 Pi 分别在真实库副本上验证过的 20 种工作流及各自的 Skill ID。
+按 ID 排序并保留重复次数，空数组表示没有受管 Skill Run。每次运行核对交付回执的
+执行引用、成功状态和提交 ID 唯一性。金例不保存运行时目录或回执 ID。
+`offline` 单独记录合成场景的 20 篇转换、
 7 篇分析、主题 fresh→stale→fresh、两篇 bundle 独立导入及四类笔记从零恢复。
 金例只记录成功取证的结构契约，不包含真实标题、作者、正文、路径或数据库。
 模拟后端的单独自检不替代 Zotero 中的最终 apply、归属和可读性验收。
@@ -199,21 +203,36 @@ quality are outside this E2E boundary; minor factual or wording differences do
 not reject an otherwise legal business flow. Fixtures assert structure and
 observable state rather than exact generated text.
 
-Prepare input from a closed source library with
+For paired MCP captures, use the same authorized dev library snapshot in
+independent profiles with separate private evidence directories. Only live
+deliveries on real library samples qualify for golden review. Synthetic
+fixtures serve offline regression. Live staging rejects the offline
+`fixture.json` marker in both fresh inputs and continuation snapshots.
+Compare the source keys and per-parent PDF counts in each private import
+against the same dev source before accepting evidence.
+Live runs skip the foundation seed. Before the first workflow, all regular
+parents must match the source import. Each private checkpoint records the
+current parent keys, including legitimate ingests and restored copies.
+Continuation requires that exact set before dispatch. Keep captures without
+this inventory for diagnostics and start a fresh live profile.
+
+Prepare input from the closed dev library with
 `prepareWorkflowSource()` in `scripts/system-e2e/workflowSource.ts`. Its inputs
 are `sourceDataDir`, `baseAttachmentDir`, and a new private `targetDir`. It copies
 the source SQLite file before reading it, exports undeleted personal-library
 metadata and collections, and independently copies available child PDFs to
 `pdfs/`. Missing PDFs are inventoried in private `source.json` and excluded from
 the sample. Do not publish this directory: it contains bibliography, source
-identifiers, original paths, PDFs, and a database snapshot.
+identifiers, original paths, PDFs, and a database snapshot. Stage only
+`source.json` and `pdfs/` in a separate private input directory for WF-01.
 
 After build preflight, invoke the existing runner with:
 
 ```bash
 ZOTERO_WORKFLOW_E2E_MODE=live \
+ZOTERO_WORKFLOW_E2E_ROUTE=acp \
 ZOTERO_TEST_HEADLESS=0 \
-ZOTERO_WORKFLOW_E2E_SOURCE="<private prepared source directory>" \
+ZOTERO_WORKFLOW_E2E_SOURCE="<private dev library input directory>" \
 ZOTERO_WORKFLOW_E2E_PRIVATE_DIR="<new private evidence directory>" \
 ZOTERO_WORKFLOW_E2E_OPENCODE="<absolute opencode2 executable>" \
 ZOTERO_AGENTS_CONTENT_DEV_ROOT= \
@@ -226,9 +245,57 @@ npm run test:zotero:e2e
 
 `MINERU_TOKEN` must be present in the process environment. OpenCode uses the
 `opencode-v2` preset, existing credentials, and the exact raw model
-`minimax-cn-coding-plan/MiniMax-M3.1-Flash`. The driver imports metadata and PDFs
+`minimax-cn-coding-plan/DeepSeek-Flash`. Isolate the executable's home,
+credentials and shell access. The preset's config directory alone does
+not constrain shell reads. For `ZOTERO_WORKFLOW_E2E_ROUTE=pi`, omit the
+OpenCode executable and supply `MINIMAX_CN_API_KEY` through the environment.
+Pi uses the test provider `minimax-cn/DeepSeek-Flash` and in-process tools.
+Only on a trusted Fake-IP proxy, set `ZOTERO_WORKFLOW_E2E_TRUST_FAKE_IP=1`
+for the isolated Pi run. Provider teardown restores the previous preference.
+WF-01 enables permission review only for its temporary Pi model configuration.
+The workflow keeps its declared execution mode. An automatic Skill can pause
+for a tool decision without gaining an interactive question tool. Outside
+this test, automatic runs reject calls requiring approval by default.
+Review each Pi request in `approval.json` before writing `reply-<index>.json`.
+Include the matching requestId and either callId plus decision `approve`, `deny` or `operator_stop`,
+or batchId, baseRevision and answers keyed by questionId. Resume only on
+the original route. Check Host delivery and final writeback independently.
+After an interrupted process, quarantine the stopped profile. Check its
+backend preferences and Pi credential store for test credentials before
+retaining a snapshot. Do not continue from a partially completed step with
+unverified effects.
+
+Use Host selection records for the provider and model. Agent-written model
+names are informational only. For collection, topic preparation and research
+export, review each `host-gate`, `host-gate run` and `host-gate submit` action.
+The submit action uses `gatePayload` for the current public payload file.
+For deep reading review `host-gate bootstrap` and `host-gate submit-context-request`
+without extra arguments. Check the first against the prepared input and
+translation handoff in `runtime/input.json`, the second against
+`runtime/payloads/context-request.json`. Inspect both bootstrap and context
+diagnostics. A completed rendering with `host_bridge_unavailable` demonstrates
+degraded behavior only. Verify alignment, reference and graph views separately.
+These actions launch the registered Python entry point directly. A normal
+shell command never receives the task REST credential. Check each gate's
+stage result as well as its exit status. An operator stop cancels the live
+attempt and excludes it from promotion.
+
+For the single-paper Pi ingest, compare the approved native arguments with
+the frozen payload before granting the write. Save the exact native result
+including the receipt digest. WF-01 checks the recorded action against the
+owner's gateway and domain receipts. Verify the stopped library's collection
+membership, PDF header and file bytes separately. A canceled step or a
+landing-page link alone cannot satisfy this scenario.
+
+The short offline PDFs have no bibliography. If an analysis run reports an
+empty reference workset, inspect the entry count, candidate count and
+`file_quality_low` before retrying. A missing workset and an ineligible
+reference-free fallback block that input. Preserve the failure without
+inventing citations or changing the analysis database.
+
+The driver imports metadata and PDFs
 through Zotero APIs into a new scaffold profile, installs the exact dev content
-version, probes the ACP model catalog, and starts tag bootstrap. Combining live
+version, prepares the selected backend, and starts tag bootstrap. Combining live
 capture with a gold profile, gold data, or a generic runner resume is rejected.
 
 修复后的本地内容可通过已有 `ZOTERO_AGENTS_CONTENT_DEV_ROOT` 指定源码根目录。
@@ -236,6 +303,8 @@ capture with a gold profile, gold data, or a generic runner resume is rejected.
 与内容身份，并在 environment 中区分安装包版本与实际工作流来源；未指定时
 仍要求全部来自 `official`。该选项不豁免构建前的内容包发布 freshness 检查；
 隔离测试若要使用尚未发布的修复，需要当前会话明确授权相应的本地测试例外。
+获准仅用源码演练时，同时设置 `ZOTERO_WORKFLOW_E2E_LOCAL_ONLY=1` 和
+`ZOTERO_AGENTS_CONTENT_DEV_ROOT=$PWD`，跳过远端安装。结果只代表本地源码。
 
 Live capture uses a visible Zotero window for native workflow dialogs and human
 review. The capture test binds the initialized plugin's real `addon` and
@@ -295,7 +364,19 @@ apply, invalid final artifact contract, or task outcome. Supported output repair
 is recorded; a successful repaired result is reviewed by the same final business
 contract as any other successful result. Capture all 20 non-debug
 workflows before requesting `{"finish":true}`; the coverage check rejects an
-incomplete chain.
+incomplete chain. To stop between steps, send `{"pause":true}`. This deliberately
+ends the invocation with `workflow_capture_paused` and a stopped checkpoint,
+without admitting a fixture. For the update scenario, complete the two missing analyses
+before invoking the workflow. WF-01 saves the private topic context before
+and after the update and requires a stale topic to become fresh with the same
+identity and a different manifest. A canceled update cannot satisfy this step.
+Tag audit must publish a new snapshot covering all regular items in the library.
+
+To rehearse note recovery, export the four analysis notes from one real
+parent. Use `{"restoreNotes":{"sourceId":123,"file":"<exported ZIP name>"}}`
+with that same isolated parent ID and its export in the private evidence
+directory. WF-01 clones the parent without children and verifies four restored
+notes. Keep the original and the clone separate during subsequent selection.
 
 For file-based imports, `resourceInputs` maps each declared input slot to an
 array of `{ "path": "relative/to/private-evidence/file", "contentType": "..." }`.
@@ -308,10 +389,19 @@ submit approval; the previous preference is restored afterward. Agent planning
 and other human decisions still use the pending-interaction reply flow above.
 
 `current.json`, `failure.json`, run output, and the source mapping are private
-diagnostics. A stopped capture admits no golden fixture. Preserve its first
-failure, report the failing stage, and wait for a follow-up instruction before
-continuing real workflow calls. The runner's sanitized Run Manifest remains the
-verdict for the invocation.
+diagnostics. Preserve the first failure, report the failing stage and continue
+within the user's authorization. The sanitized Run Manifest retains the verdict
+for that invocation. Pausing or stopping never promotes a fixture automatically.
+
+For segmented review, trace each completed step to its original result and
+checkpoint, including the parent checkpoint of each branch. Verify the dev
+source snapshot, isolated parent set, prerequisites, route and Host-recorded
+model. Check managed receipts against execution references, intermediate
+handoffs and final apply. Verify the business outcome for every workflow,
+including pass-through steps. Exclude incomplete steps and synthetic live
+inputs. Count each workflow once per route. Require complete reviewed coverage
+on both routes before replacing the structural contract. Keep sample counts
+specific to the offline scenario and all source mappings private.
 
 `tests/zotero/e2e/full/303-phase2-acp-skillrunner.zotero.test.ts` 包含十四个 case：`AC-01`–`AC-05`、`AO-01`、`AT-01`、`SR-01`–`SR-04`、`AW-01`、`AW-02`、`AP-01`。它们沿用上述单一 runner、Committed Seed、family cleanup、Suite Health Gate 与 Run Manifest。Linux Zotero 10 的整组运行可用：
 

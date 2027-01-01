@@ -26,6 +26,7 @@
            "minLength": 1,
            "description": "Path to the artifact manifest file.",
            "x-type": "artifact-manifest",
+           "x-managed-manifest-path": "result/manuscript-literature-framing-artifacts.json",
            "x-role": "artifact-manifest"
          }
       }

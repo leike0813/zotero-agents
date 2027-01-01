@@ -1,4 +1,5 @@
 import { MAX_ENTRY_BYTES, type PiOwnerRef } from "./piTranscriptStore";
+import { isDebugModeEnabled } from "./debugMode";
 import {
   resolveSkillPythonRuntimeDeclaration,
   prepareSkillPythonRuntime,
@@ -170,6 +171,10 @@ export async function createPiSkillSession(args: {
     if (verified?.checksum !== e.checksum) throw new Error("pi_skill_changed");
     return {
       root: e.sourceDir,
+      trustedGate:
+        isMain(id) &&
+        (e.sourceKind === "official" ||
+          (e.sourceKind === "dev-local" && isDebugModeEnabled())),
       checksum: e.checksum,
       files: a
         ? verified.runtimeTreeManifest.entries

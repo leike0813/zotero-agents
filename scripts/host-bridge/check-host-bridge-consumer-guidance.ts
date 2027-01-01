@@ -167,7 +167,9 @@ export function findHostBridgeConsumerGuidanceViolations(root = process.cwd()) {
     '"limit":100',
     '"includeTags":true',
     '"includeCollections":true',
-    "data.data.pagination.<section>",
+    "data.data.pagination.papers",
+    "data.data.tags.items",
+    "data.data.collections.items",
     "nextCursor",
   ]);
 

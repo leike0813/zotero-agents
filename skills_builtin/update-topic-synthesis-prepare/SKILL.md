@@ -33,9 +33,14 @@ Topic Synthesis 是 Zotero 中的信息密集型 topic 知识窗口，也是 Int
 
 ## 执行合同
 
+- `Host <能力> <JSON>` 表示读取请求。在 ACP 中使用当前 MCP 工具清单中对应的能力，在内置 Agent 中分别用 `zotero_topics_list`、`zotero_library_index_get` 和 `zotero_concepts_query` 调用 `topics.list`、`library_index.get` 和 `concepts.query`。按工具 schema 传入 JSON，不能把请求作为 Shell 命令执行。
+- 仅在运行环境没有对应工具且明确提供 Host Bridge CLI 时，才按下方 CLI 专用说明选择命令。工具已拒绝、超时或返回不完整时，不得切换通道绕过限制。保留错误码和已读分页边界，必需证据不足时停止当前阶段。
+- Pi 准备阶段在 bash 中直接执行 `host-gate` 获取指令，执行 `host-gate run` 处理 command，执行 `host-gate submit` 并把指定的 payload 文件路径填入独立的 `gatePayload` 参数。命令文本不追加参数。每次等待回执再继续。普通 Shell 不提供任务凭据。
+- Pi 核心分析和收尾阶段从 `workflow_execution_acquire` 返回的 `input.handoff.db_path` 读取数据库路径。首次和后续查询均用 bash 工具说明中的 Skill Python 运行 `scripts/gate.py --db "<db_path>"`，用该字段原值替换占位符。工作目录保持在当前任务根目录。执行 gate 返回的命令时也用同一 Skill Python 和脚本，保留返回的全部参数。缺少路径时报告交接输入缺失，不探查 `.acp`、审计目录或环境变量清单。
+
 - `scripts/gate.py` 是唯一面向执行代理的 CLI。
 - 不要直接调用 `scripts/topic_synthesis_db.py`。
-- 不要传入 stage 名称或 action 名称。
+- 初次查询不传 stage 或 action 名称。
 - 命令型 stage 只执行 gate 返回 JSON 的 `command` 字段，不写 JSON payload。
 - payload 型 stage 需要把一个 JSON payload 写入 gate 指定的 `payload_path`，
   然后用 gate 返回 JSON 的 `submit_command` 提交。
@@ -121,7 +126,10 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 3. command stage 执行返回 JSON 的 `command` 字段。
 4. payload stage 先按返回 JSON 的 `required_reads` 获取材料，再写 `payload_path`，最后执行 `submit_command`。
 5. 每次 command 或 submit 成功后，都必须重新运行 gate。
-6. gate 返回 `stage: "completed"` 时，输出其中的 `output` 对象作为本技能结果，按最终输出契约附带完成信号并结束当前技能。`status: "canceled"` 同样是终态，不再执行 Host 探针、根因排查或后续 stage。
+6. gate 返回 `stage: "completed"` 时，按当前交付方式选择结果。`status: "canceled"` 同样是终态，不再执行 Host 探针、根因排查或后续 stage。
+   - Pi 调用 `workflow_execution_submit_result` 时直接提交 `managed_output` 业务对象，由 Host 复制声明的工作区文件。
+   - ACP 的 `managed_output` 引用文件时，首次提交前就要上传 ZIP。按 acquire 指定的位置写入结果和包清单，结果 JSON 原样使用 `managed_output`，不添加 `namespace` 或完成信号。按工作区相对路径收录该对象声明的文件、清单及清单内全部文件，不改写原件。核对 ZIP 条目后上传，调用 `workflow_execution_submit_result` 时将 `result` 设为 `{"kind":"managed_file","fileId":"<上传返回的 fileId>"}`。直接提交业务对象无法交付文件。
+   - 本机直接交接使用 `output`，按运行器约定附带完成信号。
 
 ## 严格执行顺序
 
@@ -197,7 +205,7 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 语义处理步骤：
 
 1. 先读取 `runtime/payloads/update-audit-report.json`；该文件由 Stage 00 runtime 从 get-context semantic/digest/audit 读取完整定义、scope、旧持久化关联文献、discovery 和 saved triage，不执行 resolver。
-2. 如果 audit report 显示本次无需更新，写 `update_decision.action: cancel`。
+2. 先检查 `freshness.freshness` 和 `stale_reasons`、`dirty_reasons`。状态为 `stale` 或 `dirty` 时写 `update_decision.action: continue`，即使来源集合未变、资料和 triage 均完整也需重新合成。仅在没有更新信号时写 `update_decision.action: cancel`。
 3. 如果继续更新，执行 library index Host read command，必要时分页。
 4. 提交 resolver proposal 时使用简化 Host Bridge resolver payload：`tag`、`collection_key`、`paper_refs` 和可选 `combine`。
 5. `paper_refs` 和 `collection_key` 是字符串数组，可省略或写 `[]`；空数组表示不启用该 selector。`tag` 是对象，可含 `and`、`or`、`not`；每个已提供的 operator 值必须是非空字符串数组。resolver 至少要有一个有效 selector：非空的 `paper_refs`、非空的 `collection_key`，或至少一个非空的 `tag` operator。
@@ -207,8 +215,8 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 
 上下文获取方式：
 
-- Host read：`<zotero-bridge> synthesis index library get --query '{"cursor":0,"limit":100}'`。用途：读取 Synthesis sidecar cache 的文库索引，用于判断是否向当前 resolver proposal 增加文献条件。
-  说明：读取 CLI stdout 的 data.data.pagination.papers；若 hasMore=true，保持筛选条件不变并将 nextCursor 回传为 cursor，直到 hasMore=false。需要用缺失作为证据时必须读完对应 section；该命令只辅助 resolver 设计，不代表 resolver result。
+- Host read：`Host library_index.get {"limit":100}`。用途：读取 Synthesis sidecar cache 的文库索引，用于判断是否向当前 resolver proposal 增加文献条件。
+  说明：读取 工具结果中 papers 对应的 pagination.papers；若 hasMore=true，保持筛选条件不变并将 nextCursor 回传为 cursor，直到 hasMore=false。需要用缺失作为证据时必须读完对应 section；该读取只辅助 resolver 设计，不代表 resolver result。
 - Gate required read：`runtime/payloads/update-audit-report.json`。按 gate 返回路径读取。
 
 材料使用说明：

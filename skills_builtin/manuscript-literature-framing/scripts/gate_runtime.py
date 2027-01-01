@@ -100,7 +100,7 @@ def build_gate(state_path: str) -> dict:
             action="persist_material_plan",
             payload="material-plan",
             note=(
-                "Call synthesis topic list, optionally inspect Zotero coverage, then write a material "
+                "Use the available MCP or native Zotero tools to list topics and optionally inspect Zotero coverage, then write a material "
                 "collection plan with 1-5 topic recommendations and rationale."
             ),
             required_reads=[
@@ -125,8 +125,8 @@ def build_gate(state_path: str) -> dict:
             action="persist_evidence_inventory",
             payload="evidence-inventory",
             note=(
-                "For confirmed topics call synthesis topic get-review-input. Use canonical registry, "
-                "graph, digest, and Zotero library commands only to fill citekeys, inspect core evidence, "
+                "Read review inputs for confirmed topics through the available MCP or native Zotero tools. Use registry, "
+                "graph, digest, and Zotero library reads only to fill citekeys, inspect core evidence, "
                 "or resolve ambiguity."
             ),
             required_reads=[

@@ -80,6 +80,7 @@ function outputValidator(schema: object) {
 }
 
 export async function validateAcpSkillFinalPayload(args: {
+  allowAbsolutePaths?: boolean;
   payload: unknown;
   runnerJson: Record<string, unknown>;
   primarySkillDir: string;
@@ -156,7 +157,7 @@ export async function validateAcpSkillFinalPayload(args: {
     const artifactValidation = await collectOutputBundleArtifactPaths({
       output: resultJson,
       outputSchema: schema,
-      allowAbsolutePaths: true,
+      allowAbsolutePaths: args.allowAbsolutePaths ?? true,
       readArtifactText:
         args.readArtifactText ||
         ((path) =>

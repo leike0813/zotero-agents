@@ -34,6 +34,7 @@ async function runTopicPeer(args: {
   workspace: string;
   manifest: unknown;
   name: string;
+  executionRef?: string;
   env: Record<string, string>;
 }) {
   const manifestPath = path.join(
@@ -63,7 +64,11 @@ async function runTopicPeer(args: {
           prompt: [
             {
               type: "text",
-              text: `- Run workspace: ${args.workspace}\n- Input manifest: ${manifestPath}`,
+              text:
+                `- Run workspace: ${args.workspace}\n- Input manifest: ${manifestPath}` +
+                (args.executionRef
+                  ? `\nCall workflow_execution_acquire with executionRef "${args.executionRef}"`
+                  : ""),
             },
           ],
         },
@@ -97,6 +102,20 @@ function peerError(messages: Array<Record<string, any>>) {
 
 describe("production workflow ACP peer", function () {
   this.timeout(5000);
+
+  it("rejects managed execution without an injected MCP channel", async () => {
+    const messages = await runTopicPeer({
+      workspace: await mkdtemp(path.join(os.tmpdir(), "wf-acp-")),
+      name: "missing-channel",
+      manifest: { skill_id: "tag-bootstrapper" },
+      executionRef: "assigned",
+      env: {},
+    });
+    assert.equal(peerError(messages), "workflow_fixture_mcp_missing");
+    assert.isFalse(
+      messages.some((message) => message.method === "session/update"),
+    );
+  });
 
   for (const skillId of [
     "tag-bootstrapper",
@@ -824,6 +843,17 @@ describe("production workflow topic ACP peer", function () {
       planningContext.topic_graph.manifest.manifest_hash,
     );
     assert.equal(plan.library_index_hash, planningContext.library.index_hash);
+    const coverage = JSON.parse(
+      await readFile(
+        path.join(root, String(plan.coverage_manifest_path)),
+        "utf8",
+      ),
+    );
+    assert.equal(coverage.library_index_hash, plan.library_index_hash);
+    assert.sameMembers(
+      coverage.entries.map((entry: { paper_ref: string }) => entry.paper_ref),
+      refs,
+    );
     assert.lengthOf(plan.topic_actions, 1);
     assert.lengthOf(plan.relation_proposals, 0);
     assert.deepEqual(plan.topic_actions[0], {

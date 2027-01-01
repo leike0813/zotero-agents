@@ -9,8 +9,8 @@
     },
     {
       "fixtureId": "workflow-happy-path-v1",
-      "schemaVersion": "workflow-happy-path.v1",
-      "fixtureRevision": 1,
+      "schemaVersion": "workflow-happy-path.v2",
+      "fixtureRevision": 2,
       "references": ["WF-01"]
     }
   ]

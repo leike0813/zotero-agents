@@ -23,7 +23,10 @@ import {
   getSkillRunnerRequestIdFromJob,
   hasRecoverableSkillRunnerRequest,
 } from "../skillRunner/run/skillRunnerRecoverableState";
-import { buildWorkflowTaskRecordFromJob } from "../taskRuntime";
+import {
+  buildWorkflowTaskRecordFromJob,
+  recordWorkflowTaskUpdate,
+} from "../taskRuntime";
 import { canWorkflowRunWithoutSelection } from "../../workflows/triggerPolicy";
 import { collectSkillRunFeedbackSidecar } from "../skillRunner/run/skillRunFeedback";
 import { normalizeWorkflowApplyDiagnostics } from "./applyDiagnostics";
@@ -34,7 +37,10 @@ import {
   detachAcpSkillRunControllerAfterApplyResult,
   markAcpSkillRunApplyResult,
 } from "../acp/skillRun/acpSkillRunActions";
-import { BUILTIN_PI_BACKEND_TYPE } from "../../config/defaults";
+import {
+  BUILTIN_PI_BACKEND_TYPE,
+  PASS_THROUGH_BACKEND_TYPE,
+} from "../../config/defaults";
 
 type PiSkillRunApplyReceipt = {
   status: "succeeded" | "failed" | "skipped";
@@ -1202,6 +1208,8 @@ export async function runWorkflowApplySeam(
         },
         error,
       });
+      if (job.meta.backendType === PASS_THROUGH_BACKEND_TYPE)
+        recordWorkflowTaskUpdate(job, reason);
       if (
         isAcpProviderResult({
           result,

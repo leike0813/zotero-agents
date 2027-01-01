@@ -4,6 +4,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { createStoreZipBytes } from "../../src/modules/zipStore";
+import { validateWorkflowSubmissionResult } from "../../src/modules/hostBridge/workflow/hostBridgeWorkflowExecutionBinding";
+import { createDirectoryBundleReader } from "../../src/modules/workflowExecution/bundleIO";
 import { cleanupWorkflowFileTransfers } from "../../src/modules/hostBridge/workflow/hostBridgeWorkflowFiles";
 import {
   configureHostBridgeServerForTests,
@@ -279,6 +281,33 @@ function agentRunRequests(handoff: any) {
 
 describe("host bridge workflow control", function () {
   const bundleReaders: ZipBundleReader[] = [];
+  it("validates nested result artifacts without admitting missing or private files", async function () {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "wf-result-"));
+    const reader = createDirectoryBundleReader(root);
+    const validate = (file: string) =>
+      validateWorkflowSubmissionResult(
+        {
+          workflowId: "review",
+          stepId: "read",
+          definition: "test",
+          requestDigest: "test",
+          inputs: [],
+          skills: [],
+          expectedArtifacts: [file],
+        },
+        {},
+        reader,
+      );
+    for (const folder of ["result", ".acp"]) {
+      fs.mkdirSync(path.join(root, folder));
+      fs.writeFileSync(path.join(root, folder, "report.html"), "review");
+    }
+    await validate("result/report.html");
+    for (const file of ["result/missing.html", ".acp/report.html"]) {
+      const error = await validate(file).catch((error) => error);
+      assert.equal(error?.code, "invalid_bundle");
+    }
+  });
   it("rejects an oversized Gecko zip entry before extraction", async function () {
     const runtime = globalThis as any;
     const fixtureRoot = fs.mkdtempSync(
@@ -1043,9 +1072,11 @@ describe("host bridge workflow control", function () {
         path: "/bridge/v2/workflow-executions/" + action,
         body: { executionRef, ...extra },
       });
+    const assignment = (await call("acquire")).json.result;
+    assert.equal(assignment.executionRef, executionRef);
     assert.equal(
-      (await call("acquire")).json.result?.executionRef,
-      executionRef,
+      assignment.expectedBundleManifestPath,
+      `bundle/${assignment.namespace}/manifest.json`,
     );
     assert.equal((await call("get_submission")).json.result.receipt, null);
     const mcp = (credential: string, name: string, args: object) =>

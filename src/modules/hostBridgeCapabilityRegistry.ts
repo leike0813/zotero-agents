@@ -30,7 +30,8 @@ import type {
   WorkflowCallControl,
 } from "../workflows/types";
 import {
-  registerHostBridgeFileHandle,
+  bindHostBridgeExportOwner,
+  registerHostBridgeExportFile,
   registerHostBridgeFileHandlesInOrder,
   registerHostBridgeWorkflowArtifactFile,
   acquireHostBridgeUploadedFileLease,
@@ -126,6 +127,7 @@ import {
   type HostBridgeContractViolation,
 } from "./hostBridge/server/hostBridgeCapabilityContract";
 export type HostBridgeCapabilityContext = {
+  getExecutionOwner?: () => Promise<string>;
   acquisitionScope?: AcquisitionScope;
   getStatus: () => HostBridgeStatusSnapshot;
   connectionMode: HostBridgeConnectionMode;
@@ -1688,9 +1690,8 @@ async function exportWorkflowProduct(
   );
   const zipBytes = createStoreZipBytes(entries);
   await writeRuntimeBytes(zipPath, zipBytes);
-  const file = await registerHostBridgeFileHandle({
+  const file = await registerCapabilityExport(context, {
     localPath: zipPath,
-    sourceKind: "bridge-export",
     displayName: zipName,
     contentType: "application/zip",
     size: zipBytes.byteLength,
@@ -1710,13 +1711,26 @@ async function exportWorkflowProduct(
   };
 }
 
-async function registerBoundedOutputFile(args: {
-  capability: string;
-  displayName: string;
-  contentType: string;
-  content: string;
-  owner?: { requestId?: string; itemKey?: string; libraryId?: number };
-}) {
+async function registerCapabilityExport(
+  context: HostBridgeCapabilityContext,
+  args: Parameters<typeof registerHostBridgeExportFile>[0],
+) {
+  const file = await registerHostBridgeExportFile(args);
+  if (context.getExecutionOwner)
+    bindHostBridgeExportOwner(file.fileId, await context.getExecutionOwner());
+  return file;
+}
+
+async function registerBoundedOutputFile(
+  context: HostBridgeCapabilityContext,
+  args: {
+    capability: string;
+    displayName: string;
+    contentType: string;
+    content: string;
+    owner?: { requestId?: string; itemKey?: string; libraryId?: number };
+  },
+) {
   const exportRoot = joinPath(
     getRuntimePersistencePaths().tmpDir,
     "host-bridge-exports",
@@ -1726,9 +1740,8 @@ async function registerBoundedOutputFile(args: {
   const localPath = joinPath(exportRoot, args.displayName);
   const bytes = new TextEncoder().encode(args.content);
   await writeRuntimeBytes(localPath, bytes);
-  return registerHostBridgeFileHandle({
+  return registerCapabilityExport(context, {
     localPath,
-    sourceKind: "bridge-export",
     displayName: args.displayName,
     contentType: args.contentType,
     size: bytes.byteLength,
@@ -1837,6 +1850,7 @@ function normalizeSynthesisCapabilityInput(
 }
 
 async function applySynthesisOutputBoundary(
+  context: HostBridgeCapabilityContext,
   capabilityName: string,
   input: Record<string, unknown>,
   result: unknown,
@@ -1901,7 +1915,7 @@ async function applySynthesisOutputBoundary(
       Math.min(5000, Math.floor(Number(input.limit) || 100)),
     );
     const displayName = "synthesis-topic-planning-context.json";
-    const file = await registerBoundedOutputFile({
+    const file = await registerBoundedOutputFile(context, {
       capability: capabilityName,
       displayName,
       contentType: "application/json",
@@ -1934,7 +1948,7 @@ async function applySynthesisOutputBoundary(
     const object = asObject(result);
     const topic = asObject(object.topic);
     const registryRows = asObject(object.registry_artifact_coverage).rows;
-    const file = await registerBoundedOutputFile({
+    const file = await registerBoundedOutputFile(context, {
       capability: capabilityName,
       displayName: `synthesis-review-input-${String(topic.topic_id || input.topicId || input.topic_id || "topic")}.json`,
       contentType: "application/json",
@@ -1976,7 +1990,7 @@ async function applySynthesisOutputBoundary(
     }
     const object = asObject(result);
     const artifacts = Array.isArray(object.artifacts) ? object.artifacts : [];
-    const file = await registerBoundedOutputFile({
+    const file = await registerBoundedOutputFile(context, {
       capability: capabilityName,
       displayName: `synthesis-paper-artifacts-${Date.now()}.json`,
       contentType: "application/json",
@@ -2572,7 +2586,12 @@ function synthesisCapability(
         },
         rebuildSynthesisTopicListRequest(normalizedInput),
       );
-      return applySynthesisOutputBoundary(name, normalizedInput, inventory);
+      return applySynthesisOutputBoundary(
+        context,
+        name,
+        normalizedInput,
+        inventory,
+      );
     }
     const result = await invokeSynthesisClientCapability(
       client,
@@ -2580,7 +2599,7 @@ function synthesisCapability(
       normalizedInput,
       { mode: context.connectionMode },
     );
-    return applySynthesisOutputBoundary(name, normalizedInput, result);
+    return applySynthesisOutputBoundary(context, name, normalizedInput, result);
   });
 }
 
@@ -2663,7 +2682,7 @@ function directResearchBundleCapability(
     const result = await application[method](normalizedInput, {
       mode: context.connectionMode,
     });
-    return applySynthesisOutputBoundary(name, normalizedInput, result);
+    return applySynthesisOutputBoundary(context, name, normalizedInput, result);
   });
 }
 
@@ -2743,7 +2762,7 @@ async function callSynthesisDebugClient(
       } as Record<string, string>
     )[methodName] || "debug.synthesis";
   const displayName = `${capability.replace(/[^A-Za-z0-9._-]+/g, "-")}.json`;
-  const file = await registerBoundedOutputFile({
+  const file = await registerBoundedOutputFile(context, {
     capability,
     displayName,
     contentType: "application/json",
@@ -2883,7 +2902,7 @@ const CAPABILITIES: HostBridgeCapabilityDefinition[] = [
       format === "json"
         ? `${JSON.stringify(exported.annotations || [], null, 2)}\n`
         : String(exported.markdown || "");
-    const file = await registerBoundedOutputFile({
+    const file = await registerBoundedOutputFile(context, {
       capability: "library.export_annotations",
       displayName: `zotero-annotations.${format === "json" ? "json" : "md"}`,
       contentType: format === "json" ? "application/json" : "text/markdown",

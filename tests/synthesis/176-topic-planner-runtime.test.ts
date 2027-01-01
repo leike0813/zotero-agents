@@ -4,6 +4,7 @@ import fs from "fs/promises";
 import fsSync from "fs";
 import os from "os";
 import path from "path";
+import { collectOutputBundleArtifactPaths } from "../../src/modules/workflowExecution/artifactManifest";
 
 const script = path.resolve(
   "skills_builtin/topic-planner/scripts/topic_planner.py",
@@ -96,6 +97,7 @@ describe("Topic Planner deterministic runtime", function () {
       operation: "reconcile",
       base_graph_hash: "graph-v1",
       library_index_hash: "library-v1",
+      coverage_manifest_path: path.basename(coverage),
       topic_actions: [
         {
           action: "create",
@@ -120,14 +122,24 @@ describe("Topic Planner deterministic runtime", function () {
       "--plan",
       plan,
     ]);
-    assert.deepEqual(
-      JSON.parse(
-        execFileSync(validateCommand.command, validateCommand.args, {
-          encoding: "utf8",
-        }),
-      ),
-      planValue,
+    const output = JSON.parse(
+      execFileSync(validateCommand.command, validateCommand.args, {
+        encoding: "utf8",
+      }),
     );
+    assert.deepEqual(output, planValue);
+    const bundle = await collectOutputBundleArtifactPaths({
+      output,
+      outputSchema: JSON.parse(
+        await fs.readFile(
+          "skills_builtin/topic-planner/assets/output.schema.json",
+          "utf8",
+        ),
+      ),
+      readArtifactText: (file) => fs.readFile(path.join(root, file), "utf8"),
+    });
+    assert.isTrue(bundle.ok, JSON.stringify(bundle.diagnostics));
+    assert.deepEqual(bundle.paths, ["coverage.json"]);
   });
 
   it("rejects provisional paper membership in Planned Topic actions", async function () {

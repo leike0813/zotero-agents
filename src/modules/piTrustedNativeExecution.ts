@@ -1,4 +1,9 @@
 import type { JsonValue } from "../workflows/types";
+import {
+  issuePiGateAccess,
+  piGateScript,
+  piReadingAction,
+} from "./hostBridge/server/piGateAccess";
 import type {
   PiGatewayClassification,
   PiGatewayExecution,
@@ -482,6 +487,7 @@ const boundedLimit = (max: number) => ({
 
 type SkillBinding = {
   root: string;
+  trustedGate?: boolean;
   files: readonly string[];
   checksum: string;
   python?: string;
@@ -548,6 +554,7 @@ export async function createPiTrustedNativeExecution(args: {
   workspaceOnly?: boolean;
   resolveSkill?: SkillResolver;
   mainSkill?: string;
+  gateRequestId?: string;
   python?: { executable: string; skillRoot: string };
 }) {
   let root: string;
@@ -685,6 +692,7 @@ export async function createPiTrustedNativeExecution(args: {
       throw new Error("pi_manifest_limit");
     await ensureRuntimeDirectoryStrict(args.ownerRoot);
     await replaceRuntimeTextFileAtomically(manifestPath, content);
+    managedReadKeys = null;
   }
 
   // Shared owner 2 GiB quota, counted by the same module-scope seam the audit
@@ -843,38 +851,35 @@ export async function createPiTrustedNativeExecution(args: {
     return (await materializeOrReuseMany([input]))[0];
   }
 
-  let snapshotReadMapCache: Map<string, true> | null = null;
+  let managedReadKeys: Set<string> | null = null;
 
-  // Exact read route: the agent may read only owner-managed snapshot files,
-  // matched by canonical identity, never their parent directory or other
-  // private owner metadata. The map is rebuilt from the manifest so historical
-  // snapshots stay readable across turns.
-  async function snapshotReadMap(): Promise<Map<string, true>> {
-    if (snapshotReadMapCache) return snapshotReadMapCache;
-    const map = new Map<string, true>();
+  // Exact reads of published outputs and snapshots grant no directory access.
+  async function managedFileReadKeys(): Promise<Set<string>> {
+    if (managedReadKeys) return managedReadKeys;
+    const keys = new Set<string>();
     try {
       for (const entry of await readManifest()) {
-        if (entry.kind !== "snapshot") continue;
+        if (entry.kind !== "snapshot" && entry.kind !== "generated") continue;
         try {
           const identity = await resolveRuntimePathIdentity({
             root: args.ownerRoot,
             path: joinPath(managedDir, entry.name),
           });
-          map.set(identity.canonicalKey.replace(/\\/g, "/"), true);
+          keys.add(identity.canonicalKey.replace(/\\/g, "/"));
         } catch {
-          // Missing or unverifiable snapshot: not readable.
+          // Missing or unverifiable file.
         }
       }
     } catch {
-      // A corrupt or unreadable manifest exposes no snapshot reads.
+      // A corrupt or unreadable manifest grants no reads.
     }
-    snapshotReadMapCache = map;
-    return map;
+    managedReadKeys = keys;
+    return keys;
   }
 
-  async function matchSnapshotPath(inputPath: string) {
-    const map = await snapshotReadMap();
-    if (!map.size) return null;
+  async function matchManagedReadPath(inputPath: string) {
+    const keys = await managedFileReadKeys();
+    if (!keys.size) return null;
     let identity: { path: string; exists: boolean; canonicalKey: string };
     try {
       identity = await resolveRuntimePathIdentity({
@@ -884,7 +889,7 @@ export async function createPiTrustedNativeExecution(args: {
     } catch {
       return null;
     }
-    if (!map.has(identity.canonicalKey.replace(/\\/g, "/"))) return null;
+    if (!keys.has(identity.canonicalKey.replace(/\\/g, "/"))) return null;
     return identity;
   }
 
@@ -1122,7 +1127,6 @@ export async function createPiTrustedNativeExecution(args: {
             ),
           );
         }
-        snapshotReadMapCache = null;
         return snaps;
       } catch (error) {
         const removed = await Promise.all(
@@ -1630,7 +1634,7 @@ export async function createPiTrustedNativeExecution(args: {
             path: snapshot.path,
           });
         }
-        const matched = await matchSnapshotPath(inputPath);
+        const matched = await matchManagedReadPath(inputPath);
         if (matched) return matched;
       }
       const identity = await resolveRuntimePathIdentity({
@@ -2289,6 +2293,11 @@ export async function createPiTrustedNativeExecution(args: {
     ) {
       const name = windows ? "powershell" : "bash";
       const python = args.python;
+      const gateScript =
+        args.gateRequestId && python && args.mainSkill
+          ? piGateScript(args.mainSkill)
+          : undefined;
+      const readingGate = gateScript === "deep_reading_runtime.py";
       async function bindShell(skill?: string) {
         const id = skill === undefined && python ? args.mainSkill : skill;
         if (id === undefined)
@@ -2309,7 +2318,18 @@ export async function createPiTrustedNativeExecution(args: {
           ),
         );
         if (!key) throw new Error("pi_skill_changed");
-        return { root: bound.root, python: bound.python, key: "skill:" + key };
+        return {
+          root: bound.root,
+          python: bound.python,
+          key: "skill:" + key,
+          gate:
+            gateScript &&
+            id === args.mainSkill &&
+            bound.trustedGate &&
+            bound.files.includes("scripts/" + gateScript)
+              ? gateScript
+              : undefined,
+        };
       }
       const pythonUsage = !python
         ? ""
@@ -2321,7 +2341,14 @@ export async function createPiTrustedNativeExecution(args: {
         name,
         description:
           "Run an approval-controlled command in the workspace. Commands run serially. Wait for prerequisite results. Timeout is in seconds (default 900). An explicit skill must be active and replaces the default binding. Python is available only for a binding with a prepared Python runtime." +
-          pythonUsage,
+          pythonUsage +
+          (readingGate
+            ? " For deep_reading_runtime.py, use command 'host-gate bootstrap' after preparing runtime/input.json and 'host-gate submit-context-request' after writing runtime/payloads/context-request.json. These exact commands replace the corresponding Python invocations and provide temporary Host access. Pass no arguments or gatePayload. Use ordinary Python for all other stages."
+            : gateScript
+              ? " For this Skill's " +
+                gateScript +
+                " use command 'host-gate' for initial and subsequent instructions, 'host-gate run' for the returned command and 'host-gate submit' with gatePayload set to the required payload file for submit_command. These invoke the exact managed Python gate with the workspace database and temporary task-scoped Host read access. Only these forms have Host access. Omit skill. Wait for each result."
+              : ""),
         ...(python
           ? {
               identityDigest: await sha256PrefixedHex(
@@ -2333,6 +2360,9 @@ export async function createPiTrustedNativeExecution(args: {
           type: "object",
           properties: {
             command: { type: "string", minLength: 1, pattern: "\\S" },
+            ...(gateScript && !readingGate
+              ? { gatePayload: { type: "string", minLength: 1 } }
+              : {}),
             ...(args.resolveSkill
               ? {
                   skill: {
@@ -2381,6 +2411,7 @@ export async function createPiTrustedNativeExecution(args: {
             return { status: "canceled", effectCertainty: "not_started" };
           const input = value as {
             command: string;
+            gatePayload?: string;
             timeout?: number;
             skill?: string;
           };
@@ -2446,6 +2477,73 @@ export async function createPiTrustedNativeExecution(args: {
             environment.PYTHONDONTWRITEBYTECODE = "1";
             environment.PYTHONUTF8 = "1";
           }
+          let gate: Awaited<ReturnType<typeof issuePiGateAccess>> | undefined;
+          let gateArgs: string[] | undefined;
+          const gateCommand = [
+            "host-gate",
+            "host-gate run",
+            "host-gate submit",
+          ].includes(input.command);
+          const reading = piReadingAction(input.command);
+          if (gateCommand || reading || input.gatePayload !== undefined) {
+            if (
+              !bound?.gate ||
+              !bound.python ||
+              !args.gateRequestId ||
+              !args.mainSkill ||
+              (readingGate
+                ? !reading || input.gatePayload !== undefined
+                : !gateCommand) ||
+              (input.command === "host-gate submit") !== !!input.gatePayload
+            )
+              return failure("pi_gate_unavailable");
+            const collection = args.mainSkill === "collection-collector";
+            const db =
+              bound.gate === "gate.py" ? "topic-synthesis" : args.mainSkill;
+            try {
+              const payload = input.gatePayload
+                ? (await resolveWorkspaceFile(input.gatePayload)).path
+                : undefined;
+              gateArgs = [
+                "-I",
+                "-B",
+                "-X",
+                "utf8",
+                "-c",
+                "import os,runpy,sys; sys.argv.pop(0); sys.path.insert(0,os.path.dirname(sys.argv[0])); runpy.run_path(sys.argv[0],run_name='__main__')",
+                joinPath(bound.root, "scripts", bound.gate),
+              ];
+              if (reading) {
+                const file = await resolveWorkspaceFile(reading.file);
+                gateArgs.push(reading.action, reading.flag, file.path);
+              } else {
+                gateArgs.push("--db", "runtime/" + db + ".sqlite");
+                if (payload)
+                  gateArgs.push(
+                    ...(collection
+                      ? ["--submit-stage-payload"]
+                      : ["--action", "submit", "--payload"]),
+                    payload,
+                  );
+                else if (input.command === "host-gate run")
+                  gateArgs.push(
+                    ...(collection ? ["--run-stage"] : ["--action", "run"]),
+                  );
+              }
+              gate = await issuePiGateAccess(
+                args.mainSkill,
+                args.gateRequestId,
+                input.command,
+              );
+              Object.assign(environment, gate.environment);
+            } catch {
+              return failure("pi_gate_unavailable");
+            }
+          }
+          if (context.signal.aborted) {
+            gate?.revoke();
+            return { status: "canceled", effectCertainty: "not_started" };
+          }
           // CreateProcessW counts the executable, escaped arguments and NUL.
           const pipeScript =
             windows &&
@@ -2459,22 +2557,25 @@ export async function createPiTrustedNativeExecution(args: {
           let process: Awaited<ReturnType<NonNullable<typeof subprocess.call>>>;
           try {
             process = await subprocess.call!({
-              command: shellPath,
-              arguments: windows
-                ? [
-                    "-NoLogo",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    script,
-                  ]
-                : ["--noprofile", "--norc", "-c", input.command],
+              command: gateArgs ? bound!.python! : shellPath,
+              arguments:
+                gateArgs ??
+                (windows
+                  ? [
+                      "-NoLogo",
+                      "-NoProfile",
+                      "-NonInteractive",
+                      "-Command",
+                      script,
+                    ]
+                  : ["--noprofile", "--norc", "-c", input.command]),
               environment,
               environmentAppend: false,
               workdir: root,
               stderr: "pipe",
             });
           } catch {
+            gate?.revoke();
             return {
               status: "failed",
               effectCertainty: "unknown",
@@ -2552,6 +2653,7 @@ export async function createPiTrustedNativeExecution(args: {
             resolveAborted();
           };
           context.signal.addEventListener("abort", onAbort, { once: true });
+          if (context.signal.aborted) onAbort();
           let exit: unknown;
           try {
             // Real settlement: the child's observed wait, not a timer. A
@@ -2591,6 +2693,7 @@ export async function createPiTrustedNativeExecution(args: {
               code: "pi_shell_state_unknown",
             };
           } finally {
+            gate?.revoke();
             clearTimeout(timer);
             context.signal.removeEventListener("abort", onAbort);
             // Release the stop signal's waiter when the child won the race, so

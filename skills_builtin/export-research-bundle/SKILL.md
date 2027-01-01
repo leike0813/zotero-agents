@@ -71,6 +71,8 @@ If `runtime/input.json` does not exist, omit `--input`; the runtime will locate 
 
 ## Gate Discipline
 
+When the built-in Pi bash tool offers the managed gate, use exactly `host-gate` for the initial and subsequent queries, `host-gate run` for commands and `host-gate submit` with the requested payload file in the separate `gatePayload` argument. Do not append arguments or inspect the environment for credentials.
+
 The gate is the only next-step authority. Every successful state-changing command must be followed immediately by the same initial gate command.
 
 The gate returns these execution fields:
@@ -313,6 +315,13 @@ Terminal cancellation reasons are exactly:
 Completion is defined only by gate `stage: "completed"`, not by the success of the last command. A completed gate may contain either selection success or business cancellation.
 
 ## Final Output
+
+For `workflow_execution_submit_result`, preserve the generated local files. On success use the business object with `selection_manifest_path` set to `result/research-selection.json` and `artifact_manifest_path` set to `result/export-research-bundle-artifacts.json`. Omit the completion marker.
+
+- Pi submits this object directly. The Host copies the manifest with workspace-relative entries. Leave the absolute paths inside the original manifest untouched.
+- ACP writes this object to the acquired ZIP result entry. At the exact manifest entry above, store a separate JSON copy with each file path relative to the workspace. Include both referenced files at those paths, together with the assigned bundle manifest. Reject missing or out-of-workspace files. Upload the ZIP and submit its `managed_file` reference. For cancellation submit only the cancellation object.
+
+For direct assistant delivery use the following envelope.
 
 The business file `export-research-bundle.result.json` does not contain `__SKILL_DONE__`. When the gate returns `next_action: return_final_output`, read that file and return exactly one JSON object containing `"__SKILL_DONE__": true` plus every business field.
 

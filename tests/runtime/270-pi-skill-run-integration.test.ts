@@ -2,6 +2,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { assert } from "chai";
+import {
+  listWorkflowTasks,
+  recordWorkflowTaskUpdate,
+  clearFinishedWorkflowTasks,
+} from "../../src/modules/taskRuntime";
 import { createPiSkillRunCoordinator } from "../../src/modules/piSkillRun";
 import { freezePiOwnerGateway } from "../../src/modules/piSubagent";
 import { createPiRuntimeLifecycle } from "../../src/modules/piRuntimeLifecycle";
@@ -118,8 +123,9 @@ describe("Pi Skill Run integration", function () {
       path.join(skillDir, "assets", "output.schema.json"),
       JSON.stringify({
         type: "object",
+        $defs: { submissionError: { type: "object" } },
         properties: {
-          error: { type: "object" },
+          error: { $ref: "#/$defs/submissionError" },
           manifest: { type: "string", "x-type": "artifact-manifest" },
           artifact: { type: "string", "x-type": "artifact" },
         },
@@ -2079,6 +2085,7 @@ describe("Pi Skill Run integration", function () {
     });
     assert.equal(result.status, "succeeded");
     assert.deepEqual(executed, ["powershell", "bash"]);
+    let attempt = 0;
     const denied = createPiSkillRunCoordinator({
       root,
       prepare,
@@ -2090,9 +2097,9 @@ describe("Pi Skill Run integration", function () {
             ...Array.from({ length: 5 }, (_, i) => ({
               toolCalls: [
                 {
-                  callId: "attempt-" + i,
+                  callId: "attempt-" + attempt++,
                   name: "powershell",
-                  arguments: { command: "python script-" + i },
+                  arguments: { command: "python script-" + attempt + "-" + i },
                 },
               ],
             })),
@@ -2112,6 +2119,40 @@ describe("Pi Skill Run integration", function () {
     assert.equal(blocked.status, "failed");
     assert.equal(blocked.error, "policy_denied");
     assert.deepEqual(executed, ["powershell", "bash"]);
+    denied.setPermissionReviewForTests(model.configurationId);
+    const reviewed = await denied.execute(request());
+    assert.equal(reviewed.status, "deferred");
+    const pending = await denied.readModel(reviewed.requestId);
+    assert.equal(pending.status, "waiting_permission");
+    assert.equal(pending.pending[0].call.name, "powershell");
+    assert.deepEqual(executed, ["powershell", "bash"]);
+    try {
+      for (let batch = 0; batch < 5; batch++) {
+        const current = await denied.readModel(reviewed.requestId);
+        assert.equal(current.status, "waiting_permission");
+        const callId = current.pending[0].call.callId;
+        await denied.resolvePermission(reviewed.requestId, callId, "deny");
+        for (let tick = 0; tick < 200; tick++) {
+          const next = await denied.readModel(reviewed.requestId);
+          if (
+            next.status === "failed" ||
+            (next.status === "waiting_permission" &&
+              next.pending[0]?.call.callId !== callId)
+          )
+            break;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
+      const stopped = await denied.readModel(reviewed.requestId);
+      assert.equal(stopped.status, "failed");
+      assert.equal(
+        (await denied.readProviderResult(reviewed.requestId)).error,
+        "policy_denied",
+      );
+    } finally {
+      await denied.cancel(reviewed.requestId);
+      await denied.dispose();
+    }
   });
 
   for (const declaredCode of [
@@ -2280,9 +2321,20 @@ describe("Pi Skill Run integration", function () {
     const { args, getExecutionRef } = await managedPiRequest(async () => {
       effects++;
     });
+    const parameter = { topicId: "selected-topic" };
+    const input = {
+      translator_status: "success",
+      translator_alignment_path: "result/translation/alignment.json",
+    };
+    Object.assign(args.request as object, { parameter, input });
+    let manifest = "";
     const coordinator = createPiSkillRunCoordinator({
       root,
-      prepare,
+      prepare: async (input) => {
+        const prepared = await prepare(input);
+        manifest = prepared.workspace.inputManifestPath;
+        return prepared;
+      },
       resolveModel: async () => model,
       definitions: async () => [],
       execution: () => {
@@ -2333,6 +2385,10 @@ describe("Pi Skill Run integration", function () {
         assert.fail("Expected managed delivery");
       assert.equal(result.workflowExecutionRef, executionRef);
       assert.deepEqual(result.resultJson, { answer: 42 });
+      assert.deepEqual(JSON.parse(await fs.readFile(manifest, "utf8")), {
+        parameter,
+        input,
+      });
       assert.nestedPropertyVal(
         result.responseJson,
         "provenance.repairRounds",
@@ -2351,75 +2407,96 @@ describe("Pi Skill Run integration", function () {
     }
   });
 
-  it("seals explicit output and keeps apply/ack independent from cancellation and recovery", async function () {
-    let invocations = 0;
-    const coordinator = createPiSkillRunCoordinator({
-      root,
-      prepare,
-      resolveModel: async () => model,
-      definitions: async () => [],
-      execution: () => {
-        const execution = createPiTextProviderSource({
-          steps: [
-            {
-              toolCalls: [
-                {
-                  callId: "submit",
-                  name: "submit_skill_result",
-                  arguments: { protocolVersion: 1, result: { answer: 42 } },
-                },
-              ],
+  for (const status of ["succeeded", "failed"] as const)
+    it(`projects Pi writeback ${status} after a deferred job and recovery`, async function () {
+      let invocations = 0;
+      const coordinator = createPiSkillRunCoordinator({
+        root,
+        prepare,
+        resolveModel: async () => model,
+        definitions: async () => [],
+        execution: () => {
+          const execution = createPiTextProviderSource({
+            steps: [
+              {
+                toolCalls: [
+                  {
+                    callId: "submit",
+                    name: "submit_skill_result",
+                    arguments: { protocolVersion: 1, result: { answer: 42 } },
+                  },
+                ],
+              },
+              { text: "Done" },
+            ],
+          });
+          return {
+            model: execution.model,
+            source: (input) => {
+              invocations++;
+              return execution.source(input);
             },
-            { text: "Done" },
-          ],
-        });
-        return {
-          model: execution.model,
-          source: (input) => {
-            invocations++;
-            return execution.source(input);
-          },
-        };
-      },
+          };
+        },
+      });
+      const result = await coordinator.execute(request());
+      assert.equal(result.status, "succeeded", JSON.stringify(result));
+      assert.equal(invocations, 1, "sealed result must stop model dispatch");
+      assert.deepEqual(result.resultJson, { answer: 42 });
+      assert.notInclude(JSON.stringify(result.responseJson), root);
+      assert.notInclude(JSON.stringify(result.responseJson), "answer");
+      const now = new Date().toISOString();
+      recordWorkflowTaskUpdate({
+        id: "deferred",
+        workflowId: "pi-test",
+        request: {},
+        createdAt: now,
+        updatedAt: now,
+        state: "waiting_user",
+        meta: {
+          backendId: "builtin-pi",
+          backendType: "builtin-pi",
+          requestId: result.requestId,
+          skillRunnerRequestReady: true,
+        },
+      });
+      const task = () =>
+        listWorkflowTasks().find((t) => t.requestId === result.requestId);
+      await coordinator.cancel(result.requestId);
+      assert.equal(
+        (await coordinator.readProviderResult(result.requestId)).status,
+        "succeeded",
+      );
+      const restored = createPiSkillRunCoordinator({
+        root,
+        execution: () => {
+          throw new Error("no recovery dispatch");
+        },
+      });
+      assert.equal(
+        (await restored.recover(result.requestId)).status,
+        "succeeded",
+      );
+      assert.equal(
+        (await restored.claimApply(result.requestId)).status,
+        "claimed",
+      );
+      assert.equal(
+        (await coordinator.claimApply(result.requestId)).status,
+        "recovery_required",
+      );
+      assert.equal(task()?.state, "running");
+      await restored.recordApplyReceipt(result.requestId, { status });
+      await restored.acknowledgeTerminal(result.requestId, "workflow-terminal");
+      assert.equal(
+        (await restored.readModel(result.requestId)).terminalAck,
+        "workflow-terminal",
+      );
+      assert.equal(task()?.state, status);
+      assert.isFalse(task()?.canReply);
+      assert.isFalse(task()?.canCancelBackendRun);
+      clearFinishedWorkflowTasks();
     });
-    const result = await coordinator.execute(request());
-    assert.equal(result.status, "succeeded", JSON.stringify(result));
-    assert.equal(invocations, 1, "sealed result must stop model dispatch");
-    assert.deepEqual(result.resultJson, { answer: 42 });
-    assert.notInclude(JSON.stringify(result.responseJson), root);
-    assert.notInclude(JSON.stringify(result.responseJson), "answer");
-    await coordinator.cancel(result.requestId);
-    assert.equal(
-      (await coordinator.readProviderResult(result.requestId)).status,
-      "succeeded",
-    );
-    const restored = createPiSkillRunCoordinator({
-      root,
-      execution: () => {
-        throw new Error("no recovery dispatch");
-      },
-    });
-    assert.equal(
-      (await restored.recover(result.requestId)).status,
-      "succeeded",
-    );
-    assert.equal(
-      (await restored.claimApply(result.requestId)).status,
-      "claimed",
-    );
-    assert.equal(
-      (await coordinator.claimApply(result.requestId)).status,
-      "recovery_required",
-    );
-    await restored.recordApplyReceipt(result.requestId, {
-      status: "succeeded",
-    });
-    await restored.acknowledgeTerminal(result.requestId, "workflow-terminal");
-    assert.equal(
-      (await restored.readModel(result.requestId)).terminalAck,
-      "workflow-terminal",
-    );
-  });
 
   it("restores a durable question wait, rejects stale drafts and resumes original calls once", async function () {
     let writes = 0;

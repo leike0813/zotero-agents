@@ -83,11 +83,18 @@ import {
   record as recordPiRuntimeAudit,
 } from "./piRuntimeAudit";
 import {
+  readPiSkillRunProviderProjection,
   updatePiSkillRunProviderProjection,
   type PiSkillRunProviderProjection,
 } from "../providers/builtin-pi/provider";
+import { updateWorkflowTaskStateByRequest } from "./taskRuntime";
+import {
+  BUILTIN_PI_BACKEND_ID,
+  BUILTIN_PI_BACKEND_TYPE,
+} from "../config/defaults";
 import {
   PiRuntime,
+  createPiRuntimeLoopGuard,
   type PiRuntimeSessionOptions,
   type PiRuntimeUsage,
   type PiProviderTerminal,
@@ -261,6 +268,7 @@ type State = PiTranscriptState & {
   workflow: ProviderExecuteArgs["orchestrationContext"];
   prepared?: PreparedSkillRun;
   workflowExecutionRef?: string;
+  gateAllowed?: boolean;
   /** Admission-time workspace binding, present even when preparation fails. */
   workspace?: AcpSkillRunnerWorkspace;
   model?: PiModelSelectionSnapshot;
@@ -409,15 +417,58 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   const restoredSlots = new Map<string, WorkflowSubmissionSlotCoordinator>();
   let selectedId: string | null = null;
   let launchFocus = options.launchFocus;
+  let permissionReviewConfiguration: string | undefined;
   let authorizeLocalNetwork = options.authorizeLocalNetwork;
-  const publishProjection = (state: State) =>
-    updatePiSkillRunProviderProjection(state.requestId, {
+  const publishProjection = (state: State) => {
+    const { requestId, status } = state;
+    const previous = readPiSkillRunProviderProjection(requestId);
+    const applyState = state.applyReceipt?.status || "pending";
+    if (
+      previous?.status === status &&
+      previous.applyState === applyState &&
+      previous.error === state.failure &&
+      previous.applyError === state.applyReceipt?.code
+    )
+      return;
+    updatePiSkillRunProviderProjection(requestId, {
       requestId: state.requestId,
       status: state.status,
       error: state.failure,
-      applyState: state.applyReceipt?.status || "pending",
+      applyState,
       applyError: state.applyReceipt?.code,
     });
+    // The dispatch queue stops observing the run at its first interaction.
+    let taskState: import("../jobQueue/manager").JobState;
+    switch (status) {
+      case "waiting_permission":
+        taskState = "waiting_user";
+        break;
+      case "suspended":
+        taskState = "running";
+        break;
+      case "recovery_required":
+        taskState = "failed";
+        break;
+      case "succeeded":
+        taskState =
+          applyState === "failed"
+            ? "failed"
+            : applyState === "claimed" || applyState === "pending"
+              ? "running"
+              : "succeeded";
+        break;
+      default:
+        taskState = status;
+    }
+    updateWorkflowTaskStateByRequest({
+      backendId: BUILTIN_PI_BACKEND_ID,
+      backendType: BUILTIN_PI_BACKEND_TYPE,
+      requestId,
+      state: taskState,
+      backendStatus: status,
+      error: state.failure || state.applyReceipt?.code,
+    });
+  };
   const emit = (
     requestId: string | null,
     kinds: PiSkillRunChange["kinds"],
@@ -715,9 +766,10 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       else if (
         entry.kind === "skill_run_prepared" &&
         typeof payload.workflowExecutionRef === "string"
-      )
+      ) {
         state.workflowExecutionRef = payload.workflowExecutionRef;
-      else if (entry.kind === "skill_run_result_sealed")
+        state.gateAllowed = payload.gateAllowed === true;
+      } else if (entry.kind === "skill_run_result_sealed")
         state.sealed = payload as unknown as State["sealed"];
       else if (entry.kind === "skill_run_outcome") {
         state.outcome = payload.result as ProviderExecutionResult;
@@ -1428,8 +1480,19 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         state.workflowExecutionRef = await prepareExecution(requestId);
         if (!state.workflowExecutionRef?.trim())
           throw new Error("workflow_assignment_missing");
+        state.gateAllowed = args.workflowHostAccessRequired === true;
+        const { writeAcpSkillRunnerInputManifest } =
+          await import("./acp/skillRun/acpSkillRunnerWorkspace");
+        await writeAcpSkillRunnerInputManifest({
+          workspace: prepared.workspace,
+          request: {
+            input: prepared.inputs.input,
+            parameter: prepared.inputs.parameter,
+          },
+        });
       }
       await fact(requestId, "skill_run_prepared", {
+        ...(state.gateAllowed ? { gateAllowed: true } : {}),
         ...(state.workflowExecutionRef
           ? { workflowExecutionRef: state.workflowExecutionRef }
           : {}),
@@ -1463,6 +1526,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       workspaceRoot,
       resolveSkill: skills?.resolve,
       mainSkill: skills && state.prepared!.skillId,
+      gateRequestId:
+        skills &&
+        state.gateAllowed &&
+        state.workflowExecutionRef &&
+        !state.repairRounds
+          ? state.requestId
+          : undefined,
       mode: state.repairRounds ? "restricted" : "trusted",
       workspaceOnly: state.repairRounds > 0,
       ...(skills && state.pythonExecutable
@@ -1637,7 +1707,13 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   async function resultDefinitions(
     state: State,
   ): Promise<PiGatewayToolDefinition[]> {
-    const submit = resultDefinition(state);
+    // A nested output schema needs its own resource root for local JSON pointers.
+    const output = state.prepared!.schemas.output?.document;
+    const result =
+      output && typeof output === "object" && !Array.isArray(output)
+        ? { $id: "urn:zotero:pi:skill-result", ...output }
+        : (output ?? {});
+    const submit = resultDefinition(state, result);
     const executionRef = state.workflowExecutionRef;
     if (!executionRef) return [submit];
     const { workflowExecutionToolDefinitions, executeWorkflowExecutionTool } =
@@ -1663,9 +1739,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
             properties: {
               ...inputSchema.properties,
               executionRef: { type: "string", const: executionRef },
-              ...(isSubmit
-                ? { result: state.prepared!.schemas.output?.document || {} }
-                : {}),
+              ...(isSubmit ? { result } : {}),
             },
           },
           ...(!isSubmit
@@ -1703,9 +1777,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       },
     );
   }
-  function resultDefinition(state: State): PiGatewayToolDefinition {
+  function resultDefinition(
+    state: State,
+    result: unknown,
+  ): PiGatewayToolDefinition {
     const prepared = state.prepared!;
-    const schema = prepared.schemas.output?.document || {};
     return {
       capabilityId: "skill-result:v1",
       name: "submit_skill_result",
@@ -1714,7 +1790,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       schema: {
         type: "object",
         additionalProperties: false,
-        properties: { protocolVersion: { const: 1 }, result: schema },
+        properties: { protocolVersion: { const: 1 }, result },
         required: ["protocolVersion", "result"],
       },
       minimumEffects: ["workspace-mutation"],
@@ -1731,6 +1807,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         const { validateSkillRunSubmission } =
           await import("./skillRunFinalizer");
         const validation = await validateSkillRunSubmission({
+          allowAbsolutePaths: !state.workflowExecutionRef,
           payload: value.result,
           prepared,
           resolveArtifactFile: artifactResolver(state),
@@ -1750,7 +1827,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
                 ? {
                     reason: validation.artifactFailure,
                     suggestion:
-                      "Ensure every referenced artifact exists in the workspace and each manifest is a readable JSON object of file paths.",
+                      "Use workspace-relative paths for existing artifacts and for every entry in a readable JSON manifest.",
                   }
                 : {
                     reason: "output_contract",
@@ -1905,7 +1982,12 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
       policy: {
         autoApprove: () => state.autoApprovePiPermissions,
         hostControlCapabilities: ["pi.native.powershell", "pi.native.bash"],
-        mode: state.mode === "auto" ? "automatic" : "interactive",
+        mode:
+          state.mode === "interactive" ||
+          (permissionReviewConfiguration &&
+            permissionReviewConfiguration === state.model?.configurationId)
+            ? "interactive"
+            : "automatic",
         systemAllowedEffects: [
           "task-acquisition",
           "bounded-read",
@@ -2400,6 +2482,14 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         suggestion: "Split the questions into batches of at most 16.",
       };
   }
+  function runGuard(state: State, turnId: string) {
+    return {
+      state: state.guard,
+      persist: async (guard: PiRuntimeLoopGuardState) => {
+        await fact(state.requestId, "skill_run_guard", guard, turnId);
+      },
+    };
+  }
   async function runBatch(
     state: State,
     tools: PiGatewayTurn,
@@ -2507,6 +2597,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
     const prepared = state.prepared!;
     const { finalizeSkillRun } = await import("./skillRunFinalizer");
     const result = await finalizeSkillRun({
+      allowAbsolutePaths: !state.workflowExecutionRef,
       payload: state.sealed!.result,
       resolveArtifactFile: artifactResolver(state),
       backend: { id: "builtin-pi", type: "builtin-pi" },
@@ -2519,14 +2610,15 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         failureResult(state, "skill_result_finalization_failed", "finalize"),
       );
     const schema = prepared.schemas.output?.document as
-      | { properties?: { error?: { type?: string } } }
+      | { properties?: { error?: { type?: string; $ref?: string } } }
       | undefined;
+    const declaredError = schema?.properties?.error;
     const error = result.resultJson.error as {
       code?: unknown;
       message?: unknown;
     } | null;
     if (
-      schema?.properties?.error?.type === "object" &&
+      (declaredError?.type === "object" || declaredError?.$ref) &&
       typeof error?.code === "string" &&
       error.code.trim() &&
       typeof error.message === "string" &&
@@ -2548,7 +2640,11 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         const execution = await openPiExecution(
           state.requestId,
           workflowExecutionRef,
-          { root: result.workspaceDir, artifacts: result.artifacts },
+          {
+            root: result.workspaceDir,
+            artifacts: result.artifacts,
+            manifestCopies: result.manifestCopies,
+          },
         );
         const prior = await execution.getSubmission();
         if (!prior) await execution.submitResult(result.resultJson);
@@ -2782,13 +2878,7 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
         turnId,
         messages: [],
         tools: modelTools(tools.catalog.tools, state),
-        loopGuard: {
-          state: state.guard,
-          persist: (guard) =>
-            fact(state.requestId, "skill_run_guard", guard, turnId).then(
-              () => {},
-            ),
-        },
+        loopGuard: runGuard(state, turnId),
         async finishInvocation(calls) {
           if (
             calls.length &&
@@ -3419,6 +3509,43 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
           const calls =
             (assistant?.payload as { toolCalls?: PiRuntimeToolCall[] })
               ?.toolCalls || [];
+          // Rebuild one batch from durable results, including decisions before a restart.
+          const settled = new Map<string, PiGatewayCallResult>([
+            [callId, continued.result],
+          ]);
+          const unresolved = new Set(
+            calls
+              .filter(
+                (call) => call.callId !== callId && call.name !== "ask_user",
+              )
+              .map((call) => `result-${call.callId}`),
+          );
+          for (
+            let i = inspection.entries.length - 1;
+            unresolved.size && i >= 0;
+            i--
+          ) {
+            const entry = inspection.entries[i];
+            if (entry === assistant) break;
+            if (
+              entry.kind !== "tool_result" ||
+              !unresolved.delete(entry.entryId)
+            )
+              continue;
+            const result = JSON.parse(
+              (entry.payload as { text: string }).text,
+            ) as PiGatewayCallResult;
+            if (entry.entryId === `result-${result.callId}`)
+              settled.set(result.callId, result);
+          }
+          const batch = calls.flatMap((call) => settled.get(call.callId) ?? []);
+          await createPiRuntimeLoopGuard(
+            runGuard(state, turnId),
+          ).recordToolBatch({
+            calls,
+            results: batch.map(toolResult),
+            progress: acquisitionProgress(batch),
+          });
           const unanswered = calls.filter(
             (call) =>
               call.name === "ask_user" &&
@@ -4544,6 +4671,9 @@ export function createPiSkillRunCoordinator(options: Options = {}) {
   }
 
   const api = {
+    setPermissionReviewForTests(configurationId?: string) {
+      permissionReviewConfiguration = configurationId;
+    },
     get selectedId() {
       return selectedId;
     },

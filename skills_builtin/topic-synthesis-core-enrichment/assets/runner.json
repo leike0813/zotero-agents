@@ -18,7 +18,7 @@
   },
   "entrypoint": {
     "prompts": {
-      "common": "执行生成的 topic synthesis split skill。必须先阅读 SKILL.md，并按 scripts/gate.py 返回的 gate JSON 执行。最终回复使用 ACP final branch：包含 `__SKILL_DONE__: true`，并附加一个符合 assets/output.schema.json 的业务 JSON 对象；output schema 本身不包含 `__SKILL_DONE__`。"
+      "common": "执行生成的 topic synthesis split skill。必须先阅读 SKILL.md，并按 scripts/gate.py 返回的 gate JSON 执行。受管工作流使用 completed gate 的 managed_output 交付。要求 ACP final branch 时附带 `__SKILL_DONE__: true`。业务 JSON 对象必须符合 assets/output.schema.json，output schema 本身不包含 `__SKILL_DONE__`。"
     }
   }
 }

@@ -97,7 +97,10 @@ Actions：
 
 按业务需要使用：
 
-Stage 2 第一次访问 Zotero 前，读取内置 `zotero-bridge-cli` wrapper skill，
+Stage 2 优先使用当前运行环境列出的 MCP 或内置 Zotero 工具。下列名称和 gate 的 `required_reads` 表示读取意图。
+按工具描述选择相应能力，依照实际 schema 传参，核对分页边界和文件回执。工具拒绝时保留原因，不要换通道规避。
+在 Pi 中读取较大的主题上下文或 review input 时，若工具声明支持 `delivery=file`，使用该参数并按回执读取当前任务的文件。
+只有没有对应工具且运行环境明确提供 CLI 时才执行下列 CLI 命令。此时第一次访问 Zotero 前，读取内置 `zotero-bridge-cli` wrapper skill，
 从 `references/command-catalog.md` 选择语义命令，读取每个所选命令的生成命令卡，
 并用当前二进制的 `surface describe '<canonical command>'` 确认参数、分页和结果
 边界。禁止把同名 MCP tool 或 raw capability 当成 CLI 命令；静态命令卡与 live
@@ -159,6 +162,7 @@ Actions：
 - 时间角度：只在时间演化能解释领域现状时使用，识别 foundation、turning point、frontier 与 timely rationale。
 - gap 对齐角度：每个 gap 必须绑定数据、方法、场景、评价、理论或集成边界中的至少一类具体差距。
 - framing synthesis：总结 Introduction 功能链、Related Work 组织轴、survey-of-surveys 决策、引用平衡风险与本文贡献对应关系。
+  在该分析对象顶层用非空的 `citation_risks` 记录引用风险和处理方式。
 - 所有质量相关判断只使用 Stage 2 固化的 `evidence_inventory.papers[].literature_quality`，不得重新评价文献内在质量。
 
 Done when：四个 analysis payload 都已写入。
@@ -181,7 +185,7 @@ Actions：
 - 段落功能
 - 核心论点
 - 证据来源
-- 候选引用
+- 候选引用（每段填写非空的 `citation_candidates`，缺少 citekey 时用已确认的 paper_ref）
 - topic provenance
 - 与用户 manuscript contribution 的对应关系
 
@@ -235,6 +239,13 @@ Introduction 与 Related Work 必须遵循 confirmed writing plan；若 LLM 在�
 - 写作计划与最终 LaTeX 必须参考 `references/scientific_introduction_related_work_writing_guide_zh.md`。
 
 ## Final output
+
+使用 `workflow_execution_submit_result` 时，保留本机结果和绝对路径清单原件。成功时复制业务对象，将 `artifact_manifest_path` 设为 `result/manuscript-literature-framing-artifacts.json`，省略完成标记。取消时直接提交取消业务对象。
+
+- Pi 直接提交上述业务对象。Host 会将原清单中的引用转换成工作区相对路径并打包，不要改写原件。
+- ACP 把业务对象写入 acquire 指定的 ZIP 结果位置。在上述固定清单位置放入独立 JSON 副本，逐项将文件路径转成工作区相对路径，按原相对位置收录八个文件，并写入指定的包清单。文件缺失或越界时停止。上传 ZIP 后提交其 `managed_file` 引用。
+
+直接通过 assistant 交付时按以下格式输出。
 
 Final assistant output 必须且只能是合法 JSON object，不得追加解释或 Markdown fence。最终输出不是 `scripts/stage_runtime.py` 的 action 回执，也不是原样输出无 marker 的业务结果文件。
 

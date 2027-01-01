@@ -1,6 +1,7 @@
 import { assert } from "chai";
 import Ajv from "ajv";
 import { spawnSync } from "child_process";
+import { createHash } from "node:crypto";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
@@ -842,6 +843,105 @@ describe("literature search ingest gate receipt evidence", function () {
     const run = await startRun();
     await writeJson(corePath(run), coreReceipt());
     assert.equal(recordCore(run).json.error.code, "missing_prepare");
+  });
+
+  it("binds Pi core and attachment receipts only to frozen gateway arguments", async function () {
+    const run = await startRun();
+    for (const kind of ["core", "attachment"] as const) {
+      const core = kind === "core";
+      const payload = core
+        ? {
+            paper: {
+              attachLandingUrlOnMissingPdf: true,
+              creators: [],
+              fields: { title: "示例论文" },
+              identifiers: {},
+              itemType: "journalArticle",
+            },
+          }
+        : {
+            fileId: "file-1",
+            placement: {
+              kind: "child",
+              parentRef: { key: "ITEM0001", libraryId: 1 },
+            },
+          };
+      const target = core ? corePath(run) : attachmentPath(run);
+      const file = path.join(run.runRoot, "runtime", kind + ".json");
+      await writeJson(file, payload);
+      const candidate = ["--candidate", run.candidate.candidateId];
+      const prepare = [
+        "--action",
+        "prepare",
+        "--kind",
+        kind,
+        ...candidate,
+        "--pi",
+        "--payload",
+        file,
+      ];
+      const record = [
+        "--action",
+        "record-" + kind,
+        ...candidate,
+        "--receipt",
+        target,
+      ];
+      const { json } = runGate(run.runRoot, prepare);
+      const binding = json.candidates[0].prepared[kind];
+      assert.deepEqual(json.toolArguments, payload);
+      assert.deepEqual(
+        runGate(run.runRoot, prepare).json.toolArguments,
+        payload,
+      );
+      assert.notProperty(binding, "operationId");
+      const { outcome, receipt, result } = (
+        core ? coreReceipt() : attachmentReceipt()
+      ).data.data;
+      const { operation, operationId, receiptId } = receipt;
+      const argumentDigest =
+        "sha256:" +
+        createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+      const projection = {
+        outcome,
+        receiptId,
+        result,
+        receipt: { operation, operationId, argumentDigest },
+      };
+      await writeJson(target, {
+        ...projection,
+        receipt: { ...projection.receipt, argumentDigest: "sha256:wrong" },
+      });
+      assert.equal(
+        runGate(run.runRoot, record, { expectFailure: true }).json.error.code,
+        "argument_digest_mismatch",
+      );
+      await writeJson(target, projection);
+      await writeJson(file, { ...payload, dryRun: true });
+      assert.equal(
+        runGate(run.runRoot, record, { expectFailure: true }).json.error.code,
+        "payload_changed",
+      );
+      await writeJson(file, payload);
+      const recorded = runGate(run.runRoot, record).json.candidates[0];
+      assert.equal(recorded[kind].operationId, operationId);
+      assert.deepEqual(recorded.prepared[kind], binding);
+      assert.deepEqual(
+        runGate(run.runRoot, record).json.candidates[0],
+        recorded,
+      );
+    }
+    runGate(run.runRoot, ["--action", "finalize"]);
+    const ledger = JSON.parse(
+      await fs.readFile(
+        path.join(run.runRoot, "result/search-ledger.json"),
+        "utf8",
+      ),
+    );
+    const validate = new Ajv({ strict: false }).compile(
+      await readJson("assets/ledger.schema.json"),
+    );
+    assert.isTrue(validate(ledger), JSON.stringify(validate.errors));
   });
 
   it("rejects a receipt operation id that differs from the prepared mutation", async function () {

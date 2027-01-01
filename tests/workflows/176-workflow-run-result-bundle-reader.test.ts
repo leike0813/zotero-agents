@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { openRunResultBundleReader } from "../../src/modules/workflowExecution/bundleIO";
+import { validateSkillRunSubmission } from "../../src/modules/skillRunFinalizer";
 import {
   cleanupUnclaimedWorkflowBundles,
   disposeWorkflowSubmissionBundle,
@@ -451,6 +452,94 @@ describe("managed workflow submission bundle", function () {
     await fs.rm(runtimeRoot, { recursive: true, force: true });
   });
 
+  for (const skill of [
+    "export-research-bundle",
+    "manuscript-literature-framing",
+  ])
+    it(`stages a portable ${skill} manifest without rewriting its source`, async function () {
+      const root = runtimeRoot;
+      const name = `result/${skill}-artifacts.json`;
+      const selection = "result/research-selection.json";
+      const payload =
+        skill === "export-research-bundle"
+          ? {
+              kind: "research_bundle_selection",
+              title: "A",
+              article_type: "review",
+              topic_count: 1,
+              core_paper_count: 1,
+              related_paper_count: 1,
+              selection_manifest_path: selection,
+              artifact_manifest_path: name,
+            }
+          : {
+              kind: "writing.manuscript_literature_framing",
+              title: "A",
+              language: "en",
+              artifact_manifest_path: name,
+            };
+      const outputSchema = JSON.parse(
+        await fs.readFile(
+          `skills_builtin/${skill}/assets/output.schema.json`,
+          "utf8",
+        ),
+      );
+      await fs.mkdir(path.join(root, "result"));
+      const manifest = path.join(root, name);
+      const file = path.join(root, selection);
+      await fs.writeFile(file, "{}");
+      const validate = async (value: string) => {
+        await fs.writeFile(manifest, JSON.stringify({ entry: value }));
+        return validateSkillRunSubmission({
+          workspaceDir: root,
+          outputSchema,
+          payload,
+          allowAbsolutePaths: false,
+          resolveArtifactFile: async (relative) => {
+            assert.isFalse(path.isAbsolute(relative));
+            const absolute = path.join(root, relative);
+            await fs.access(absolute);
+            return absolute;
+          },
+        });
+      };
+      for (const bad of [
+        root + "-other/secret",
+        root + "/../secret",
+        "result/missing.json",
+      ])
+        assert.isFalse((await validate(bad)).ok);
+      const checked = await validate(file);
+      assert.isTrue(checked.ok, checked.errors.join(", "));
+      const staged = await stageWorkflowSubmissionBundle(
+        {
+          inlineJson: JSON.stringify(payload),
+          workspace: {
+            root,
+            artifacts: checked.artifactRefs,
+            manifestCopies: checked.manifestCopies,
+          },
+        },
+        "result/pi/result.json",
+      );
+      try {
+        assert.deepEqual(
+          JSON.parse(await fs.readFile(path.join(staged.path, name), "utf8")),
+          { entry: selection },
+        );
+        assert.equal(
+          await fs.readFile(path.join(staged.path, selection), "utf8"),
+          "{}",
+        );
+        assert.equal(
+          await fs.readFile(manifest, "utf8"),
+          JSON.stringify({ entry: file }),
+        );
+      } finally {
+        await staged.dispose();
+      }
+    });
+
   it("copies only declared Pi artifacts and protects the result envelope", async function () {
     const source = await mkTempRoot();
     const resultPath = "result/pi/result.json";
@@ -466,8 +555,21 @@ describe("managed workflow submission bundle", function () {
       await fs.mkdir(path.join(source, "artifacts"));
       await fs.writeFile(path.join(source, "artifacts/report.md"), "report");
       await fs.writeFile(path.join(source, "private.txt"), "private");
-      const staged = await stage(["artifacts/report.md"]);
+      await fs.mkdir(path.join(source, "result/pi"), { recursive: true });
+      await fs.writeFile(path.join(source, resultPath), "overwrite");
+      await fs.writeFile(path.join(source, "result/pi/digest.md"), "digest");
+      const staged = await stage([
+        "artifacts/report.md",
+        "result/pi/digest.md",
+      ]);
       try {
+        assert.equal(
+          await fs.readFile(
+            path.join(staged.path, "result/pi/digest.md"),
+            "utf8",
+          ),
+          "digest",
+        );
         assert.equal(
           await fs.readFile(
             path.join(staged.path, "artifacts/report.md"),
@@ -479,7 +581,11 @@ describe("managed workflow submission bundle", function () {
       } finally {
         await staged.dispose();
       }
-      for (const unsafe of ["../private.txt", resultPath])
+      for (const unsafe of [
+        "../private.txt",
+        resultPath,
+        "bundle/pi/manifest.json",
+      ])
         await expectRejected(() => stage([unsafe]));
     } finally {
       await fs.rm(source, { recursive: true, force: true });

@@ -167,8 +167,9 @@ async function inspectSubmissionTree(
   const path = target ?? source;
   const namespace = resultJsonPath.split("/")[1];
   const manifestPath = "bundle/" + namespace + "/manifest.json";
-  if (!files.has(manifestPath) || !files.has(resultJsonPath))
-    throw invalid("Submission is missing its result or manifest");
+  for (const required of [manifestPath, resultJsonPath])
+    if (!files.has(required))
+      throw invalid("Submission is missing " + required);
   const manifest = JSON.parse(
     await readRuntimeTextFileStrict(joinPath(path, manifestPath)),
   );
@@ -211,11 +212,16 @@ export async function verifyWorkflowSubmissionBundle(
     throw invalid("Accepted workflow result changed in storage");
 }
 
-export type WorkflowArtifactWorkspace = { root: string; artifacts: string[] };
+export type WorkflowArtifactWorkspace = {
+  root: string;
+  artifacts: string[];
+  manifestCopies?: ReadonlyMap<string, string>;
+};
 
 async function copyWorkspaceArtifacts(
   workspace: WorkflowArtifactWorkspace,
   path: string,
+  resultJsonPath: string,
   total: number,
 ) {
   const artifacts = new Set(workspace.artifacts);
@@ -224,13 +230,14 @@ async function copyWorkspaceArtifacts(
     artifacts.size + 2 > limits.entries
   )
     throw invalid("Invalid artifact workspace");
-  const names = new Set<string>();
+  const names = new Set([resultJsonPath.toLowerCase()]);
   for (const relative of artifacts) {
     const key = relative.toLowerCase();
     if (
       normalizeWorkflowArchiveEntryName(relative) !== relative ||
       relative.includes(":") ||
-      /^(result|bundle)(\/|$)/.test(key) ||
+      /^bundle(\/|$)/.test(key) ||
+      relative.split("/").some((part) => /[. ]$/.test(part)) ||
       names.has(key)
     )
       throw invalid("Invalid artifact path");
@@ -238,20 +245,26 @@ async function copyWorkspaceArtifacts(
     const source = joinPath(workspace.root, relative);
     await checkAncestors(source);
     const file = await statRuntimePathStrict(source);
-    total += file.size;
+    const copy = workspace.manifestCopies?.get(relative);
+    const size =
+      copy === undefined
+        ? file.size
+        : new TextEncoder().encode(copy).byteLength;
+    total += size;
     if (
       file.isDir ||
       file.size > limits.entryBytes ||
+      size > limits.entryBytes ||
       total > limits.totalBytes
     )
       throw invalid("Artifact exceeds submission limits");
-    const space = await reserveRuntimeTransferSpace(path, file.size + 65536);
+    const space = await reserveRuntimeTransferSpace(path, size + 65536);
     try {
-      await copyRuntimeFile({
-        sourcePath: source,
-        targetPath: joinPath(path, relative),
-      });
-      await space.consumed(file.size);
+      const targetPath = joinPath(path, relative);
+      if (copy === undefined)
+        await copyRuntimeFile({ sourcePath: source, targetPath });
+      else await writeRuntimeTextFileStrict(targetPath, copy);
+      await space.consumed(size);
     } finally {
       space.release();
     }
@@ -312,6 +325,7 @@ export async function stageWorkflowSubmissionBundle(
           await copyWorkspaceArtifacts(
             sourcePath.workspace,
             path,
+            resultJsonPath,
             new TextEncoder().encode(sourcePath.inlineJson).byteLength,
           );
       }

@@ -24,6 +24,7 @@ import {
 } from "../helpers/synthesisProductionRouteHarness";
 import { loadWorkflowManifests } from "../../src/workflows/loader";
 import { executeApplyResult } from "../../src/workflows/runtime";
+import { collectOutputBundleArtifactPaths } from "../../src/modules/workflowExecution/artifactManifest";
 import { createWorkflowHostApi } from "../../src/workflows/hostApi";
 import { createWorkflowSynthesisHostApi } from "../../src/modules/synthesisClient/workflowHostClient";
 import { narrowTopicDetail } from "../../src/synthesis/components/reader/narrowing";
@@ -371,6 +372,37 @@ async function assertFlatHandoffManifest(
   }
 }
 
+async function managedDelivery(
+  skill: string,
+  root: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const db = path.join(root, "runtime/topic-synthesis.sqlite");
+  const { output, managed_output: result } = runGate(
+    skill,
+    root,
+    ["--db", db],
+    env,
+  );
+  assert.isObject(result);
+  assert.notProperty(result, "__SKILL_DONE__");
+  assert.equal(result.operation, output.operation);
+  const schema = await readJson(path.join(skill, "assets/output.schema.json"));
+  const fields = await collectOutputBundleArtifactPaths({
+    output: result,
+    outputSchema: schema,
+    readArtifactText: (file) => fs.readFile(path.join(root, file), "utf8"),
+  });
+  assert.isTrue(fields.ok, JSON.stringify(fields.diagnostics));
+  assert.isNotEmpty(fields.paths);
+  for (const file of fields.paths) await fs.access(path.join(root, file));
+  if (output.db_path) {
+    assert.equal(absRunPath(root, result.db_path), output.db_path);
+    assert.isTrue(path.isAbsolute(output.handoff_manifest_path));
+  }
+  return { result, paths: fields.paths };
+}
+
 function pythonArgs(scriptPath: string, args: string[]) {
   return pythonRuntimeCommand([scriptPath, ...args]);
 }
@@ -556,6 +588,7 @@ if (command === "synthesis topic get-context") {
       })),
       source_paper_triage: savedTriage,
       source_materials: { status: "complete", percent: 100 },
+      freshness: { freshness: "stale", stale_reasons: ["topic_dependencies_changed"] },
       discovery: { status: "candidates", candidate_count: discoveryHints.length, hints: discoveryHints }
     } });
   } else {
@@ -727,6 +760,10 @@ describe("topic synthesis split skill runtime", function () {
         path.join(runRoot, "runtime/payloads/update-audit-report.json"),
       );
       assert.notProperty(updateAuditReport, "baseline_resolve");
+      assert.deepEqual(updateAuditReport.freshness, {
+        freshness: "stale",
+        stale_reasons: ["topic_dependencies_changed"],
+      });
       assert.deepEqual(updateAuditReport.current_linked_papers.paper_refs, [
         "1:DETR",
       ]);
@@ -760,6 +797,10 @@ describe("topic synthesis split skill runtime", function () {
         env,
       );
       assert.equal(gate1.stage, "stage_10_update_topic_context");
+      assert.include(
+        gate1.required_reads,
+        'Host library_index.get {"limit":100}',
+      );
       await writeJson(
         path.join(
           runRoot,
@@ -880,6 +921,7 @@ describe("topic synthesis split skill runtime", function () {
         "topic_synthesis_handoff",
       );
       assert.equal(prepareOutput.result.handoff.operation, "update_full");
+      await managedDelivery(packages.updatePrepare, runRoot, env);
       const finalizedResolverManifest = await readJson<any>(
         path.join(runRoot, "runtime/payloads/resolver.json"),
       );
@@ -1871,6 +1913,7 @@ describe("topic synthesis split skill runtime", function () {
     );
     const gate1 = runGate(packages.prepare, runRoot, ["--db", dbPath], env);
     assert.equal(gate1.stage, "stage_10_create_topic_context");
+    assert.include(gate1.required_reads, "Host topics.list {}");
     runGate(
       packages.prepare,
       runRoot,
@@ -1924,6 +1967,10 @@ describe("topic synthesis split skill runtime", function () {
     );
     const gate2 = runGate(packages.prepare, runRoot, ["--db", dbPath], env);
     assert.equal(gate2.stage, "stage_20_resolver_and_workset");
+    assert.include(
+      gate2.required_reads,
+      'Host library_index.get {"limit":100}',
+    );
     runGate(
       packages.prepare,
       runRoot,
@@ -2059,6 +2106,24 @@ describe("topic synthesis split skill runtime", function () {
       env,
     );
     assert.equal(prepareOutput.result.handoff.kind, "topic_synthesis_handoff");
+    const handoff = prepareOutput.result.handoff.handoff_manifest_path;
+    const original = await readJson(handoff);
+    const outside = path.join(tempRoot, "outside.json");
+    await writeJson(outside, {});
+    for (const invalid of [outside, path.join(runRoot, "missing.json")]) {
+      await writeJson(handoff, { ...original, extra: invalid });
+      assert.equal(
+        runGateStatus(packages.prepare, runRoot, ["--db", dbPath], env),
+        2,
+      );
+    }
+    await writeJson(handoff, original);
+    const prepared = await managedDelivery(packages.prepare, runRoot, env);
+    assert.deepEqual(
+      runGate(packages.prepare, runRoot, ["--db", dbPath], env).managed_output,
+      prepared.result,
+    );
+    assert.deepEqual(await readJson(handoff), original);
     await assertRichPrepareContexts(runRoot);
 
     runGate(packages.core, runRoot, ["--db", dbPath], env);
@@ -2350,6 +2415,7 @@ describe("topic synthesis split skill runtime", function () {
       env,
     );
     assert.equal(coreOutput.result.handoff.handoff, "core_enrichment");
+    await managedDelivery(packages.core, runRoot, env);
     const existingRelationSidecar = await readJson<any>(
       path.join(runRoot, "result/sidecars/topic-graph-relation-proposals.json"),
     );
@@ -2557,8 +2623,10 @@ describe("topic synthesis split skill runtime", function () {
     const nativeRoot = await fs.mkdtemp(
       path.join(os.tmpdir(), "topic-synthesis-native-"),
     );
-    const appliedCandidate = await readJson(
-      path.join(runRoot, "result/final-output.candidate.json"),
+    const { result: appliedCandidate, paths } = await managedDelivery(
+      packages.finalize,
+      runRoot,
+      env,
     );
     let nativeHarness: SynthesisProductionRouteHarness | undefined;
     try {
@@ -2582,13 +2650,10 @@ describe("topic synthesis split skill runtime", function () {
         }),
       });
       const bundleReader = {
-        readText: async (entryPath: string) =>
-          fs.readFile(
-            path.isAbsolute(entryPath)
-              ? entryPath
-              : path.join(runRoot, entryPath),
-            "utf8",
-          ),
+        readText: async (entryPath: string) => {
+          assert.include(paths, entryPath);
+          return fs.readFile(path.join(runRoot, entryPath), "utf8");
+        },
         getExtractedDir: async () => runRoot,
       };
       let applied: {

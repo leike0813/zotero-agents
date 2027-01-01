@@ -8,6 +8,7 @@ export type OutputArtifactField = {
   name: string;
   role: string;
   isManifest: boolean;
+  managedManifestPath?: string;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,6 +66,10 @@ function collectFromSchemaNode(
       name,
       role,
       isManifest: xType === "artifact-manifest",
+      ...(xType === "artifact-manifest" &&
+      typeof property["x-managed-manifest-path"] === "string"
+        ? { managedManifestPath: property["x-managed-manifest-path"] }
+        : {}),
     });
   }
   for (const branch of [
@@ -84,6 +89,21 @@ export function collectOutputArtifactFields(
   return Array.from(fields.values()).sort((left, right) =>
     left.name.localeCompare(right.name),
   );
+}
+
+// Only project an owned local manifest before packaging. Uploaded ZIPs are
+// already wire data and must pass the strict relative-path check unchanged.
+export function workspaceManifestCopy(text: string, root: string): string {
+  const manifest: unknown = JSON.parse(text);
+  if (!isRecord(manifest) || !isAbsolutePath(root))
+    throw new Error("Invalid local manifest");
+  const prefix = root.replace(/\\/g, "/").replace(/\/+$/, "") + "/";
+  for (const [key, value] of Object.entries(manifest)) {
+    if (typeof value !== "string") continue;
+    const path = value.replace(/\\/g, "/");
+    if (path.startsWith(prefix)) manifest[key] = path.slice(prefix.length);
+  }
+  return JSON.stringify(manifest);
 }
 
 export function validateFlatArtifactManifest(

@@ -457,6 +457,7 @@ export function runWorkflowExecutionSeam(
       const index = args.prepared.requests.indexOf(dispatch.request);
       return resolved.executeWithProvider({
         ...dispatch,
+        workflowHostAccessRequired: declaration?.required === true,
         orchestrationContext: {
           ...context,
           prepareWorkflowExecution: async (requestId) => {

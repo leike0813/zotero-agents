@@ -440,13 +440,13 @@ describe("debug sequence probe workflows", function () {
       ).manifest,
     })) as any;
     const artifactRoot = await mkTempDir("debug-sequence-file-handoff");
-    const artifactPath = `${artifactRoot}\\sequence-file-handoff-artifact.json`;
+    const artifactPath = `${artifactRoot}/sequence-file-handoff-artifact.json`;
     await writeFile(artifactPath, JSON.stringify({ probe_id: "file-handoff" }));
     const remoteWorkspace =
       "/home/joshua/Workspace/Code/Python/Skill-Runner/data/workspaces/debug-file-handoff";
     const remoteArtifactPath = `${remoteWorkspace}/runtime/sequence-file-handoff-artifact.json`;
 
-    async function runForBackend(backendType: "acp" | "skillrunner") {
+    async function runForBackend(backendType: "acp" | "skillrunner", managed = false) {
       const launched: Array<Record<string, any>> = [];
       await executeSkillRunnerSequence({
         request,
@@ -470,6 +470,7 @@ describe("debug sequence probe workflows", function () {
             status: "succeeded",
             requestId: `${skillId}-${launched.length}`,
             fetchType: "result",
+            ...(managed ? { workflowExecutionRef: "fixture/step", bundleDir: artifactRoot } : {}),
             resultJson:
               skillId === "debug-sequence-probe-emit"
                 ? {
@@ -477,7 +478,7 @@ describe("debug sequence probe workflows", function () {
                     probe_id: "file-handoff",
                     status: "ok",
                     artifact_path:
-                      backendType === "acp"
+                      managed ? "sequence-file-handoff-artifact.json" : backendType === "acp"
                         ? artifactPath.replace(/\\/g, "/")
                         : remoteArtifactPath,
                     checks: [],
@@ -507,6 +508,9 @@ describe("debug sequence probe workflows", function () {
       artifactPath.replace(/\\/g, "/"),
     );
     assert.notProperty(acpLaunched[1], "upload_files");
+
+    const managed = await runForBackend("acp", true);
+    assert.equal(managed[1].input.artifact_file.replace(/\\/g, "/"), artifactPath.replace(/\\/g, "/"));
 
     const skillRunnerLaunched = await runForBackend("skillrunner");
     assert.equal(

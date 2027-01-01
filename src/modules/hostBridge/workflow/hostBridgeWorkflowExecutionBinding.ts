@@ -228,10 +228,11 @@ export async function validateWorkflowSubmissionResult(
   if (!paths.size) return;
   const dir = await reader.getExtractedDir?.();
   if (!dir) throw invalid("Managed bundle entries unavailable");
-  const tree = await scanRuntimeTree(
-    dir,
-    RUNTIME_TREE_POLICIES["workspace-result"],
-  );
+  // Sealed submissions can declare artifacts under result/, unlike workspace fallback scans.
+  const tree = await scanRuntimeTree(dir, {
+    ...RUNTIME_TREE_POLICIES["agent-run-bundle"],
+    excludedRootDirectories: [".acp"],
+  });
   if (tree.issues.length) throw invalid("Incomplete managed bundle");
   const files = new Set(
     tree.entries

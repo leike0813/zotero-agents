@@ -624,6 +624,7 @@ async function callCapability(
       await requestApproval();
     }
     const capabilityContext: HostBridgeCapabilityContext = {
+      getExecutionOwner: context.getExecutionOwner,
       acquisitionScope: acquisitionScopeFromPermission(permissionScope),
       getStatus: context.getStatus,
       connectionMode: context.getConnectionMode(),

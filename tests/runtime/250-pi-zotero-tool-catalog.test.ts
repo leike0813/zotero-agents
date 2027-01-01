@@ -778,6 +778,8 @@ describe("Pi Zotero Native Tool Catalog", function () {
       });
       assert.isTrue(called, id);
       assert.equal(execution.status, "completed", id);
+      if (effects.some((effect) => effect !== "bounded-read"))
+        assert.equal(execution.effectCertainty, "confirmed_complete", id);
       if ("filter" in args) assert.propertyVal(received, "filter", args.filter);
     }
   });

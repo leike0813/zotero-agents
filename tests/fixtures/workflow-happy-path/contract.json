@@ -1,35 +1,51 @@
 {
-  "schemaVersion": "workflow-happy-path.v1",
-  "workflows": [
-    "collection-collector",
-    "create-topic-synthesis",
-    "export-literature-bundle",
-    "export-notes",
-    "export-research-bundle",
-    "import-literature-bundle",
-    "import-notes",
-    "literature-analysis",
-    "literature-deep-reading",
-    "literature-explainer",
-    "literature-metadata-curator",
-    "literature-search-ingest",
-    "literature-translator",
-    "manuscript-literature-framing",
-    "mineru",
-    "tag-auditor",
-    "tag-bootstrapper",
-    "tag-regulator",
-    "topic-planner",
-    "update-topic-synthesis"
-  ],
-  "mineruParents": 20,
-  "analyzedParents": 7,
-  "importedParents": 2,
-  "restoredNoteKinds": [
-    "citation-analysis",
-    "digest",
-    "literature-score",
-    "references"
-  ],
-  "topicFreshness": ["fresh", "stale", "fresh"]
+  "schemaVersion": "workflow-happy-path.v2",
+  "managedSkills": {
+    "collection-collector": ["collection-collector"],
+    "create-topic-synthesis": [
+      "create-topic-synthesis-prepare",
+      "topic-synthesis-core-enrichment",
+      "topic-synthesis-finalize"
+    ],
+    "export-literature-bundle": [],
+    "export-notes": [],
+    "export-research-bundle": ["export-research-bundle"],
+    "import-literature-bundle": [],
+    "import-notes": [],
+    "literature-analysis": [
+      "literature-analysis",
+      "tag-regulator"
+    ],
+    "literature-deep-reading": [
+      "literature-deep-reading",
+      "literature-translator"
+    ],
+    "literature-explainer": ["literature-explainer"],
+    "literature-metadata-curator": ["literature-metadata-search"],
+    "literature-search-ingest": ["literature-search-ingest"],
+    "literature-translator": ["literature-translator"],
+    "manuscript-literature-framing": ["manuscript-literature-framing"],
+    "mineru": [],
+    "tag-auditor": [],
+    "tag-bootstrapper": ["tag-bootstrapper"],
+    "tag-regulator": ["tag-regulator"],
+    "topic-planner": ["topic-planner"],
+    "update-topic-synthesis": [
+      "topic-synthesis-core-enrichment",
+      "topic-synthesis-finalize",
+      "update-topic-synthesis-prepare"
+    ]
+  },
+  "offline": {
+    "mineruParents": 20,
+    "analyzedParents": 7,
+    "importedParents": 2,
+    "restoredNoteKinds": [
+      "citation-analysis",
+      "digest",
+      "literature-score",
+      "references"
+    ],
+    "topicFreshness": ["fresh", "stale", "fresh"]
+  }
 }

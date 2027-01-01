@@ -32,7 +32,7 @@
     },
     "coverage_manifest_path": {
       "type": "string",
-      "x-type": "artifact-manifest",
+      "x-type": "artifact",
       "x-role": "coverage-manifest"
     },
     "recommended_updates": {

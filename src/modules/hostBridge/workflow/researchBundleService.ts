@@ -1602,6 +1602,16 @@ function throwIfResearchImportCanceled(control?: WorkflowCallControl) {
 export function createResearchBundleImportEffects(
   host: ResearchBundleImportHostEffects,
 ): ResearchBundleImportEffects {
+  // Each resource digest uses the same bounded file transfer channel.
+  async function resolveSerially<T, U>(
+    entries: readonly T[],
+    resolve: (entry: T) => Promise<U>,
+  ) {
+    const resolved: U[] = [];
+    for (const entry of entries) resolved.push(await resolve(entry));
+    return resolved;
+  }
+
   return {
     resolveLibraryId: host.resolveLibraryId,
     async validateExistingTarget(args) {
@@ -1692,8 +1702,9 @@ export function createResearchBundleImportEffects(
           const preparedNotes = [];
           for (const note of paper.notes) {
             throwIfResearchImportCanceled(args.control);
-            const embeddedImages = await Promise.all(
-              (note.content.embeddedImages || []).map(async (image) => ({
+            const embeddedImages = await resolveSerially(
+              note.content.embeddedImages || [],
+              async (image) => ({
                 slot: image.slot,
                 resource: await host.resolveResource({
                   resourceRef: image.resourceRef,
@@ -1703,7 +1714,7 @@ export function createResearchBundleImportEffects(
                 ...(image.preserveSourceBytes
                   ? { preserveSourceBytes: true }
                   : {}),
-              })),
+              }),
             );
             preparedNotes.push({ note, embeddedImages });
           }
@@ -1763,16 +1774,15 @@ export function createResearchBundleImportEffects(
                           }
                         : {}),
                     },
-                    companions: await Promise.all(
-                      (attachment.source.companions || []).map(
-                        async (companion) => ({
-                          ...(await host.resolveResource({
-                            resourceRef: companion.resourceRef,
-                            control: args.control,
-                          })),
-                          targetRelativePath: companion.targetRelativePath,
-                        }),
-                      ),
+                    companions: await resolveSerially(
+                      attachment.source.companions || [],
+                      async (companion) => ({
+                        ...(await host.resolveResource({
+                          resourceRef: companion.resourceRef,
+                          control: args.control,
+                        })),
+                        targetRelativePath: companion.targetRelativePath,
+                      }),
                     ),
                   }
                 : {

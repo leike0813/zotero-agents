@@ -5,4 +5,7 @@
 3. command stage 执行返回 JSON 的 `command` 字段。
 4. payload stage 先按返回 JSON 的 `required_reads` 获取材料，再写 `payload_path`，最后执行 `submit_command`。
 5. 每次 command 或 submit 成功后，都必须重新运行 gate。
-6. gate 返回 `stage: "completed"` 时，输出其中的 `output` 对象作为本技能结果，按最终输出契约附带完成信号并结束当前技能。`status: "canceled"` 同样是终态，不再执行 Host 探针、根因排查或后续 stage。
+6. gate 返回 `stage: "completed"` 时，按当前交付方式选择结果。`status: "canceled"` 同样是终态，不再执行 Host 探针、根因排查或后续 stage。
+   - Pi 调用 `workflow_execution_submit_result` 时直接提交 `managed_output` 业务对象，由 Host 复制声明的工作区文件。
+   - ACP 的 `managed_output` 引用文件时，首次提交前就要上传 ZIP。按 acquire 指定的位置写入结果和包清单，结果 JSON 原样使用 `managed_output`，不添加 `namespace` 或完成信号。按工作区相对路径收录该对象声明的文件、清单及清单内全部文件，不改写原件。核对 ZIP 条目后上传，调用 `workflow_execution_submit_result` 时将 `result` 设为 `{"kind":"managed_file","fileId":"<上传返回的 fileId>"}`。直接提交业务对象无法交付文件。
+   - 本机直接交接使用 `output`，按运行器约定附带完成信号。

@@ -32,9 +32,14 @@ Topic Synthesis 是 Zotero 中的信息密集型 topic 知识窗口，也是 Int
 
 ## 执行合同
 
+- `Host <能力> <JSON>` 表示读取请求。在 ACP 中使用当前 MCP 工具清单中对应的能力，在内置 Agent 中分别用 `zotero_topics_list`、`zotero_library_index_get` 和 `zotero_concepts_query` 调用 `topics.list`、`library_index.get` 和 `concepts.query`。按工具 schema 传入 JSON，不能把请求作为 Shell 命令执行。
+- 仅在运行环境没有对应工具且明确提供 Host Bridge CLI 时，才按下方 CLI 专用说明选择命令。工具已拒绝、超时或返回不完整时，不得切换通道绕过限制。保留错误码和已读分页边界，必需证据不足时停止当前阶段。
+- Pi 准备阶段在 bash 中直接执行 `host-gate` 获取指令，执行 `host-gate run` 处理 command，执行 `host-gate submit` 并把指定的 payload 文件路径填入独立的 `gatePayload` 参数。命令文本不追加参数。每次等待回执再继续。普通 Shell 不提供任务凭据。
+- Pi 核心分析和收尾阶段从 `workflow_execution_acquire` 返回的 `input.handoff.db_path` 读取数据库路径。首次和后续查询均用 bash 工具说明中的 Skill Python 运行 `scripts/gate.py --db "<db_path>"`，用该字段原值替换占位符。工作目录保持在当前任务根目录。执行 gate 返回的命令时也用同一 Skill Python 和脚本，保留返回的全部参数。缺少路径时报告交接输入缺失，不探查 `.acp`、审计目录或环境变量清单。
+
 - `scripts/gate.py` 是唯一面向执行代理的 CLI。
 - 不要直接调用 `scripts/topic_synthesis_db.py`。
-- 不要传入 stage 名称或 action 名称。
+- 初次查询不传 stage 或 action 名称。
 - 命令型 stage 只执行 gate 返回 JSON 的 `command` 字段，不写 JSON payload。
 - payload 型 stage 需要把一个 JSON payload 写入 gate 指定的 `payload_path`，
   然后用 gate 返回 JSON 的 `submit_command` 提交。
@@ -116,7 +121,10 @@ violations、`retryable`、`stateChange`、`handleConsumption` 和
 3. command stage 执行返回 JSON 的 `command` 字段。
 4. payload stage 先按返回 JSON 的 `required_reads` 获取材料，再写 `payload_path`，最后执行 `submit_command`。
 5. 每次 command 或 submit 成功后，都必须重新运行 gate。
-6. gate 返回 `stage: "completed"` 时，输出其中的 `output` 对象作为本技能结果，按最终输出契约附带完成信号并结束当前技能。`status: "canceled"` 同样是终态，不再执行 Host 探针、根因排查或后续 stage。
+6. gate 返回 `stage: "completed"` 时，按当前交付方式选择结果。`status: "canceled"` 同样是终态，不再执行 Host 探针、根因排查或后续 stage。
+   - Pi 调用 `workflow_execution_submit_result` 时直接提交 `managed_output` 业务对象，由 Host 复制声明的工作区文件。
+   - ACP 的 `managed_output` 引用文件时，首次提交前就要上传 ZIP。按 acquire 指定的位置写入结果和包清单，结果 JSON 原样使用 `managed_output`，不添加 `namespace` 或完成信号。按工作区相对路径收录该对象声明的文件、清单及清单内全部文件，不改写原件。核对 ZIP 条目后上传，调用 `workflow_execution_submit_result` 时将 `result` 设为 `{"kind":"managed_file","fileId":"<上传返回的 fileId>"}`。直接提交业务对象无法交付文件。
+   - 本机直接交接使用 `output`，按运行器约定附带完成信号。
 
 ## 严格执行顺序
 
@@ -426,8 +434,8 @@ Payload JSON 示例（可提交结构样例）：
 语义处理步骤：
 
 1. 读取 concept candidate context。
-2. 读取库中已有 topic 列表。优先执行 `./.zotero-bridge/bin/zotero-bridge synthesis topic list --query '{}'`；工作区没有 shim 时执行 `zotero-bridge synthesis topic list --query '{}'`。
-3. 查询已有 Concept KB。优先执行 `./.zotero-bridge/bin/zotero-bridge synthesis concept query --query '{"query":"<candidate label>","limit":10}'`；工作区没有 shim 时执行 `zotero-bridge synthesis concept query ...`。逐个候选核对 canonical label、alias owner 和 sense，不得把查询结果直接视为等价判断。
+2. 通过 Host topics.list {} 读取库中已有 topic 列表，按返回游标读取全部相关分页后再判断缺失。
+3. 通过 Host concepts.query {"query":"<candidate label>","limit":10} 查询已有 Concept KB。逐个候选核对 canonical label、alias owner 和 sense，不得把查询结果直接视为等价判断。
 4. 为关键概念写 definition、aliases、disambiguation 和 topic relevance。alias 只收录同一 concept、同一 sense 下可互换的名称，例如缩写与全称、拼写变体、可靠翻译；没有这样的名称时写空数组。
 5. 以当前 synthesis topic 为出发点，判断每个 target topic 的方向关系：target 更宽、target 更窄、相关、交叉或对照。
 6. 判断关系时使用当前 topic 的语义全集，不使用 workset 最密集子域替代当前 topic。

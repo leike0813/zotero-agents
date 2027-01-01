@@ -186,7 +186,7 @@ URL 规则：
 
 ## 逐篇 mutation 入库
 
-主代理执行：
+内置 Pi 使用 SKILL.md 阶段 50 的原生流程。以下命令、预分配 ID、stdout 示例和按 ID 查询的恢复步骤适用于 CLI。主代理执行：
 
 ```bash
 zotero-bridge mutation literature-ingest --operation-id <operation-id> --input @runtime/path/to/paper.json
@@ -435,7 +435,7 @@ research report 的 `candidateId`、`title`、`metadataStatus`、`pdfStatus`，�
 `candidates`。gate 输出账本时将 `pdfStatus` 记为 `probePdfStatus`；metadata
 sources、PDF route details 和 uncertainties 留在内部审计，不复制到紧凑账本。
 
-`prepared` 由 mutation 前的 `prepare` 动作固定：`core` 保存入库 payload，
+`prepared` 由 mutation 前的 `prepare` 动作固定。Pi 以 `identitySource: "pi"` 标记身份来源，保留完整原生工具参数路径和摘要。原生回执中的 `receipt.argumentDigest` 必须与 `payloadHash` 一致，实际 operationId 只写入对应的 core 或 attachment 结果。CLI 的 `core` 保存入库 payload，
 `attachment` 保存只含 `parentRef`、`fileId` 的关联 payload，二者都保存 operation
 id、运行区内 `payloadPath` 和 payload 的 canonical JSON 摘要。`payloadHash` 改变后
 不能继续记录 receipt。

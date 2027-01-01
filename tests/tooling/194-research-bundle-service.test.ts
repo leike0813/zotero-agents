@@ -451,12 +451,17 @@ describe("Research Bundle service", function () {
   });
 
   it("records every created parent, note, and attachment in the group receipt", async function () {
+    let reading = false;
     const effects = createResearchBundleImportEffects({
       resolveLibraryId: () => 1,
       async readExistingTarget({ itemRef }) {
         return { itemRef, revision: "revision", itemType: "journalArticle" };
       },
       async resolveResource() {
+        if (reading) throw new Error("File channel busy");
+        reading = true;
+        await Promise.resolve();
+        reading = false;
         return {
           path: "/managed/source.pdf",
           sizeBytes: 3,
@@ -506,13 +511,24 @@ describe("Research Bundle service", function () {
     });
     paper.attachments.push({
       attachmentId: "attachment-a",
-      source: { kind: "stored_url", url: "https://example.invalid/paper" },
+      source: {
+        kind: "stored_file",
+        main: { resourceRef: { kind: "workflow_resource", id: "paper" } },
+        companions: Array.from({ length: 10 }, (_, index) => ({
+          resourceRef: {
+            kind: "workflow_resource" as const,
+            id: `image-${index}`,
+          },
+          targetRelativePath: `images/${index}.png`,
+        })),
+      },
     });
 
     const result = await importPapers({
       operationId: "complete-receipt",
       papers: [paper],
     });
+    assert.equal(result.outcome, "complete");
 
     assert.deepEqual(
       result.receipts[0].changes.map((change) =>

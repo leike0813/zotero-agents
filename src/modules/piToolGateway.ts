@@ -152,6 +152,7 @@ export type PiGatewayToolDefinition = {
       turnId: string;
       sourceTurnId: string;
       callId: string;
+      argumentDigest: string;
       signal: AbortSignal;
     },
   ): Promise<PiGatewayPreflight>;
@@ -1053,6 +1054,7 @@ export async function freezePiToolGatewayTurn(
         turnId: input.turnId,
         sourceTurnId,
         callId: call.callId,
+        argumentDigest: prepared.argumentDigest,
         signal,
       });
     } catch (error) {

@@ -74,11 +74,13 @@ function mappings(): Mapping[] {
   const graph = (d: string) => schema("client-citation-graph", d);
   const artifact = (d: string) => schema("client-artifact-library-debug", d);
   const reference = (d: string) => schema("client-reference-canonical", d);
-  const context = topic("TopicContextPayload");
-  context.properties = {
-    ...(context.properties as Record<string, unknown>),
-    delivery: { enum: ["inline", "file"] },
-  };
+  const withFileDelivery = (input: Record<string, unknown>) => ({
+    ...input,
+    properties: {
+      ...(input.properties as Record<string, unknown>),
+      delivery: { enum: ["inline", "file"] },
+    },
+  });
   const exportSchema = artifact("ExportPayload");
   const { run_root: _runRoot, ...exportProperties } =
     exportSchema.properties as Record<string, unknown>;
@@ -158,7 +160,7 @@ function mappings(): Mapping[] {
       description:
         "Read Topic context by topicId and view. delivery=file saves owner-managed JSON instead of returning inline content.",
       name: "zotero_topics_get_context",
-      schema: context,
+      schema: withFileDelivery(topic("TopicContextPayload")),
       invoke: (c, p) =>
         c.topics.getContext(
           p as unknown as Parameters<
@@ -392,9 +394,12 @@ function mappings(): Mapping[] {
     {
       capabilityId: "topics.get_review_input",
       description:
-        "Read Topic review material with explicit size bounds and optional paper artifacts.",
+        "Read Topic review material with explicit size bounds and optional paper artifacts. Use delivery=file for large reviews to save owner-managed JSON instead of inline content.",
       name: "zotero_topics_get_review_input",
-      schema: schema("client-workflow-review", "ReviewRequest"),
+      schema: withFileDelivery(
+        schema("client-workflow-review", "ReviewRequest"),
+      ),
+      delivery: "context",
       invoke: (c, p) =>
         c.workflowReview.getInput(
           p as unknown as Parameters<

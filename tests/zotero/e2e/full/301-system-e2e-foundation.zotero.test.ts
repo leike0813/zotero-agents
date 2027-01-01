@@ -22,6 +22,7 @@ let baselineItem: Zotero.Item | undefined;
 let baselineAttachment: Zotero.Item | undefined;
 
 async function materializeCommittedSeed() {
+  if (readDiagnosticsEnv("ZOTERO_WORKFLOW_E2E_MODE") === "live") return;
   if (readDiagnosticsEnv("ZOTERO_E2E_GOLD_ID")) return;
   assert.equal(readDiagnosticsEnv("ZOTERO_E2E_FIXTURE_ID"), "foundation-v1");
   assert.isUndefined(baselineItem, "Suite Baseline must materialize once");

@@ -79,14 +79,27 @@ export function createSynthesisHostExportDeliveryPort(
           return unavailable(request);
         }
         await writeBytes(archivePath, bytes);
-        const descriptor = await registerFile({
+        const file = {
           localPath: archivePath,
           displayName: request.displayName,
           contentType: "application/zip",
           size: bytes.byteLength,
           sha256,
           owner: { capability: request.capability },
-        });
+        };
+        // WF-01 runs its Bridge in another JS realm. Only the descriptor crosses back.
+        const registerInDriver =
+          typeof __env__ !== "undefined" && (__env__ as string) === "test"
+            ? (
+                addon.api as {
+                  workflowTestRegisterExport?: typeof registerHostBridgeExportFile;
+                }
+              ).workflowTestRegisterExport
+            : undefined;
+        const descriptor =
+          registerInDriver && !options.registerFile
+            ? JSON.parse(JSON.stringify(await registerInDriver(file)))
+            : await registerFile(file);
         return rebuildSynthesisHostExportDeliveryResult({
           status: "available",
           capability: request.capability,

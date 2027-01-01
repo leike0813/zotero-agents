@@ -140,6 +140,185 @@ describe("host bridge server phase 1", function () {
       revokeHostBridgeExternalCredential(b.id);
     }
   });
+  it("limits Pi gate calls to local task reads and revokes them on exit", async function () {
+    const { issuePiGateAccess } =
+      await import("../../src/modules/hostBridge/server/piGateAccess");
+    configureHostBridgeServerForTests({
+      token: "master",
+      endpoint: "http://127.0.0.1:26570/bridge/v2",
+    });
+    const gate = await issuePiGateAccess("collection-collector", "pi-one");
+    const env = gate.environment;
+    const call = async (
+      capability: string,
+      path = "/bridge/v2/call",
+      peerHost = "127.0.0.1",
+      scope = env.ZOTERO_BRIDGE_SCOPE,
+    ) =>
+      parseRawHttpResponse(
+        await handleHostBridgeHttpRequestForTests({
+          method: path.includes("/files/") ? "GET" : "POST",
+          path,
+          peerHost,
+          headers: {
+            authorization: "Bearer " + env.ZOTERO_BRIDGE_TOKEN,
+            "x-zotero-bridge-scope": scope,
+          },
+          body: JSON.stringify({ capability, input: {} }),
+        }),
+      ).status;
+    try {
+      assert.notEqual(env.ZOTERO_BRIDGE_TOKEN, "master");
+      assert.notInclude([401, 403], await call("library.get_item_detail"));
+      for (const name of [
+        "literature.ingest",
+        "paper_artifacts.export_filtered",
+        "workflow.submit",
+      ])
+        assert.equal(await call(name), 403);
+      assert.equal(await call("topics.list", "/bridge/v2/files/other"), 403);
+      assert.equal(
+        await call("topics.list", "/bridge/v2/call", "192.0.2.1"),
+        403,
+      );
+      assert.equal(
+        await call("topics.list", "/bridge/v2/call", "127.0.0.1", "{}"),
+        401,
+      );
+      assert.include([401, 403], await call("topics.list", "/mcp"));
+    } finally {
+      gate.revoke();
+    }
+    assert.equal(await call("topics.list"), 401);
+  });
+
+  it("limits deep reading REST calls to the approved action", async function () {
+    const { issuePiGateAccess, allowsPiGateRequest, piGateAccess } =
+      await import("../../src/modules/hostBridge/server/piGateAccess");
+    configureHostBridgeServerForTests({
+      endpoint: "http://127.0.0.1:26570/bridge/v2",
+    });
+    for (const action of [
+      "host-gate bootstrap",
+      "host-gate submit-context-request",
+    ]) {
+      const grant = await issuePiGateAccess(
+        "literature-deep-reading",
+        "pi-reading",
+        action,
+      );
+      try {
+        const headers = {
+          authorization: "Bearer " + grant.environment.ZOTERO_BRIDGE_TOKEN,
+          "x-zotero-bridge-scope": grant.environment.ZOTERO_BRIDGE_SCOPE,
+        };
+        const allows = (capability: string) =>
+          allowsPiGateRequest(piGateAccess(headers)!.calls, {
+            headers,
+            method: "POST",
+            path: "/bridge/v2/call",
+            body: JSON.stringify({ capability }),
+          });
+        assert.isTrue(allows("reference_index.get"));
+        assert.equal(
+          allows("concepts.query"),
+          action === "host-gate submit-context-request",
+        );
+        assert.equal(
+          allows("topics.find_by_paper_ref"),
+          action === "host-gate bootstrap",
+        );
+        assert.isFalse(allows("library.sync_snapshot"));
+      } finally {
+        grant.revoke();
+      }
+    }
+  });
+
+  it("recovers only the Pi task's own export files and operations across gate invocations", async function () {
+    const { issuePiGateAccess } =
+      await import("../../src/modules/hostBridge/server/piGateAccess");
+    const { registerHostBridgeExportFile } =
+      await import("../../src/modules/runtimeFileRegistry");
+    const bundle = await registerHostBridgeExportFile({
+      localPath: path.resolve(
+        "tests/fixtures/workflow-happy-path/contract.json",
+      ),
+    });
+    let exportCount = 0;
+    configureHostBridgeServerForTests({
+      endpoint: "http://127.0.0.1:26570/bridge/v2",
+      resolveSynthesisClient: () =>
+        createSynthesisClientFromPort({
+          async exportFilteredPaperArtifacts(_input, delivery) {
+            assert.equal(delivery?.mode, "remote");
+            exportCount++;
+            return {
+              paper_refs: ["1:ABCDEFGH"],
+              manifest_file: "runtime/payloads/paper-artifacts-manifest.json",
+              diagnostics: [],
+              artifact_statuses: [],
+              delivery: {
+                mode: "bridge-download",
+                bundle: {
+                  ...bundle,
+                  sourceKind: "bridge-export",
+                  contentType: "application/zip",
+                  size: bundle.size!,
+                  sha256: bundle.sha256!,
+                  owner: { capability: "paper_artifacts.export_filtered" },
+                },
+                downloadCommand: "download",
+                unpackHint: "unpack",
+              },
+            };
+          },
+        }),
+    });
+    for (const id of ["pi-export", "other", "pi-export"]) {
+      const gate = await issuePiGateAccess("export-research-bundle", id);
+      try {
+        const headers = {
+          authorization: "Bearer " + gate.environment.ZOTERO_BRIDGE_TOKEN,
+          "x-zotero-bridge-scope": gate.environment.ZOTERO_BRIDGE_SCOPE,
+          "x-zotero-bridge-connection-mode": "remote",
+          "x-zotero-bridge-operation-id": "pi-export-receipt",
+        };
+        if (!exportCount) {
+          const call = parseRawHttpResponse(
+            await handleHostBridgeHttpRequestForTests({
+              method: "POST",
+              path: "/bridge/v2/call",
+              headers,
+              body: JSON.stringify({
+                capability: "paper_artifacts.export_filtered",
+                input: { paper_refs: ["1:ABCDEFGH"] },
+              }),
+            }),
+          );
+          assert.equal(call.status, 200, call.body);
+          assert.equal(exportCount, 1);
+        }
+        for (const resource of [
+          "files/" + bundle.fileId,
+          "operations/pi-export-receipt",
+        ]) {
+          const raw = await handleHostBridgeHttpRequestForTests({
+            method: "GET",
+            path: "/bridge/v2/" + resource,
+            headers,
+          });
+          assert.equal(
+            Number(raw.split(" ")[1]),
+            id === "pi-export" ? 200 : 403,
+          );
+        }
+      } finally {
+        gate.revoke();
+      }
+    }
+  });
+
   it("binds a task credential to its scope across REST and MCP", async function () {
     const scope = {
       kind: "acp-skill-run",

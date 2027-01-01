@@ -304,7 +304,7 @@ function renderOutputContractBody(skill: SkillContract): string {
     "本技能输出一个 `topic_synthesis` JSON 对象，或一个 `topic_synthesis_canceled` JSON 对象。",
     "",
     "- 返回对象必须符合 `assets/output.schema.json`。",
-    "- 完成后读取 `result/final-output.candidate.json`，完整原样返回其 JSON；其中 `base_hashes`（如有）和 topic 字段保持 runtime 写入值。",
+    "- 本机交接使用 `result/final-output.candidate.json`。受管交付使用 gate 返回的 `managed_output` 及其独立清单。两种交付均须保留 runtime 写入的 `base_hashes`（如有）和 topic 字段。",
     "- Host apply 以 `artifact_manifest_path` 指向的 manifest 中 `final_output_candidate` 为保存输入。",
     "- 运行器负责把通过校验的结果接受为 `result/result.json`。",
   ].join("\n");
@@ -552,7 +552,7 @@ function runnerJson(skill: SkillContract): Record<string, unknown> {
     entrypoint: {
       prompts: {
         common:
-          "执行生成的 topic synthesis split skill。必须先阅读 SKILL.md，并按 scripts/gate.py 返回的 gate JSON 执行。最终回复使用 ACP final branch：包含 `__SKILL_DONE__: true`，并附加一个符合 assets/output.schema.json 的业务 JSON 对象；output schema 本身不包含 `__SKILL_DONE__`。",
+          "执行生成的 topic synthesis split skill。必须先阅读 SKILL.md，并按 scripts/gate.py 返回的 gate JSON 执行。受管工作流使用 completed gate 的 managed_output 交付。要求 ACP final branch 时附带 `__SKILL_DONE__: true`。业务 JSON 对象必须符合 assets/output.schema.json，output schema 本身不包含 `__SKILL_DONE__`。",
       },
     },
   };

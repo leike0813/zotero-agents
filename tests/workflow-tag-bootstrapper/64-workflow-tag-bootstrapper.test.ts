@@ -191,7 +191,6 @@ describe("workflow: tag-bootstrapper", function () {
     assert.include(skill, "references/tag_standard.md");
     assert.include(skill, "zotero-bridge-cli");
     assert.include(skill, "synthesis index library get");
-    assert.include(skill, "data.data.pagination.<section>");
     assert.include(skill, "hasMore");
     assert.include(skill, "Zotero DB/storage");
     assert.include(skill, "scripts/normalize_output.py");

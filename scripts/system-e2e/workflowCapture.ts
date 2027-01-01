@@ -5,11 +5,13 @@ import { readFixtureRegistry } from "./fixture";
 const PROFILE_LOCK_FILES = ["parent.lock", ".parentlock", "lock"];
 
 type ContinueCaptureState = {
+  route?: string;
   status?: string;
   fixtureAdmitted?: boolean;
 };
 
 type ContinueCheckpoint = {
+  parentKeys?: unknown;
   completed?: unknown;
   nextStep?: unknown;
 };
@@ -61,6 +63,9 @@ export async function stageWorkflowCapture(args: {
     return target;
   }
   if (mode !== "live") throw new Error("workflow_capture_mode_invalid");
+  const route = args.env.ZOTERO_WORKFLOW_E2E_ROUTE || "acp";
+  if (route !== "acp" && route !== "pi")
+    throw new Error("workflow_capture_route_invalid");
   if (
     args.env.ZOTERO_E2E_GOLD_DATA_DIR ||
     args.env.ZOTERO_E2E_GOLD_PROFILE_DIR ||
@@ -74,12 +79,14 @@ export async function stageWorkflowCapture(args: {
   ).trim();
   if (continueFrom) {
     return stageWorkflowContinuation({
+      route,
       testRoot: args.testRoot,
       priorRoot: continueFrom,
     });
   }
   const source = args.env.ZOTERO_WORKFLOW_E2E_SOURCE;
   if (!source) throw new Error("workflow_capture_source_missing");
+  await rejectOfflineFixture(source);
   await readFile(path.join(source, "source.json"), "utf8");
   const target = path.join(path.resolve(args.testRoot), "data", "workflow-e2e");
   const relative = path.relative(path.resolve(source), target);
@@ -100,6 +107,7 @@ export async function stageWorkflowCapture(args: {
 }
 
 async function stageWorkflowContinuation(args: {
+  route: "acp" | "pi";
   testRoot: string;
   priorRoot: string;
 }) {
@@ -116,6 +124,8 @@ async function stageWorkflowContinuation(args: {
   ) {
     throw new Error("workflow_capture_continue_state_invalid");
   }
+  if (captureState.route !== args.route)
+    throw new Error("workflow_capture_route_mismatch");
   const checkpoint = await readJson(path.join(priorRoot, "checkpoint.json"));
   const checkpointDocument = checkpoint as ContinueCheckpoint;
   const completed = checkpointDocument?.completed;
@@ -127,6 +137,14 @@ async function stageWorkflowContinuation(args: {
   ) {
     throw new Error("workflow_capture_continue_checkpoint_invalid");
   }
+  const { parentKeys } = checkpointDocument;
+  if (
+    !Array.isArray(parentKeys) ||
+    !parentKeys.length ||
+    parentKeys.some((key) => typeof key !== "string" || !key.trim()) ||
+    new Set(parentKeys).size !== parentKeys.length
+  )
+    throw new Error("workflow_capture_continue_inventory_invalid");
   const importDocument = await readJson(path.join(priorRoot, "import.json"));
   if (!isValidImportDocument(importDocument)) {
     throw new Error("workflow_capture_continue_import_invalid");
@@ -136,6 +154,7 @@ async function stageWorkflowContinuation(args: {
   if (!(await isDirectory(dataSource)) || !(await isDirectory(profileSource))) {
     throw new Error("workflow_capture_continue_snapshot_missing");
   }
+  await rejectOfflineFixture(path.join(dataSource, "workflow-e2e"));
   const dataTarget = path.join(testRoot, "data");
   const profileTarget = path.join(testRoot, "profile");
   await cp(dataSource, dataTarget, { recursive: true, force: true });
@@ -151,13 +170,28 @@ async function stageWorkflowContinuation(args: {
   await writeFile(
     path.join(metadataDirectory, "continuation.json"),
     `${JSON.stringify(
-      { priorEvidenceRoot: priorRoot, imported: importDocument, completed },
+      {
+        priorEvidenceRoot: priorRoot,
+        imported: importDocument,
+        completed,
+        parentKeys,
+      },
       null,
       2,
     )}\n`,
     "utf8",
   );
   return metadataDirectory;
+}
+
+async function rejectOfflineFixture(source: string) {
+  try {
+    await stat(path.join(source, "fixture.json"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  throw new Error("workflow_capture_offline_fixture");
 }
 
 async function readJson(filePath: string): Promise<unknown> {

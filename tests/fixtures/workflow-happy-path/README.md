@@ -4,8 +4,15 @@
 Zotero workflow engine, Host APIs, apply hooks, and current-source Rust sidecar.
 The public workflow boundary is separate from the ACP fault scenarios.
 
-All 20 non-debug workflows have reviewed successful live evidence. The admitted
-contract covers terminal execution and apply, managed-note ownership, readable
+The v2 contract records the sorted managed Skill IDs observed per workflow
+in independent OpenCode and built-in Pi captures on isolated copies of the
+same real library. An empty array means no managed Skill Run. Both routes
+covered all 20 workflows. Pi bundle import was verified on a separate
+continuation. Only OpenCode finished all 20 on one chain.
+
+Offline replay compares every workflow's Skill IDs with that mapping.
+The counts under `offline` describe only the synthetic scenario. The
+business checks cover terminal execution and apply, managed-note ownership, readable
 attachments and image companions, product assets, collection membership,
 metadata identity, ingestion, planned-topic materialization, and a topic's
 fresh → stale → fresh transition. Bundle import creates independent parents;

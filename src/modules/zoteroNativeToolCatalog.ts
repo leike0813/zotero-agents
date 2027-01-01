@@ -155,7 +155,9 @@ function readDefinition(
         const result = await read(value as JsonObject, signal);
         return {
           status: "completed",
-          effectCertainty: writes ? "confirmed_complete" : "not_applicable",
+          effectCertainty: effects.some((effect) => effect !== "bounded-read")
+            ? "confirmed_complete"
+            : "not_applicable",
           value: result,
         };
       } catch (error) {
@@ -1772,6 +1774,7 @@ async function finalizeMutation(
   project: (result: JsonObject) => JsonValue,
   context: PiZoteroMutationContext,
   dependencies: PiZoteroMutationDependencies,
+  argumentDigest: string,
 ): Promise<PiGatewayExecution> {
   const settled = "receipt" in result;
   let domainReceiptRef: string | undefined;
@@ -1811,6 +1814,7 @@ async function finalizeMutation(
           receipt: {
             operation: result.receipt.operation,
             operationId: result.receipt.operationId,
+            argumentDigest,
           },
         }
       : {}),
@@ -1914,6 +1918,7 @@ async function runMutationPreflight(
       spec.projectResult,
       mutationContext,
       dependencies,
+      context.argumentDigest,
     );
   };
   let cleanupPending = false;

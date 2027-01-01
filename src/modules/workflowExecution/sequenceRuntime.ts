@@ -660,8 +660,16 @@ async function applyHandoffBindings(args: {
     if (typeof value === "undefined") {
       continue;
     }
+    const acpBundle =
+      args.backendType === ACP_BACKEND_TYPE &&
+      binding.kind === "file" &&
+      sourceOutput?.result.status === "succeeded" &&
+      sourceOutput.result.workflowExecutionRef
+        ? normalizeString(sourceOutput.result.bundleDir)
+        : undefined;
     if (
-      args.backendType === BUILTIN_PI_BACKEND_TYPE &&
+      (args.backendType === BUILTIN_PI_BACKEND_TYPE ||
+        acpBundle !== undefined) &&
       sourceOutput &&
       (binding.kind === "file" ||
         (target.scope === "input" &&
@@ -673,7 +681,7 @@ async function applyHandoffBindings(args: {
       if (!path && !required) continue;
       value = (
         await resolveRuntimePathIdentity({
-          root: resolveResultWorkspaceDir(sourceOutput.result),
+          root: acpBundle ?? resolveResultWorkspaceDir(sourceOutput.result),
           path: path.replace(/^\.\//, ""),
         })
       ).path;

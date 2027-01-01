@@ -1715,15 +1715,15 @@ function failClosedMutationTags(
   }
 }
 
-function canonicalCreatorsFromRaw(raw: unknown): CreatorDto[] {
+function canonicalCreatorsFromRaw(raw: unknown, limit: number): CreatorDto[] {
   if (!Array.isArray(raw)) throw canonicalReadFailure("item");
-  if (raw.length > 100) {
+  if (raw.length > limit) {
     throw capabilityError(
       "resource_limited",
       "item creators exceed the limit",
       {
         resource: "entries",
-        limit: 100,
+        limit,
         observed: raw.length,
       },
     );
@@ -1770,7 +1770,7 @@ function canonicalCreators(item: Zotero.Item): CreatorDto[] {
   } catch {
     throw canonicalReadFailure("item");
   }
-  return canonicalCreatorsFromRaw(raw);
+  return canonicalCreatorsFromRaw(raw, 1_000);
 }
 
 function canonicalCollectionRefs(item: Zotero.Item) {
@@ -2564,7 +2564,7 @@ function serializeMetadataItem(item: unknown): PortableRegularItemDto {
     schema: "zotero-agents.portable-regular-item.v1",
     itemType,
     fields,
-    creators: canonicalCreatorsFromRaw(rawCreators ?? []),
+    creators: canonicalCreatorsFromRaw(rawCreators ?? [], 100),
     tags: [],
   };
 }

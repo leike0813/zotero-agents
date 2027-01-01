@@ -1,6 +1,7 @@
 import type { JobRecord, JobState } from "../jobQueue/manager";
 import {
   ACP_BACKEND_TYPE,
+  BUILTIN_PI_BACKEND_TYPE,
   DEFAULT_BACKEND_TYPE,
   PASS_THROUGH_BACKEND_TYPE,
   SKILLRUNNER_SEQUENCE_REQUEST_KIND,
@@ -556,6 +557,11 @@ function parsePersistedTaskRecord(raw: unknown): WorkflowTaskRecord | null {
     submitStartedAt: String(raw.submitStartedAt || "").trim() || undefined,
     submitTimeoutAt: String(raw.submitTimeoutAt || "").trim() || undefined,
     submitError: String(raw.submitError || "").trim() || undefined,
+    ...(raw.applyState === "failed" && {
+      applyState: "failed" as const,
+      applyError: String(raw.applyError || "").trim() || undefined,
+      backendStatus: String(raw.backendStatus || "").trim() || undefined,
+    }),
     error: String(raw.error || "").trim() || undefined,
     createdAt,
     updatedAt,
@@ -590,7 +596,10 @@ function isFinishedState(state: JobState) {
   return isTerminal(state);
 }
 
-export function recordWorkflowTaskUpdate(job: JobRecord) {
+export function recordWorkflowTaskUpdate(
+  job: JobRecord,
+  applyFailure?: string,
+) {
   if (!isProjectableWorkflowJob(job)) {
     return null;
   }
@@ -621,6 +630,13 @@ export function recordWorkflowTaskUpdate(job: JobRecord) {
       });
     }
     return projection || record;
+  }
+  if (applyFailure && record.backendType === PASS_THROUGH_BACKEND_TYPE) {
+    record.backendStatus = job.state;
+    record.mainStatus = record.state = "failed";
+    record.applyState = "failed";
+    record.error = record.applyError = applyFailure;
+    record.updatedAt = new Date().toISOString();
   }
   setTaskRecord(record.id, record);
   emitTasksChanged({
@@ -844,6 +860,10 @@ export function updateWorkflowTaskStateByRequest(args: {
       ...record,
       state: nextState,
       mainStatus: nextState,
+      ...(backendType === BUILTIN_PI_BACKEND_TYPE && {
+        canReply: nextState === "waiting_user",
+        canCancelBackendRun: !isTerminal(nextState),
+      }),
       backendStatus: args.backendStatus || record.backendStatus,
       error: nextError,
       updatedAt: nextUpdatedAt,

@@ -3,6 +3,10 @@ import { readRuntimeTextFileStrict } from "./runtimePersistence";
 import { validateAcpSkillFinalPayload } from "./acp/skillRun/acpSkillOutputValidator";
 import { writeAcpSkillRunnerResultEnvelope } from "./acp/skillRun/acpSkillOutputConvergence";
 import type { PreparedSkillRun } from "./skillRunPreparation";
+import {
+  collectOutputArtifactFields,
+  workspaceManifestCopy,
+} from "./workflowExecution/artifactManifest";
 
 // Backend-neutral Skill Run finalizer (issue #21 resolution). It is the single
 // trust seam for output Schema validation, result ownership and the sanitized
@@ -76,6 +80,7 @@ export type SkillRunResponseEnvelope = {
 };
 
 export type SkillRunSubmissionValidation = {
+  manifestCopies?: ReadonlyMap<string, string>;
   ok: boolean;
   artifactFailure?: string;
   resultJson?: Record<string, unknown>;
@@ -92,6 +97,7 @@ export type SkillRunFinalizationResult =
       workspaceDir: string;
       resultDigest: string;
       artifacts: string[];
+      manifestCopies?: ReadonlyMap<string, string>;
       responseJson: SkillRunResponseEnvelope;
       schemaPath?: string;
     }
@@ -129,6 +135,7 @@ async function digestOf(value: unknown): Promise<string> {
 // payload before its own sealing while sharing the exact ACP output contract,
 // so validation rules and stable codes keep one source of truth.
 export async function validateSkillRunSubmission(args: {
+  allowAbsolutePaths?: boolean;
   payload: unknown;
   runnerJson?: Record<string, unknown>;
   primarySkillDir?: string;
@@ -157,15 +164,31 @@ export async function validateSkillRunSubmission(args: {
     };
   }
   const resolveFile = args.resolveArtifactFile;
+  const workspaceDir = prepared?.workspace.workspaceDir || args.workspaceDir;
+  const outputSchema = frozenSchema?.document ?? args.outputSchema;
+  const copies = new Map<string, string>();
+  const localManifests =
+    args.allowAbsolutePaths === false && resolveFile && workspaceDir
+      ? collectOutputArtifactFields(outputSchema).map(
+          (field) => field.managedManifestPath,
+        )
+      : [];
   const validation = await validateAcpSkillFinalPayload({
+    allowAbsolutePaths: args.allowAbsolutePaths,
     payload: args.payload,
     runnerJson: prepared?.runnerJson || args.runnerJson || {},
     primarySkillDir: prepared?.primarySkillDir || args.primarySkillDir || "",
-    workspaceDir: prepared?.workspace.workspaceDir || args.workspaceDir,
-    outputSchema: frozenSchema?.document ?? args.outputSchema,
+    workspaceDir,
+    outputSchema,
     outputSchemaPath: frozenSchema?.path ?? args.outputSchemaPath,
     readArtifactText: resolveFile
-      ? async (path) => readRuntimeTextFileStrict(await resolveFile(path))
+      ? async (path) => {
+          const text = await readRuntimeTextFileStrict(await resolveFile(path));
+          if (!workspaceDir || !localManifests.includes(path)) return text;
+          const copy = workspaceManifestCopy(text, workspaceDir);
+          copies.set(path, copy);
+          return copy;
+        }
       : args.readArtifactText,
   });
   const artifactRefs = sanitizeArtifactRefs(validation.artifactPaths || []);
@@ -197,6 +220,7 @@ export async function validateSkillRunSubmission(args: {
   return {
     ok: true,
     resultJson: { ...validation.resultJson },
+    ...(copies.size ? { manifestCopies: copies } : {}),
     errors: [],
     ...(validation.schemaPath ? { schemaPath: validation.schemaPath } : {}),
     artifactRefs,
@@ -246,6 +270,7 @@ export function buildSkillRunResponseEnvelope(args: {
 }
 
 export async function finalizeSkillRun(args: {
+  allowAbsolutePaths?: boolean;
   prepared: PreparedSkillRun;
   payload: unknown;
   backend: { id: string; type: string };
@@ -256,6 +281,7 @@ export async function finalizeSkillRun(args: {
 }): Promise<SkillRunFinalizationResult> {
   const { prepared } = args;
   const validation = await validateSkillRunSubmission({
+    allowAbsolutePaths: args.allowAbsolutePaths,
     payload: args.payload,
     prepared,
     resolveArtifactFile: args.resolveArtifactFile,
@@ -282,6 +308,9 @@ export async function finalizeSkillRun(args: {
     workspaceDir: prepared.workspace.workspaceDir,
     resultDigest,
     artifacts: validation.artifactRefs,
+    ...(validation.manifestCopies
+      ? { manifestCopies: validation.manifestCopies }
+      : {}),
     ...(validation.schemaPath ? { schemaPath: validation.schemaPath } : {}),
     responseJson: buildSkillRunResponseEnvelope({
       status: "succeeded",

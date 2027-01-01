@@ -15,7 +15,7 @@ description: Search literature, curate metadata, and ingest papers with public o
 
 ## 输入
 
-从运行器工作区的 `runtime/input.json` 读取输入，不从对话记忆重建参数。
+托管任务先用分配的 `executionRef` 调用 `workflow_execution_acquire`，从返回的 `parameter` 读取输入。独立运行器从工作区的 `runtime/input.json` 读取。缺少参数时报告输入问题，不扫描运行器内部文件或从对话记忆重建参数。
 
 - `query`：字符串，默认 `""`。可以是研究问题、主题、知识空白、种子论文、精确标题或标识符。仅含空白字符视为空。
 - `searchMode`：`auto`、`guided`、`topic_expansion`、`paper_seed_expansion` 或 `targeted_ingest`，默认 `auto`。
@@ -447,7 +447,15 @@ report 缺失或畸形只影响对应 candidate。已有合法 payload 仍由主
 
 **目的：** 由主代理将已检查的单篇 payload 串行提交给 Zotero Host，并以 Host terminal response 决定结果。
 
-对每篇就绪 payload：
+**内置 Pi 路线**按以下流程串行处理每篇就绪论文。操作身份由 Host 在执行前分配，不能由代理填写。
+
+1. 将实际传给 `zotero_literature_ingest` 的完整参数对象单独保存为 JSON。分类使用 `collectionRef: {libraryId, key}`，将研究草稿里的分类字符串转换后再冻结。不要把工具名、外层包装、operationId 或研究报告写入参数。
+2. 执行 `scripts/ingest_gate.py --run-root . --action prepare --pi --kind core --candidate <candidateId> --payload <参数文件>`。核对返回的候选和路径。直接将输出的 `toolArguments` 对象作为下一次原生工具调用的全部参数，逐字段保留可选项（包括 `attachLandingUrlOnMissingPdf`）、布尔值、摘要和 URL。若回显截断，重读冻结文件。只调用一次，等待审批和返回。
+3. 把返回的业务对象原样写入 init 分配的 coreReceiptPath。保留顶层 `outcome`、`receiptId`、`result` 和 `receipt`，包括 `receipt.operationId` 与 `receipt.argumentDigest`。执行 `record-core`，脚本核对参数摘要后才记录 Host 操作 ID。
+4. 如需独立导入附件，在阶段 55 用同样的 `--pi` 流程和独立文件冻结 `zotero_attachment_import` 的完整参数，包括 `placement: {kind: "child", parentRef}` 和 `fileId`。使用 `--kind attachment`、attachmentReceiptPath 和 `record-attachment`，分别核对父条目、PDF 和独立操作身份。
+5. 恢复时读取已冻结的参数和原始回执。回执缺失、身份或摘要冲突、工具效果未知时保留证据，用 `--action cancel --reason execution_blocked` 停止。不得改写 gate 状态、手工补造回执、换 ID 重试或转用 CLI 重复写入。
+
+**客户端预分配操作 ID 的路线**对每篇就绪 payload：
 
 1. 主代理为当前 candidate 分配一个稳定且不与其它论文复用的 operation id，
    在提交前把它与 candidate、payload path 关联；
@@ -518,15 +526,15 @@ result schema 当作最外层 stdout schema，也不要从旧示例读取顶层
 6. 登录等待以 Host 的 authDeadline 为准，观察不续期。`closed`、`timed_out`、`released` 或 `profile_signed_out` 结束该次获取；本批不再次自动弹登录窗口。保留 core 成果，继续无需认证的论文。用户以后主动重试形成新的任务授权。
 7. 回到匹配详情页，选择明确 PDF 下载目标；CAJ-only 记 `unsupported_format`，保留缺全文，不转换格式或取另一个版本。使用 pageRef、revision、targetRef 和稳定 idempotencyKey 调用 `acquisition download`；响应丢失时以相同输入重试。`stale_target` 只允许重新观察、重新核对身份后刷新目标重试一次；再次失效即记录该篇失败。刷新目标必须用新 idempotencyKey，不能给旧 key 换输入。
 8. 用 `acquisition get-download` 观察终态。`ready` 只证明 Host 验证了 PDF，可用文件引用只供本机附件导入；检查 contentType、readable、identityMatched 和非零 size/pages。HTML、不可读文件、身份不匹配、资源超限或网络失败分别记录，不报告 attached。请求取消用 `acquisition cancel-download`；取消完成不删除此前附件。
-9. 对 ready 文件分配独立且稳定的 attachment operationId，保存目标 itemRef、fileId 与 payload 关联。执行 `mutation item attach-file --item <libraryId:key> --file-id <fileId> --content-type application/pdf --operation-id <attachment-operation-id>`，按实际命令 schema 补 metadata；一次只有一个附件 mutation。下载文件不走远程 `file download`，不进入 Agent 工作区。
+9. 对 ready 文件保存目标 itemRef、fileId 与 payload 关联。Pi 使用阶段 50 的原生附件流程。CLI 分配独立且稳定的 attachment operationId，执行 `mutation item attach-file --item <libraryId:key> --file-id <fileId> --content-type application/pdf --operation-id <attachment-operation-id>`，按实际命令 schema 补 metadata；一次只有一个附件 mutation。下载文件不走远程 `file download`，不进入 Agent 工作区。
 10. 保存附件原始 receipt，只有 canonical `committed`／`unchanged` 且明确确认同一 parentRef 的 PDF attachmentRef 时，才报告 `attached`。审批拒绝、失败或不确定保持独立 attachment 状态；unknown／repair_required 先用 `mutation get-operation` 读取 canonical 证据，不新建 operationId 盲目重放。需要用户处理的致命写入失败沿用阶段 50 的 canceled 规则，保留已完成论文。
 11. 在附件调用和必要证据观察结束后，用 `acquisition release` 释放 session。任务终态也会清理页面、下载及临时文件；持久机构配置保留。Agent 没有退出登录、换账号或删配置的能力，用户可在 Zotero 偏好设置主动退出。
 
 对每篇论文保存独立 core、acquisition 和 attachment 事实。使用运行器已有 Python 执行 `scripts/ingest_gate.py`，所有动作加 `--run-root <当前工作区>`：
 
 - 批准范围确定后执行 `--action init --payload <approved-candidates.json>`。候选包含 candidateId、title、candidatePath 和已有的研究状态；payload 可在该篇研究完成后准备。
-- 每次 mutation 前先执行 `--action prepare --kind core|attachment --candidate <candidateId> --operation-id <operationId> --payload <工作区内相对路径>`，固定 candidate、操作及 payload 摘要。core 使用实际单篇入库 JSON；attachment 的关联 JSON 只含 `parentRef` 和 `fileId`。保留原 payload，不能在提交后更改。
-- 将 Host 原始 stdout 写入 init 返回的 coreReceiptPath／attachmentReceiptPath，再执行 `--action record-core|record-attachment --candidate <candidateId> --receipt <该路径>`。相同回执可重复记录，冲突回执必须先调查；成功回执的 operationId 必须匹配 prepare。
+- Pi 按阶段 50 使用 `--pi` 冻结完整工具参数。CLI 每次 mutation 前执行 `--action prepare --kind core|attachment --candidate <candidateId> --operation-id <operationId> --payload <工作区内相对路径>`，固定 candidate、操作及 payload 摘要。CLI core 使用实际单篇入库 JSON；attachment 的关联 JSON 只含 `parentRef` 和 `fileId`。保留原 payload，不能在提交后更改。
+- 将 Pi 原生结果或 CLI 原始 stdout 写入 init 返回的 coreReceiptPath／attachmentReceiptPath，再执行 `--action record-core|record-attachment --candidate <candidateId> --receipt <该路径>`。相同回执可重复记录，冲突回执必须先调查。Pi 比对原生参数摘要，CLI 比对预登记的 operationId。
 - 将下载终态写成仅有 `status`、`reason` 的 JSON，执行 `--action record-acquisition --candidate <candidateId> --payload <文件>`。ready 不能推导 attached。
 - 已有 PDF 或附件提交后，保存当前 Host 附件读取结果到 pdfEvidencePath，执行 `--action record-existing-pdf --candidate <candidateId> --payload <该路径>`。记录必须确认同一 parent 下的本机可用 PDF；失败读取不作为成功证据。
 - 所有下载和 mutation 收敛后执行 `--action finalize`；取消用 `--action cancel --reason user_cancelled|host_unavailable|approval_denied|execution_blocked`。将 stdout 作为最终业务 JSON；脚本保存 `result/search-ledger.json`，保留部分成功。终态后不再追加事实。

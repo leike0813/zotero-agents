@@ -1904,27 +1904,51 @@ describe("host bridge capability calls", function () {
     });
     assert.equal(changed.json.error.code, "invalid_host_bridge_cursor");
 
-    const review = await callBridgeCapability({
-      token,
-      capability: "topics.get_review_input",
-      input: { topicId: "topic:1" },
-    });
-    const file = review.json.result.data.delivery.file;
-    assert.match(file.fileId, /^file-/);
-    assert.notProperty(file, "localPath");
-    const downloaded = await handleHostBridgeHttpRequestForTests({
-      method: "GET",
-      path: `/bridge/v2/files/${file.fileId}`,
-      headers: { authorization: `Bearer ${token}` },
-    });
-    const body = downloaded.slice(downloaded.indexOf("\r\n\r\n") + 4);
-    const bytes = Buffer.from(body, "utf8");
-    assert.include(body, '"topic_id": "topic:1"');
-    assert.strictEqual(bytes.byteLength, file.size);
-    assert.strictEqual(
-      `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
-      file.sha256,
-    );
+    const { issueHostBridgeTaskCredential, revokeHostBridgeTaskCredential } =
+      await import("../../src/modules/hostBridge/server/hostBridgeAuth");
+    const scope = {
+      kind: "acp-skill-run",
+      requestId: "read-review",
+      runId: "read-review",
+    };
+    const task = await issueHostBridgeTaskCredential(scope, "", token);
+    try {
+      const review = await callBridgeCapability({
+        token: task,
+        scope,
+        capability: "topics.get_review_input",
+        input: { topicId: "topic:1" },
+      });
+      assert.equal(review.status, 200, review.body);
+      const file = review.json.result.data.delivery.file;
+      assert.match(file.fileId, /^file-/);
+      assert.notProperty(file, "localPath");
+      const download = (headers: Record<string, string>) =>
+        handleHostBridgeHttpRequestForTests({
+          method: "GET",
+          path: `/bridge/v2/files/${file.fileId}`,
+          headers,
+        });
+      const downloaded = await download({
+        authorization: `Bearer ${task}`,
+        "x-zotero-bridge-scope": JSON.stringify(scope),
+      });
+      assert.match(downloaded, /^HTTP\/1\.1 200/);
+      assert.match(
+        await download({ authorization: `Bearer ${token}` }),
+        /^HTTP\/1\.1 403/,
+      );
+      const body = downloaded.slice(downloaded.indexOf("\r\n\r\n") + 4);
+      const bytes = Buffer.from(body, "utf8");
+      assert.include(body, '"topic_id": "topic:1"');
+      assert.strictEqual(bytes.byteLength, file.size);
+      assert.strictEqual(
+        `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+        file.sha256,
+      );
+    } finally {
+      await revokeHostBridgeTaskCredential(task);
+    }
   });
 
   it("reports canonical resolve-resolver input contract errors", async function () {

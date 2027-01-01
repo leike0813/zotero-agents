@@ -17,7 +17,9 @@ Topic 的临时论文列表。
 
 ## 必需工具与输入
 
-必须能使用工作区注入的 `zotero-bridge`。先读取 `zotero-bridge-cli` wrapper Skill 的
+优先使用当前运行环境提供的 MCP 或内置 Zotero 工具。按实际工具 schema 读取规划上下文和摘要。
+只有所需工具未提供且工作区明确注入 CLI 时才使用以下命令。权限拒绝、超时或结果截断时保留诊断，
+不能换通道重试来绕过限制。使用 CLI 前先读取 `zotero-bridge-cli` wrapper Skill 的
 command catalog 和本次选择的命令卡。静态命令卡与 live descriptor 不一致时，停止并报告
 release identity 漂移。
 
@@ -67,16 +69,16 @@ python scripts/topic_planner.py validate --context CONTEXT_JSON --coverage COVER
 ## 阶段 0：读取完整 planning context
 
 1. 创建 run workspace 下的 `runtime/` 与 `result/` 目录。
-2. 运行：
+2. 内置 Agent 调用 `zotero_topics_get_planning_context`，传入 `{}`，使用返回的 `artifact` 所指文件作为 CONTEXT_JSON。若 MCP 提供 `topics.get_planning_context`，按其 schema 请求完整文件。仅 CLI 路线执行：
 
    ```text
    <zotero-bridge> synthesis topic get-planning-context --query '{"outputPath":"runtime/topic-planning-context.json","overwrite":true}'
    ```
 
-3. 本地 delivery 直接读取指定文件。远程 profile 返回 `delivery.mode=bridge-download` 时，
+3. 本地 delivery 直接读取指定文件。远程 CLI profile 返回 `delivery.mode=bridge-download` 时，
    严格执行返回的 `downloadCommand` 和 `unpackHint`，再读取 bundle 内 JSON。
 4. 运行 `summarize`。保留其 library hash、graph hash、paper batches 和 Topic 生命周期摘要。
-5. context 声明 truncated 时，不能据此做全库计划；改用 outputPath 获取完整 snapshot。
+5. context 声明 truncated 时，不能据此做全库计划。按所选工具的文件交付方式获取完整 snapshot，仍不完整则停止规划。
 
 失败处理：
 
@@ -103,7 +105,7 @@ python scripts/topic_planner.py validate --context CONTEXT_JSON --coverage COVER
 只处理 `uncovered` 和 `indeterminate`，优先处理可能形成稳定 topic cluster 的批次。
 
 1. 从 context 的 paper row 读取 `paper_ref`；若 row 同时提供 digest reference，也一并保留。
-2. 按命令卡以 `paper_ref`（以及可用的 digest reference）运行 `synthesis artifact resolve-topic-digest`。
+2. 以 `paper_ref`（以及可用的 digest reference）调用内置 `zotero_paper_artifacts_resolve_topic_digest` 或 MCP `paper_artifacts.resolve_topic_digest`。仅 CLI 路线按命令卡运行 `synthesis artifact resolve-topic-digest`。
 3. 每篇 digest 只用于确认主题归属、边界和命名；不做跨论文内容综合。
 4. 更新 coverage entry。仍无足够证据时保留 `indeterminate`，不要强行归类。
 5. 没有 digest 或 digest 不可读属于证据不足，不无限重试。
@@ -166,9 +168,14 @@ relation target 必须是本次 action 后存在的节点或 context 中已有�
 ```
 
 执行 `validate` 完成覆盖、CAS 和领域检查；最终结构还必须通过与生产协议同源的
-`assets/output.schema.json`。只使用领域检查成功时输出的规范化对象作为最终业务 JSON。最终 ACP final
-branch 必须包含 `__SKILL_DONE__: true`，并附带该业务对象；output schema 本身不含
-`__SKILL_DONE__`。
+`assets/output.schema.json`。只使用领域检查成功时输出的规范化对象作为最终业务 JSON。
+
+使用 `workflow_execution_submit_result` 时，保留 `runtime/topic-coverage.json` 文件及业务对象中的相对路径。
+Pi 直接提交业务对象，由 Host 收集覆盖文件。ACP 按 acquire 指定的清单和结果位置组装 ZIP，
+将覆盖文件放在包根下的 `runtime/topic-coverage.json`，上传后提交 `managed_file`。
+`namespace` 属于包清单，业务对象只包含输出 Schema 声明的字段。
+
+直接通过 assistant 交付时，最终 ACP final branch 必须包含 `__SKILL_DONE__: true`，并附带该业务对象。
 
 空变更合法：保留两个 hash，使用空 actions/proposals。宿主会返回 `no_change`。
 

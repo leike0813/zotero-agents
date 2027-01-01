@@ -2031,6 +2031,7 @@ export function openAssignedWorkflowExecution(
         outputSchema: prepared.definitionBinding.outputSchema,
         expectedArtifacts: prepared.definitionBinding.expectedArtifacts,
         resultJsonPath: prepared.resultJsonPath,
+        expectedBundleManifestPath: contract.expectedBundleManifestPath,
         namespace: prepared.namespace,
         fileChannel: contract.fileChannel,
       };

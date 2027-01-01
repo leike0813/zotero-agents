@@ -112,14 +112,32 @@ def payload_hash(run_root: Path, payload_path: str) -> str:
 
 
 def validate_prepared(
-    candidate: dict, kind: str, operation_id: str, run_root: Path
+    state: dict, candidate: dict, kind: str, operation_id: str, run_root: Path, receipt: dict
 ) -> dict:
     prepared = (candidate.get("prepared") or {}).get(kind)
     if not isinstance(prepared, dict):
         raise ContractError(
             "missing_prepare", f"No prepared {kind} binding exists for this candidate"
         )
-    if prepared.get("operationId") != operation_id:
+    if prepared.get("identitySource") == "pi":
+        block = receipt.get("receipt")
+        if (
+            not isinstance(block, dict)
+            or not isinstance(receipt.get("receiptId"), str)
+            or not receipt["receiptId"].strip()
+            or block.get("operationId") != operation_id
+            or "operationId" in prepared
+            or block.get("argumentDigest") != prepared["payloadHash"]
+        ):
+            raise ContractError(
+                "argument_digest_mismatch",
+                "Check the original Pi receipt against the frozen tool arguments",
+            )
+        for other in state["candidates"].values():
+            for action in ("core", "attachment"):
+                if (other.get(action) or {}).get("operationId") == operation_id:
+                    raise ContractError("operation_identity_reused", "Operation already recorded")
+    elif prepared.get("operationId") != operation_id:
         raise ContractError(
             "operation_id_mismatch",
             "Receipt operation id does not match the prepared mutation",
@@ -723,7 +741,7 @@ def action_record_core(
     reject_receipt_reuse(state, digest, candidate_id)
     fact = derive_core_fact(receipt)
     if fact["status"] in {"created", "existing"}:
-        validate_prepared(candidate, "core", fact["operationId"], run_root)
+        validate_prepared(state, candidate, "core", fact["operationId"], run_root, receipt)
     if isinstance(fact.get("itemRef"), dict):
         reject_item_reuse(state, fact["itemRef"], candidate_id)
     core_fact = {
@@ -801,7 +819,7 @@ def action_record_attachment(
     fact = derive_attachment_fact(receipt, core["itemRef"])
     if fact["status"] == "attached":
         prepared = validate_prepared(
-            candidate, "attachment", fact["operationId"], run_root
+            state, candidate, "attachment", fact["operationId"], run_root, receipt
         )
         if prepared.get("parentRef") != core["itemRef"]:
             raise ContractError(
@@ -838,24 +856,35 @@ def action_prepare(
     candidate_id: str,
     operation_id: str,
     payload_arg: str,
+    pi: bool = False,
 ) -> dict:
     ensure_running(state)
     candidate = require_candidate(state, candidate_id)
     if kind not in {"core", "attachment"}:
         raise ContractError("invalid_prepare", "Prepare kind must be core or attachment")
     operation_id = str(operation_id or "").strip()
-    if not operation_id or len(operation_id) > 128:
+    if pi and operation_id:
+        raise ContractError("invalid_prepare", "Pi assigns the operation id")
+    if not pi and (not operation_id or len(operation_id) > 128):
         raise ContractError("invalid_prepare", "Prepare needs a valid operation id")
     payload_path = run_relative(run_root, payload_arg, "payload")
     if not payload_path:
         raise ContractError("invalid_prepare", "Prepare needs a payload path")
-    document = read_json(run_root / payload_path)
-    digest = stable_hash(document)
+    arguments = read_json(run_root / payload_path)
+    digest = stable_hash(arguments)
     binding: dict = {
-        "operationId": operation_id,
+        **({"identitySource": "pi"} if pi else {"operationId": operation_id}),
         "payloadPath": payload_path,
         "payloadHash": digest,
     }
+    document = arguments
+    if pi and (
+        not isinstance(document, dict)
+        or "operationId" in document
+        or document.get("dryRun")
+        or (kind == "core" and not isinstance(document.get("paper"), dict))
+    ):
+        raise ContractError("invalid_prepare", "Freeze the actual Pi mutation arguments")
     if kind == "attachment":
         core = candidate.get("core")
         if not isinstance(core, dict) or core.get("status") not in {"created", "existing"}:
@@ -863,6 +892,11 @@ def action_prepare(
                 "core_not_confirmed",
                 "Attachment preparation requires a completed core ingest",
             )
+        if pi:
+            placement = document.get("placement")
+            if not isinstance(placement, dict) or placement.get("kind") != "child":
+                raise ContractError("invalid_prepare", "Pi requires child placement")
+            document = {"parentRef": placement.get("parentRef"), "fileId": document.get("fileId")}
         if not isinstance(document, dict) or set(document) != {"parentRef", "fileId"}:
             raise ContractError(
                 "invalid_prepare",
@@ -884,19 +918,18 @@ def action_prepare(
         binding["fileId"] = file_id.strip()
     prepared = candidate.setdefault("prepared", {})
     existing = prepared.get(kind)
-    if isinstance(existing, dict):
-        if (
-            existing.get("operationId") == operation_id
-            and existing.get("payloadHash") == digest
-        ):
-            return public_state(state)
+    if existing is not None and existing != binding:
         raise ContractError(
             "conflicting_prepare",
             "A different prepared binding already exists for this candidate",
         )
-    prepared[kind] = binding
-    save_state(run_root, state)
-    return public_state(state)
+    if existing is None:
+        prepared[kind] = binding
+        save_state(run_root, state)
+    result = public_state(state)
+    if pi:
+        result["toolArguments"] = arguments
+    return result
 
 
 def action_finalize(run_root: Path, state: dict) -> dict:
@@ -949,6 +982,7 @@ def main() -> int:
     parser.add_argument("--reason", default="")
     parser.add_argument("--kind", default="")
     parser.add_argument("--operation-id", default="")
+    parser.add_argument("--pi", action="store_true")
     args = parser.parse_args()
     run_root = Path(args.run_root).resolve()
     try:
@@ -994,6 +1028,7 @@ def main() -> int:
                     args.candidate,
                     args.operation_id,
                     args.payload,
+                    args.pi,
                 )
             elif args.action == "record-existing-pdf":
                 if not args.candidate or not args.payload:

@@ -22,6 +22,20 @@ async function expectFailure(run: () => Promise<unknown>, expected: RegExp) {
 }
 
 describe("Workflow live capture staging", function () {
+  it("rejects unsupported routes before reading live input", async function () {
+    await expectFailure(
+      () =>
+        stageWorkflowCapture({
+          testRoot: os.tmpdir(),
+          env: {
+            ZOTERO_WORKFLOW_E2E_MODE: "live",
+            ZOTERO_WORKFLOW_E2E_ROUTE: "unknown",
+          },
+        }),
+      /workflow_capture_route_invalid/,
+    );
+  });
+
   it("copies private input into the isolated test data and rejects shared gold state", async function () {
     const root = await mkdtemp(path.join(os.tmpdir(), "workflow-capture-"));
     try {
@@ -39,6 +53,21 @@ describe("Workflow live capture staging", function () {
         ZOTERO_WORKFLOW_E2E_MODE: "live",
         ZOTERO_WORKFLOW_E2E_SOURCE: source,
       };
+      await expectFailure(
+        () =>
+          stageWorkflowCapture({
+            testRoot: target,
+            env: {
+              ...env,
+              ZOTERO_WORKFLOW_E2E_SOURCE: path.join(
+                offlineTarget,
+                "data",
+                "workflow-e2e",
+              ),
+            },
+          }),
+        /workflow_capture_offline_fixture/,
+      );
       const staged = await stageWorkflowCapture({ testRoot: target, env });
       assert.equal(staged, path.join(target, "data", "workflow-e2e"));
       await writeFile(path.join(staged!, "sample.pdf"), "changed copy");
@@ -180,6 +209,7 @@ describe("Workflow live capture staging", function () {
         path.join(prior, "capture-state.json"),
         JSON.stringify({
           stage: "tag-bootstrapper",
+          route: "acp",
           status: "stopped",
           fixtureAdmitted: false,
         }),
@@ -203,12 +233,35 @@ describe("Workflow live capture staging", function () {
         JSON.stringify(importDocument),
       );
 
+      await expectFailure(
+        () =>
+          stageWorkflowCapture({
+            testRoot: target,
+            env: {
+              ZOTERO_WORKFLOW_E2E_MODE: "live",
+              ZOTERO_WORKFLOW_E2E_ROUTE: "pi",
+              ZOTERO_WORKFLOW_E2E_CONTINUE_FROM: prior,
+            },
+          }),
+        /workflow_capture_route_mismatch/,
+      );
+      const resume = {
+        ZOTERO_WORKFLOW_E2E_MODE: "live",
+        ZOTERO_WORKFLOW_E2E_CONTINUE_FROM: prior,
+      };
+      await expectFailure(
+        () => stageWorkflowCapture({ testRoot: target, env: resume }),
+        /workflow_capture_continue_inventory_invalid/,
+      );
+      const checkpointPath = path.join(prior, "checkpoint.json");
+      const checkpoint = JSON.parse(await readFile(checkpointPath, "utf8"));
+      await writeFile(
+        checkpointPath,
+        JSON.stringify({ ...checkpoint, parentKeys: ["ABCD2345"] }),
+      );
       const staged = await stageWorkflowCapture({
         testRoot: target,
-        env: {
-          ZOTERO_WORKFLOW_E2E_MODE: "live",
-          ZOTERO_WORKFLOW_E2E_CONTINUE_FROM: prior,
-        },
+        env: resume,
       });
       assert.equal(staged, path.join(target, "data", "workflow-e2e"));
       assert.equal(
@@ -254,6 +307,7 @@ describe("Workflow live capture staging", function () {
       );
       assert.equal(metadata.priorEvidenceRoot, path.resolve(prior));
       assert.deepEqual(metadata.imported, importDocument);
+      assert.deepEqual(metadata.parentKeys, ["ABCD2345"]);
       assert.deepEqual(metadata.completed, ["tag-bootstrapper"]);
 
       for (const conflict of [

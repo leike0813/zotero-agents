@@ -1440,11 +1440,13 @@ export class PiRuntime {
           for (const result of outcome.results)
             batchResults.set(result.callId, result);
           try {
-            await loopGuard.recordToolBatch({
-              calls,
-              results: outcome.results,
-              progress: outcome.progress,
-            });
+            // The Skill Run records the settled batch after its last permission decision.
+            if (!outcome.suspended)
+              await loopGuard.recordToolBatch({
+                calls,
+                results: outcome.results,
+                progress: outcome.progress,
+              });
           } catch {
             failure = "persistence_failed";
           }

@@ -169,7 +169,11 @@ import {
   workflowFilePrefix,
 } from "../workflow/hostBridgeWorkflowFiles";
 import { matchHostBridgeSynthesisRoute } from "./routes/hostBridgeSynthesisRoutes";
-import { resolveHostBridgeExecutionOwner } from "./hostBridgeExecutionOwner";
+import {
+  resolveHostBridgeExecutionOwner,
+  trustedPiExecutionOwner,
+} from "./hostBridgeExecutionOwner";
+import { allowsPiGateRequest, piGateAccess } from "./piGateAccess";
 import { workflowExecutionRoutePrefix } from "../workflow/hostBridgeWorkflowExecutionProjection";
 
 export { redactHostBridgeToken };
@@ -701,6 +705,13 @@ function resolveExecutionOwnerForRequest(
   request: HttpRequest,
   transportContext: HostBridgeTransportContext,
 ) {
+  const gate = piGateAccess(request.headers);
+  if (
+    gate &&
+    transportContext.peerLocality === "local" &&
+    allowsPiGateRequest(gate.calls, request)
+  )
+    return trustedPiExecutionOwner(gate.requestId);
   return resolveHostBridgeExecutionOwner({
     headers: request.headers,
     expectedToken: state.token,
@@ -987,7 +998,26 @@ async function handleHttpRequestImpl(
     return response(200, "OK", hostBridgeOk(health()));
   }
 
+  const gate = piGateAccess(request.headers);
+  // The local Python client requests remote delivery to obtain a managed ZIP.
   if (
+    gate &&
+    (transportContext.peerLocality !== "local" ||
+      !allowsPiGateRequest(gate.calls, request))
+  ) {
+    return response(
+      403,
+      "Forbidden",
+      hostBridgeError(
+        "permission_denied",
+        "Outside approved Skill gate access",
+        "auth",
+      ),
+      "permission_denied",
+    );
+  }
+  if (
+    !gate &&
     !(await isHostBridgeRequestAuthorizationValid(request.headers, state.token))
   ) {
     return response(
@@ -1591,6 +1621,10 @@ async function processAcceptedConnection(connection: AcceptedHostConnection) {
     const authValid =
       isHealth ||
       !recognizedPath ||
+      (!!piGateAccess(headRequest.headers) &&
+        ((headRequest.method === "POST" &&
+          headRequest.path === "/bridge/v2/call") ||
+          headRequest.method === "GET")) ||
       (await isHostBridgeRequestAuthorizationValid(
         headRequest.headers,
         state.token,

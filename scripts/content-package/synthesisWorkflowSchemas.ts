@@ -96,7 +96,7 @@ export function topicPlannerOutputSchema() {
   const properties = schema.properties as Record<string, unknown>;
   properties.coverage_manifest_path = {
     ...(properties.coverage_manifest_path as object),
-    "x-type": "artifact-manifest",
+    "x-type": "artifact",
     "x-role": "coverage-manifest",
   };
   return schema;

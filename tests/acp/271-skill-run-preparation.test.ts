@@ -194,6 +194,24 @@ describe("skill run preparation and finalization", function () {
     assert.isAtLeast(rejected.errors.length, 1);
   });
 
+  it("rejects nonportable workflow artifact paths before sealing", async function () {
+    const outputSchema = {
+      type: "object",
+      properties: { digest: { type: "string", "x-type": "artifact" } },
+    };
+    const payload = { digest: path.join(root, "digest.md") };
+    const managed = await validateSkillRunSubmission({
+      outputSchema,
+      payload,
+      allowAbsolutePaths: false,
+    });
+    assert.isFalse(managed.ok);
+    assert.equal(managed.artifactFailure, "artifact_path_invalid");
+    assert.isTrue(
+      (await validateSkillRunSubmission({ outputSchema, payload })).ok,
+    );
+  });
+
   it("fails closed when the frozen snapshot declares no output schema", async function () {
     const skillId = "no-schema-skill";
     const skillDir = path.join(root, "skills", skillId);

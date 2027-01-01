@@ -273,49 +273,54 @@ describe("Pi Synthesis tool catalog", function () {
     }
   });
 
-  it("writes explicit Topic context delivery without forwarding Pi controls to the Client", async function () {
-    let received: unknown;
-    let written = "";
-    const client = {
-      topics: {
-        getContext: async (input: unknown) => {
-          received = input;
-          return { topic_id: "topic", content: "context" };
+  for (const [tool, args] of [
+    ["zotero_topics_get_context", { topicId: "topic", view: "full" }],
+    ["zotero_topics_get_review_input", { topicId: "topic", maxChars: 90000 }],
+  ] as const)
+    it(`delivers oversized ${tool} by file without forwarding Pi controls`, async function () {
+      let received: unknown;
+      let written = "";
+      const content = "a".repeat(60000);
+      const read = async (input: unknown) => {
+        received = input;
+        return { topic_id: "topic", content };
+      };
+      const client = {
+        topics: { getContext: read },
+        workflowReview: { getInput: read },
+      } as unknown as SynthesisClient;
+      const definitions = createPiSynthesisToolDefinitions({
+        workspace: {
+          ...workspace,
+          beginGeneratedTextOutput: async () => ({
+            ...(await workspace.beginGeneratedTextOutput()),
+            append: async (value) => {
+              written += value;
+            },
+          }),
         },
-      },
-    } as unknown as SynthesisClient;
-    const definitions = createPiSynthesisToolDefinitions({
-      workspace: {
-        ...workspace,
-        beginGeneratedTextOutput: async () => ({
-          ...(await workspace.beginGeneratedTextOutput()),
-          append: async (value) => {
-            written += value;
-          },
-        }),
-      },
-      resolveSynthesisClient: () => client,
-      recordOperation: async () => "entry",
+        resolveSynthesisClient: () => client,
+        recordOperation: async () => "entry",
+      });
+      const turn = await gateway(definitions, [
+        "bounded-read",
+        "workspace-mutation",
+      ]);
+      const result = await turn.executeBatch([
+        {
+          callId: "context",
+          name: tool,
+          arguments: { ...args, delivery: "file" },
+        },
+      ]);
+      assert.notExists(result.results[0].failure);
+      assert.deepEqual(received, args);
+      assert.deepEqual(JSON.parse(written), {
+        topic_id: "topic",
+        content,
+      });
+      assert.include(JSON.stringify(result), "/owner/context.json");
     });
-    const turn = await gateway(definitions, [
-      "bounded-read",
-      "workspace-mutation",
-    ]);
-    const result = await turn.executeBatch([
-      {
-        callId: "context",
-        name: "zotero_topics_get_context",
-        arguments: { topicId: "topic", view: "full", delivery: "file" },
-      },
-    ]);
-    assert.notExists(result.results[0].failure);
-    assert.deepEqual(received, { topicId: "topic", view: "full" });
-    assert.deepEqual(JSON.parse(written), {
-      topic_id: "topic",
-      content: "context",
-    });
-    assert.include(JSON.stringify(result), "/owner/context.json");
-  });
 
   it("submits approved maintenance once, records acceptance and explicitly queries status", async function () {
     const operation: SynthesisPublicMaintenanceOperation = {

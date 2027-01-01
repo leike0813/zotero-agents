@@ -20,6 +20,29 @@ Eight modules implement this pipeline:
 | Output Validator | `src/modules/acp/skillRun/acpSkillOutputValidator.ts` | Final payload schema check + repair prompt |
 | Result File Fallback | `src/modules/acp/skillRun/acpSkillResultFileFallback.ts` | Disk-based result recovery |
 
+## Topic synthesis delivery
+
+The completed topic gate returns local `output` with absolute paths and a
+separate `managed_output` for ACP and Pi. Its manifest and final candidate
+refer to workspace-relative files. For file-backed results ACP places the
+unchanged business object at the assigned result path in the ZIP, includes
+the manifest and every declared file, uploads the ZIP and submits its
+`managed_file` reference. Pi submits the object directly and the Host copies
+the declared files. Core and finalization steps use the acquired
+`input.handoff.db_path` for the first gate query. Both routes validate the
+submitted paths and the Host reads the managed candidate before applying
+the topic.
+
+## Research export and manuscript framing
+
+Both Skills write absolute file references for local consumers. Their output
+schemas designate the fixed archive name with `x-managed-manifest-path`.
+The managed business object references this name relative to the workspace.
+Pi converts the local manifest in memory, resolves each public file and
+stages the checked copy. ACP packages the converted copy before upload.
+The original remains available locally. Host validation of received ZIPs
+requires relative paths even for these two Skills.
+
 ## SkillRunner workflow delivery
 
 On workflow dispatch the plugin requests `skillrunner.workflow-delivery.v1`

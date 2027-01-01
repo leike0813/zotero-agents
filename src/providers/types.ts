@@ -87,6 +87,7 @@ export type ProviderSupportsArgs = {
 export type ProviderExecuteArgs = {
   /** Host admission from the workflow manifest, outside the provider request. */
   workflowAcquisition?: true;
+  workflowHostAccessRequired?: boolean;
   requestKind: string;
   request: unknown;
   backend: BackendInstance;

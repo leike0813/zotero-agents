@@ -516,6 +516,21 @@ describe("Pi Trusted Native execution", function () {
     assert.lengthOf(committed, 1);
     assert.include(committed[0], join(ownerRoot, "files"));
     assert.equal(await readFile(committed[0], "utf8"), "generated");
+    const read = native.definitions.find((tool) => tool.name === "read")!;
+    await read.classify({ path: committed[0] });
+    const result = await read.execute(
+      { path: committed[0] },
+      { signal: new AbortController().signal, onUpdate: () => undefined },
+    );
+    assert.deepInclude(result.value as object, { text: "generated" });
+    const sibling = join(ownerRoot, "files", "managed-unregistered.md");
+    await writeFile(sibling, "private");
+    await expectFailure(() => read.classify({ path: sibling }), /pi_path_/);
+    const write = native.definitions.find((tool) => tool.name === "write")!;
+    await expectFailure(
+      () => write.classify({ path: committed[0], content: "changed" }),
+      /pi_path_/,
+    );
     await writeFile(join(root, "workspace-draft.md"), "workspace");
     await expectFailure(
       () =>
@@ -636,6 +651,147 @@ describe("Pi Trusted Native execution", function () {
           : ["--noprofile", "--norc"],
       );
       assert.notProperty(launch?.environment as object, "OPENAI_API_KEY");
+      assert.notProperty(launch?.environment as object, "ZOTERO_BRIDGE_TOKEN");
+      const {
+        configureHostBridgeServerForTests,
+        resetHostBridgeServerForTests,
+      } = await import("../../src/modules/hostBridge/server/hostBridgeServer");
+      const { piGateAccess } =
+        await import("../../src/modules/hostBridge/server/piGateAccess");
+      configureHostBridgeServerForTests({
+        endpoint: "http://127.0.0.1:26570/bridge/v2",
+      });
+      try {
+        for (const trusted of [false, true]) {
+          const owner = await createPiTrustedNativeExecution({
+            workspaceRoot: root,
+            ownerRoot: join(root, ".owner"),
+            mode: "trusted",
+            python,
+            mainSkill: "collection-collector",
+            gateRequestId: "pi-1",
+            resolveSkill: async () => ({
+              root: python.skillRoot,
+              checksum: "verified",
+              files: ["scripts/gate_runtime.py"],
+              python: python.executable,
+              trustedGate: trusted,
+            }),
+          });
+          const tool = owner.definitions.find(
+            (item) => item.name === shellName,
+          )!;
+          const input = { command: "host-gate run" };
+          const claims = await tool.classify(input);
+          const ctx = {
+            signal: new AbortController().signal,
+            onUpdate: () => {},
+            authorizedKeys: claims.authorizationKeys,
+          };
+          const result = await tool.execute(input, ctx);
+          assert.equal(result.status, trusted ? "completed" : "failed");
+          if (!trusted) continue;
+          assert.equal(
+            (
+              await tool.execute(
+                { ...input, skill: "collection-collector" },
+                ctx,
+              )
+            ).status,
+            "completed",
+          );
+          const other = { ...input, skill: "other" };
+          assert.equal(
+            (
+              await tool.execute(other, {
+                ...ctx,
+                authorizedKeys: (await tool.classify(other)).authorizationKeys,
+              })
+            ).status,
+            "failed",
+          );
+          assert.equal(launch?.command, python.executable);
+          assert.include(launch?.arguments as string[], "--run-stage");
+          const env = launch?.environment as Record<string, string>;
+          assert.isNotEmpty(env.ZOTERO_BRIDGE_TOKEN);
+          assert.isUndefined(
+            piGateAccess({
+              authorization: "Bearer " + env.ZOTERO_BRIDGE_TOKEN,
+              "x-zotero-bridge-scope": env.ZOTERO_BRIDGE_SCOPE,
+            }),
+          );
+          assert.equal(
+            (await tool.execute({ command: "host-gateway --help" }, ctx))
+              .status,
+            "completed",
+          );
+          assert.notProperty(
+            launch?.environment as object,
+            "ZOTERO_BRIDGE_TOKEN",
+          );
+        }
+        const reading = await createPiTrustedNativeExecution({
+          workspaceRoot: root,
+          ownerRoot: join(root, ".owner"),
+          mode: "trusted",
+          python,
+          mainSkill: "literature-deep-reading",
+          gateRequestId: "pi-reading",
+          resolveSkill: async () => ({
+            root: python.skillRoot,
+            checksum: "verified",
+            files: ["scripts/deep_reading_runtime.py"],
+            python: python.executable,
+            trustedGate: true,
+          }),
+        });
+        const tool = reading.definitions.find(
+          (item) => item.name === shellName,
+        )!;
+        const run = async (command: string, gatePayload?: string) => {
+          const input = { command, gatePayload };
+          const claims = await tool.classify(input);
+          return (
+            await tool.execute(input, {
+              signal: new AbortController().signal,
+              onUpdate: () => undefined,
+              authorizedKeys: claims.authorizationKeys,
+            })
+          ).status;
+        };
+        assert.equal(await run("host-gate bootstrap"), "failed");
+        await mkdir(join(root, "runtime", "payloads"), { recursive: true });
+        for (const [action, flag, file] of [
+          ["bootstrap", "--input", "runtime/input.json"],
+          [
+            "submit-context-request",
+            "--payload",
+            "runtime/payloads/context-request.json",
+          ],
+        ]) {
+          await writeFile(join(root, file), "{}");
+          assert.equal(await run("host-gate " + action), "completed");
+          assert.equal(launch?.command, python.executable);
+          assert.deepEqual((launch?.arguments as string[]).slice(-3), [
+            action,
+            flag,
+            join(root, file),
+          ]);
+          assert.property(launch?.environment as object, "ZOTERO_BRIDGE_TOKEN");
+        }
+        assert.equal(await run("host-gate run"), "failed");
+        assert.equal(
+          await run("host-gate bootstrap", "runtime/input.json"),
+          "failed",
+        );
+        assert.equal(await run("echo ordinary"), "completed");
+        assert.notProperty(
+          launch?.environment as object,
+          "ZOTERO_BRIDGE_TOKEN",
+        );
+      } finally {
+        resetHostBridgeServerForTests();
+      }
       assert.include((execution.value as { text: string }).text, "hello");
       assert.isFalse(closed);
       const bound = {

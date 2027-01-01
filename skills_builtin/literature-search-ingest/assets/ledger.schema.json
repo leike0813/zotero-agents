@@ -169,8 +169,10 @@
     },
     "corePrepareFact": {
       "type": "object",
-      "required": ["operationId", "payloadPath", "payloadHash"],
+      "required": ["payloadPath", "payloadHash"],
+      "oneOf": [{ "required": ["operationId"] }, { "required": ["identitySource"] }],
       "properties": {
+        "identitySource": { "const": "pi" },
         "operationId": { "type": "string", "minLength": 1 },
         "payloadPath": { "$ref": "#/$defs/nonEmptyRunPath" },
         "payloadHash": { "type": "string", "minLength": 1 }
@@ -179,14 +181,15 @@
     },
     "attachmentPrepareFact": {
       "type": "object",
+      "oneOf": [{ "required": ["operationId"] }, { "required": ["identitySource"] }],
       "required": [
-        "operationId",
         "payloadPath",
         "payloadHash",
         "parentRef",
         "fileId"
       ],
       "properties": {
+        "identitySource": { "const": "pi" },
         "operationId": { "type": "string", "minLength": 1 },
         "payloadPath": { "$ref": "#/$defs/nonEmptyRunPath" },
         "payloadHash": { "type": "string", "minLength": 1 },

@@ -1829,6 +1829,12 @@ describe("Pi Tool Gateway shared behavior", function () {
 
   it("keeps bounded recovery facts for an unknown domain outcome and receipts only the reference", async function () {
     const item = plannedFixture();
+    const preflight = item.definition.preflight!;
+    let argumentDigest: string | undefined;
+    item.definition.preflight = (args, context) => {
+      argumentDigest = context.argumentDigest;
+      return preflight(args, context);
+    };
     item.state.execution = {
       status: "failed",
       effectCertainty: "unknown",
@@ -1856,6 +1862,7 @@ describe("Pi Tool Gateway shared behavior", function () {
     assert.deepEqual(result.failure?.details, { recovery: "reconcile" });
     assert.lengthOf(receipts, 1);
     assert.equal(receipts[0].domainReceiptRef, "domain:receipt:1");
+    assert.equal(argumentDigest, receipts[0].argumentDigest);
     assert.notProperty(receipts[0], "details");
     assert.notProperty(receipts[0], "value");
     assert.equal(item.disposals(), 1);

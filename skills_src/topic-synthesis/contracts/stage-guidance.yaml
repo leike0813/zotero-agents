@@ -33,7 +33,7 @@ stages:
       - "多个 active Planned Topic 满足同一身份时，按 definition/scope 匹配优先，aliases/title 次之，选择最佳候选。"
       - "把判断写入 `payload_path`，再使用 gate 返回的 submit command 提交。"
     host_read_commands:
-      - command: "<zotero-bridge> synthesis topic list --query '{}'"
+      - command: "Host topics.list {}"
         purpose: "获取完整 topic inventory，用于解析 materialized duplicate、active Planned Topic 或新建目标。"
         notes: "必须遍历全部分页。只有 definition/scope 可直接承接 seed 意图时才视为同一身份；不要把相关、上位或下位 topic 当成匹配。"
     required_read_notes:
@@ -75,7 +75,7 @@ stages:
     semantic_goal: "读取 runtime update audit report，判断是否继续更新；继续时提交只增不改的 resolver proposal。"
     execution_steps:
       - "先读取 `runtime/payloads/update-audit-report.json`；该文件由 Stage 00 runtime 从 get-context semantic/digest/audit 读取完整定义、scope、旧持久化关联文献、discovery 和 saved triage，不执行 resolver。"
-      - "如果 audit report 显示本次无需更新，写 `update_decision.action: cancel`。"
+      - "先检查 `freshness.freshness` 和 `stale_reasons`、`dirty_reasons`。状态为 `stale` 或 `dirty` 时写 `update_decision.action: continue`，即使来源集合未变、资料和 triage 均完整也需重新合成。仅在没有更新信号时写 `update_decision.action: cancel`。"
       - "如果继续更新，执行 library index Host read command，必要时分页。"
       - "提交 resolver proposal 时使用简化 Host Bridge resolver payload：`tag`、`collection_key`、`paper_refs` 和可选 `combine`。"
       - "`paper_refs` 和 `collection_key` 是字符串数组，可省略或写 `[]`；空数组表示不启用该 selector。`tag` 是对象，可含 `and`、`or`、`not`；每个已提供的 operator 值必须是非空字符串数组。resolver 至少要有一个有效 selector：非空的 `paper_refs`、非空的 `collection_key`，或至少一个非空的 `tag` operator。"
@@ -83,9 +83,9 @@ stages:
       - "区分 current_linked_papers、saved_triage、source_materials 和后续 resolver diff：旧关联文献是已持久化 topic 的来源集合，saved_triage 是已有单篇判断覆盖，source_materials 只说明 digest/references/citation-analysis 等 source artifacts 可读。"
       - "把判断写入 `payload_path`，再使用 gate 返回的 submit command 提交。"
     host_read_commands:
-      - command: '<zotero-bridge> synthesis index library get --query ''{"cursor":0,"limit":100}'''
+      - command: 'Host library_index.get {"limit":100}'
         purpose: "读取 Synthesis sidecar cache 的文库索引，用于判断是否向当前 resolver proposal 增加文献条件。"
-        notes: "读取 CLI stdout 的 data.data.pagination.papers；若 hasMore=true，保持筛选条件不变并将 nextCursor 回传为 cursor，直到 hasMore=false。需要用缺失作为证据时必须读完对应 section；该命令只辅助 resolver 设计，不代表 resolver result。"
+        notes: "读取 工具结果中 papers 对应的 pagination.papers；若 hasMore=true，保持筛选条件不变并将 nextCursor 回传为 cursor，直到 hasMore=false。需要用缺失作为证据时必须读完对应 section；该读取只辅助 resolver 设计，不代表 resolver result。"
     required_read_notes:
       - "`runtime/payloads/update-audit-report.json` 是本 stage 的当前状态真源。"
       - "library index 用于设计增量 resolver proposal，不要从中手写 resolver result。"
@@ -128,9 +128,9 @@ stages:
       - "提交后由 runtime 写 resolver result、metrics、artifact manifests 和 workset。"
       - 'runtime 使用任务连接下载导出包并校验文件大小、摘要和 manifest。提交恢复时继续查询同一导出操作，材料就绪后再进入下一阶段。'
     host_read_commands:
-      - command: '<zotero-bridge> synthesis index library get --query ''{"cursor":0,"limit":100}'''
+      - command: 'Host library_index.get {"limit":100}'
         purpose: "读取 Synthesis sidecar cache 的文库索引，用于设计 resolver proposal。"
-        notes: "读取 CLI stdout 的 data.data.pagination.papers；若 hasMore=true，保持筛选条件不变并将 nextCursor 回传为 cursor，直到 hasMore=false。需要用缺失作为证据时必须读完对应 section；该命令只辅助 resolver 设计，不代表 resolver result。"
+        notes: "读取 工具结果中 papers 对应的 pagination.papers；若 hasMore=true，保持筛选条件不变并将 nextCursor 回传为 cursor，直到 hasMore=false。需要用缺失作为证据时必须读完对应 section；该读取只辅助 resolver 设计，不代表 resolver result。"
     required_read_notes:
       - "library index 用于设计 resolver，不要从中手写 resolver result。"
     field_guidance:
@@ -405,8 +405,8 @@ stages:
     semantic_goal: "把 core synthesis 中的概念候选转成可供 sidecar materialization 的 KG 补全 payload。"
     execution_steps:
       - "读取 concept candidate context。"
-      - "读取库中已有 topic 列表。优先执行 `./.zotero-bridge/bin/zotero-bridge synthesis topic list --query '{}'`；工作区没有 shim 时执行 `zotero-bridge synthesis topic list --query '{}'`。"
-      - '查询已有 Concept KB。优先执行 `./.zotero-bridge/bin/zotero-bridge synthesis concept query --query ''{"query":"<candidate label>","limit":10}''`；工作区没有 shim 时执行 `zotero-bridge synthesis concept query ...`。逐个候选核对 canonical label、alias owner 和 sense，不得把查询结果直接视为等价判断。'
+      - "通过 Host topics.list {} 读取库中已有 topic 列表，按返回游标读取全部相关分页后再判断缺失。"
+      - '通过 Host concepts.query {"query":"<candidate label>","limit":10} 查询已有 Concept KB。逐个候选核对 canonical label、alias owner 和 sense，不得把查询结果直接视为等价判断。'
       - "为关键概念写 definition、aliases、disambiguation 和 topic relevance。alias 只收录同一 concept、同一 sense 下可互换的名称，例如缩写与全称、拼写变体、可靠翻译；没有这样的名称时写空数组。"
       - "以当前 synthesis topic 为出发点，判断每个 target topic 的方向关系：target 更宽、target 更窄、相关、交叉或对照。"
       - "判断关系时使用当前 topic 的语义全集，不使用 workset 最密集子域替代当前 topic。"

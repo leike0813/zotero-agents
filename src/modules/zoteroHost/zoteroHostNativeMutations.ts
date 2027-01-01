@@ -372,21 +372,17 @@ async function downloadStoredUrlToManagedStaging(args: {
     await ensureRuntimeDirectoryStrict(getParentPath(stagingDirectory));
     await ensureRuntimeDirectoryExclusive(stagingDirectory);
     owned = true;
-    const download = (
-      Zotero as unknown as {
-        HTTP?: {
-          download?: (
-            uri: string,
-            path: string,
-            options?: { headers?: Record<string, string> },
-          ) => Promise<unknown>;
-        };
-      }
-    ).HTTP?.download;
-    if (typeof download !== "function") {
+    const http = Zotero.HTTP as typeof Zotero.HTTP & {
+      download?: (
+        uri: string,
+        path: string,
+        options?: { headers?: Record<string, string> },
+      ) => Promise<unknown>;
+    };
+    if (typeof http?.download !== "function") {
       throw new Error("Zotero HTTP download is unavailable");
     }
-    await download(args.url, path, {
+    await http.download(args.url, path, {
       ...(args.referrer ? { headers: { Referer: args.referrer } } : {}),
     });
     if (!(await runtimePathExists(path))) {

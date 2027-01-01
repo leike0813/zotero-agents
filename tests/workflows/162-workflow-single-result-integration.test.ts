@@ -1591,6 +1591,89 @@ describe("workflow single-result behavior integration", function () {
     });
   }
 
+  it("marks pass-through apply failure on the task projection without rewriting provider success", async function () {
+    const requestId = "pass-through-apply-failed";
+    const runState = runWorkflowExecutionSeam(
+      {
+        prepared: {
+          workflow: {
+            manifest: {
+              id: "pass-through-apply-failure",
+              label: "Pass-through apply failure",
+              provider: "pass-through",
+              hooks: { applyResult: "hooks/applyResult.js" },
+            },
+          } as any,
+          requests: [
+            {
+              kind: "pass-through.run.v1",
+              targetParentRef: { libraryId: 1, key: "PARENT01" },
+              taskName: "pass-through apply failure",
+            },
+          ],
+          candidateSkipped: 0,
+          executionContext: {
+            providerId: "pass-through",
+            requestKind: "pass-through.run.v1",
+            providerOptions: {},
+            backend: {
+              id: "pass-through-local",
+              type: "pass-through",
+              baseUrl: "local://pass-through",
+              auth: { kind: "none" },
+            },
+          },
+        },
+      },
+      {
+        executeWithProvider: async () => ({
+          status: "succeeded",
+          requestId,
+          fetchType: "result",
+          resultJson: { ok: true },
+          responseJson: { ok: true },
+        }),
+        openAssistantWorkspaceSidebar: async () => undefined,
+        focusSkillRunnerWorkspace: async () => undefined,
+      },
+    );
+    await runState.idlePromise;
+    assert.equal(runState.queue.getJob(runState.jobIds[0])?.state, "succeeded");
+
+    const summary = await runWorkflowApplySeam(
+      {
+        runState,
+        messageFormatter: createLocalizedMessageFormatter(),
+      },
+      {
+        executeApplyResult: async () => {
+          throw new Error("synthesis sidecar aborted");
+        },
+      },
+    );
+
+    assert.equal(summary.succeeded, 0);
+    assert.equal(summary.failed, 1);
+    assert.match(summary.failureReasons[0] || "", /synthesis sidecar aborted/);
+    assert.equal(runState.queue.getJob(runState.jobIds[0])?.state, "succeeded");
+    assert.equal(
+      (runState.queue.getJob(runState.jobIds[0])?.result as Record<string, unknown>)
+        ?.status,
+      "succeeded",
+    );
+
+    const visible = listWorkflowTasks().find(
+      (task) => task.requestId === requestId,
+    );
+    assert.isOk(visible);
+    assert.equal(visible?.state, "failed");
+    assert.equal(visible?.mainStatus, "failed");
+    assert.equal(visible?.applyState, "failed");
+    assert.equal(visible?.backendStatus, "succeeded");
+    assert.match(visible?.error || "", /synthesis sidecar aborted/);
+    assert.match(visible?.applyError || "", /synthesis sidecar aborted/);
+  });
+
   it("persists request-ready single-result projection into the visible task list", async function () {
     const requestId = "sr-visible-request-ready";
     const run = await runDebugApplyWorkflow({

@@ -2443,7 +2443,9 @@ describe("zotero host broker capability api", function () {
       .length;
 
     const originalDownload = Zotero.HTTP.download;
-    Zotero.HTTP.download = async () => {
+    Zotero.HTTP.download = async function (this: typeof Zotero.HTTP) {
+      // Zotero 10 checks this.browserIsOffline() before starting the transfer.
+      assert.strictEqual(this, Zotero.HTTP);
       controller.abort();
       throw new Error("download interrupted");
     };
@@ -6843,6 +6845,33 @@ describe("zotero host broker capability api", function () {
         observed: 1001,
       });
     }
+  });
+
+  it("returns all local creators up to the per-item limit and rejects overflow", async function () {
+    const item = await createParentItem("Large collaboration");
+    const ref = { libraryId: item.libraryID, key: item.key };
+    const creators = Array.from({ length: 1001 }, (_, index) => ({
+      creatorType: "author",
+      name: `Creator ${index}`,
+    }));
+    const broker = createZoteroHostCapabilityBroker();
+    item.setCreators(creators.slice(0, 1000));
+    await item.saveTx();
+    const detail = await broker.library.getItemDetail(ref);
+    if (detail.kind !== "regular") assert.fail("expected regular detail");
+    assert.equal(detail.item.creators.length, 1000);
+    assert.include(detail.item.creators[999], { name: "Creator 999" });
+    item.setCreators(creators);
+    await item.saveTx();
+    const error = await expectBrokerError(
+      broker.library.getItemDetail(ref),
+      "resource_limited",
+    );
+    assert.deepEqual(error.details, {
+      resource: "entries",
+      limit: 1000,
+      observed: 1001,
+    });
   });
 
   it("keeps the canonical broker portable and strict JSON-safe", async function () {

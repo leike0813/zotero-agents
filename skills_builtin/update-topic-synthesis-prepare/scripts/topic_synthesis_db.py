@@ -102,7 +102,7 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                 "task": "编写新建主题意图和重复检查判断。",
                 "schema": "stage-10-create-topic-context.schema.json",
                 "payload_path": "runtime/payloads/create-topic-context.json",
-                "required_reads": ["<zotero-bridge> synthesis topic list --query '{}'"],
+                "required_reads": ["Host topics.list {}"],
             },
             {
                 "id": "stage_20_resolver_and_workset",
@@ -111,7 +111,7 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                 "schema": "stage-20-resolver-and-workset.schema.json",
                 "payload_path": "runtime/payloads/resolver-and-workset.json",
                 "required_reads": [
-                    "<zotero-bridge> synthesis index library get --query '{\"cursor\":0,\"limit\":100}'"
+                    "Host library_index.get {\"limit\":100}"
                 ],
             },
             {
@@ -160,7 +160,7 @@ SKILL_STAGE_CONTRACT: dict[str, dict[str, Any]] = {
                 "payload_path": "runtime/payloads/update-topic-context.json",
                 "required_reads": [
                     "runtime/payloads/update-audit-report.json",
-                    "<zotero-bridge> synthesis index library get --query '{\"cursor\":0,\"limit\":100}'"
+                    "Host library_index.get {\"limit\":100}"
                 ],
             },
             {
@@ -340,7 +340,7 @@ def require_run_directory(run_root: Path, relative_or_absolute: str | Path, labe
 
 def runtime_read_path(run_root: Path, value: str) -> str:
     normalized = str(value or "").strip()
-    if not normalized or normalized.startswith("<"):
+    if not normalized or normalized.startswith("Host "):
         return normalized
     if normalized.endswith("/"):
         return require_run_directory(run_root, normalized, "required runtime read")
@@ -608,6 +608,50 @@ def script_command(skill_root: Path, db_path: str, action: str) -> str:
     return f'python "{portable_path(skill_root / "scripts" / "gate.py")}" --db "{db_path}" --action {action}'
 
 
+def managed_output(run_root: Path, output: dict) -> dict:
+    result = {key: value for key, value in output.items() if key != "__SKILL_DONE__"}
+    if result.get("status") == "canceled":
+        return result
+
+    def relative_file(value: str) -> str:
+        if not isinstance(value, str) or ".." in Path(value).parts:
+            raise ValueError("invalid managed artifact path")
+        path = Path(require_run_file(run_root, value, "managed artifact"))
+        relative = path.relative_to(run_root).as_posix()
+        if ":" in relative or "\\" in relative or any(p.endswith((" ", ".")) for p in relative.split("/")):
+            raise ValueError("nonportable managed artifact path")
+        return relative
+
+    def publish(relative: str, value: dict) -> None:
+        target = run_root / relative
+        if resolve_run_path(run_root, relative) != target or target.is_symlink():
+            raise ValueError("invalid managed output location")
+        if target.exists():
+            if not target.is_file() or read_json(target) != value:
+                raise ValueError("managed output conflicts with existing file")
+            return
+        with target.open("x", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, indent=2, sort_keys=True)
+
+    handoff = result["kind"] == "topic_synthesis_handoff"
+    field = "handoff_manifest_path" if handoff else "artifact_manifest_path"
+    source = Path(relative_file(result[field]))
+    manifest = read_json(run_root / source)
+    entries = {key: relative_file(path) for key, path in manifest.items()}
+    result[field] = source.with_suffix(".managed.json").as_posix()
+    if handoff:
+        result["db_path"] = relative_file(result["db_path"])
+        if entries.get("db_path") != result["db_path"]:
+            raise ValueError("handoff database mismatch")
+    else:
+        if entries.get("final_output_candidate") != "result/final-output.candidate.json":
+            raise ValueError("invalid final candidate")
+        entries["final_output_candidate"] = "result/final-output.managed.json"
+        publish(entries["final_output_candidate"], result)
+    publish(result[field], entries)
+    return result
+
+
 def instruction_for_stage(
     *, skill_root: Path, db_path: str, stage: dict[str, Any] | None
 ) -> dict:
@@ -628,6 +672,7 @@ def instruction_for_stage(
             "status": "completed",
             "needs_payload": False,
             "task": "本 skill 已完成。",
+            "managed_output": managed_output(run_root, output),
             "output": output,
         }
 
@@ -1478,6 +1523,7 @@ def run_update_preflight(
         },
         "discovery": as_dict(audit.get("discovery")),
         "source_materials": as_dict(audit.get("source_materials")),
+        "freshness": as_dict(audit.get("freshness")),
         "artifact_digest_changes": {
             "status": "not_reported",
             "changed_refs": [],

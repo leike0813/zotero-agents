@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import process from "node:process";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { resolveFixtureBridgeCli } from "./ingest-agent.mjs";
 
 const TOPIC_SKILLS = new Set([
@@ -188,7 +189,9 @@ function readHandoffManifest(workspace, manifestPath) {
 }
 
 function requireOperation(input, parameter, expected) {
-  const operation = String(input?.operation || parameter?.operation || "").trim();
+  const operation = String(
+    input?.operation || parameter?.operation || "",
+  ).trim();
   if (operation && operation !== expected) {
     fail("operation_unreviewed");
   }
@@ -272,7 +275,11 @@ function ensureReportDepth(sections, paperCount) {
 }
 
 function materializeSections(state, template) {
-  const sections = substitutePlaceholders(template, state.topic.id, state.source_refs);
+  const sections = substitutePlaceholders(
+    template,
+    state.topic.id,
+    state.source_refs,
+  );
   const sourceRow = requireObject(
     sections.source_papers?.[0],
     "source_papers_template",
@@ -391,7 +398,14 @@ function materializeFinalize(workspace, paths, state) {
   return candidate;
 }
 
-function prepareTopic({ skillId, input, parameter, workspace, env, publicReader }) {
+function prepareTopic({
+  skillId,
+  input,
+  parameter,
+  workspace,
+  env,
+  publicReader,
+}) {
   const paths = workspacePaths(workspace);
   const templates = loadTemplates();
   const reader = publicReader;
@@ -570,8 +584,23 @@ function planTopics({ input, workspace, env, publicReader }) {
   );
   const resolver = { paper_refs: envRefs(env).slice(0, 5), combine: "union" };
   if (!resolver.paper_refs.length) fail("paper_refs_env_missing");
+  const coveragePath = "runtime/topic-coverage.json";
+  writeJson(path.join(workspace, coveragePath), {
+    library_index_hash: libraryIndexHash,
+    entries: context.library.papers.map(({ paper_ref }) => {
+      const selected = resolver.paper_refs.includes(paper_ref);
+      return {
+        paper_ref,
+        state: selected ? "planned_covered" : "uncovered",
+        topic_ids: selected ? [PLANNED_TOPIC_ID] : [],
+        reason: selected ? "Selected by the plan" : "Outside the plan",
+      };
+    }),
+    overlaps: [],
+  });
   return {
     kind: "topic_plan",
+    coverage_manifest_path: coveragePath,
     operation: "reconcile",
     base_graph_hash: baseGraphHash,
     library_index_hash: libraryIndexHash,
@@ -623,7 +652,9 @@ function createCliReader(workspace) {
       { cwd: workspace, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     );
     if (completed.error) {
-      throw new Error(`workflow_fixture_bridge_failed:${completed.error.message}`);
+      throw new Error(
+        `workflow_fixture_bridge_failed:${completed.error.message}`,
+      );
     }
     if (completed.status !== 0) {
       throw new Error(
@@ -647,7 +678,10 @@ function createCliReader(workspace) {
     if (completed.error || completed.status !== 0) {
       throw new Error(
         `workflow_fixture_bridge_failed:${String(
-          completed.error?.message || completed.stdout || completed.stderr || "",
+          completed.error?.message ||
+            completed.stdout ||
+            completed.stderr ||
+            "",
         ).slice(0, 2000)}`,
       );
     }
@@ -724,9 +758,7 @@ function createStubReader(stub) {
 }
 
 export function createTopicPublicReader({ workspace, env = process.env }) {
-  const stubPath = String(
-    env.ZOTERO_WORKFLOW_TOPIC_PUBLIC_READER || "",
-  ).trim();
+  const stubPath = String(env.ZOTERO_WORKFLOW_TOPIC_PUBLIC_READER || "").trim();
   if (stubPath) {
     return createStubReader(readJson(stubPath, "topic_reader_stub"));
   }
@@ -743,7 +775,8 @@ export function handleTopicSkill({
 }) {
   if (!isTopicSkill(skillId)) fail("skill_unreviewed");
   const root = nonEmptyString(workspace, "workspace");
-  const reader = publicReader || createTopicPublicReader({ workspace: root, env });
+  const reader =
+    publicReader || createTopicPublicReader({ workspace: root, env });
   const args = {
     skillId,
     input,

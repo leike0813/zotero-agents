@@ -46,7 +46,12 @@ Do not invent facets outside `input.protocol.facets`. If the reference suggests 
 
 When the runtime provides Zotero host access, use the library index before asking the user for missing vocabulary information. The index helps you ground the vocabulary in the user's actual Zotero library instead of generic domain guesses.
 
-Before using Zotero host data:
+If the runtime offers the native `zotero_library_index_get` or MCP `library_index.get`, call the available tool directly with
+`{"limit":100,"includeTags":true,"includeCollections":true}`. Read the
+returned index fields directly and follow the section pagination below.
+Use the CLI instructions only in a CLI workspace without either tool. Do not change channels after a denial or incomplete read.
+
+Before using the CLI for Zotero host data:
 
 1. Read the built-in `zotero-bridge-cli` wrapper skill.
 2. Read `zotero-bridge-cli/references/command-catalog.md`, select
@@ -60,12 +65,14 @@ Before using Zotero host data:
 Read the current library index with:
 
 ```bash
-<zotero-bridge> synthesis index library get --query '{"cursor":0,"limit":100,"includeTags":true,"tagCursor":0,"tagLimit":100,"includeCollections":true,"collectionCursor":0,"collectionLimit":100}'
+<zotero-bridge> synthesis index library get --query '{"limit":100,"includeTags":true,"includeCollections":true}'
 ```
 
 The CLI stdout is an outer envelope. Read papers from `data.data.papers`, tags
-from `data.data.tags`, collections from `data.data.collections`, and each
-section's continuation from `data.data.pagination.<section>`. When a section
+from `data.data.tags.items`, and collections from `data.data.collections.items`.
+Read continuation metadata from `data.data.pagination.papers` for papers
+and directly from `data.data.tags` and `data.data.collections` for those pages.
+Omit cursors on the first page. When a section
 has `hasMore: true`, preserve every other selector and pass that section's
 opaque `nextCursor` back through `cursor`, `tagCursor`, or `collectionCursor`.
 Deduplicate repeated rows when one section advances independently. Continue
