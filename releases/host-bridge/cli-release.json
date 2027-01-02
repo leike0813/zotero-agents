@@ -1,9 +1,9 @@
 {
   "schema": "zotero-bridge-cli-release.v1",
-  "version": "0.5.2",
+  "version": "0.5.3-dev.0",
   "binariesVersion": "0.5.2",
-  "preparationKey": "1a1646d9c7f97a5de94fdae30e755c2e451a88a878f6df83108523d40eb2b5d8",
-  "buildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
+  "preparationKey": "4b974d9474e8bc0f9fb47bd798efa914616f5215b1c2898607270205bbd06120",
+  "buildFingerprint": "b9d2899ee2ddad68efe59de566064eef0853b61dc232c343403a74759cec8d1e",
   "binariesBuildFingerprint": "bb038d8cf16b66d785d2e058a9f5d30dc4c5224d0b3eaf317205b0ac26d83093",
   "fingerprintInputs": [
     "contracts/host-bridge/capabilities.v2.json",
