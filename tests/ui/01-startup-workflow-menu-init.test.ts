@@ -1,6 +1,12 @@
+import {
+  openAssistantWorkspaceSidebar,
+  toggleAssistantWorkspaceSidebar,
+} from "../../src/modules/assistant/workspace/assistantWorkspaceSidebar";
+import { listRuntimeLogs } from "../../src/modules/runtimeLogManager";
 import { assert } from "chai";
 import { config } from "../../package.json";
-import { ensureWorkflowRegistryAndMenu } from "../../src/hooks";
+import { JSDOM } from "jsdom";
+import hooks, { ensureWorkflowRegistryAndMenu } from "../../src/hooks";
 import { getWorkflowRegistryState } from "../../src/modules/workflow/catalog/workflowRuntime";
 import { joinPath, mkTempDir, workflowsPath } from "./workflow-test-utils";
 
@@ -297,6 +303,114 @@ describe("startup workflow scan + menu init", function () {
       ["No workflows loaded", "未加载任何 Workflow"],
       "empty label",
     );
+  });
+
+  it("mounts healthy library views around a failed view and cleans up only the unloaded view", async function () {
+    const dom = new JSDOM('<body><div id="zotero-itemmenu"></div></body>');
+    const win = dom.window as any;
+    const doc = win.document;
+    doc.body.insertAdjacentHTML(
+      "beforeend",
+      '<div id="zotero-context-pane"><div id="zotero-context-pane-inner"></div><div id="zotero-context-pane-sidenav"></div></div>',
+    );
+    win.ZoteroContextPane = { collapsed: true };
+    doc.createXULElement = (tag: string) =>
+      doc.createElement(tag === "browser" ? "iframe" : tag);
+    const views = ["a", "b", "c"].map((tabID) => {
+      const root = doc.createElement("section");
+      root.innerHTML =
+        '<div class="zotero-items-toolbar"></div><div class="zotero-items-splitter"></div><div class="zotero-item-pane" collapsed=""><div class="zotero-item-pane-content"></div><div id="zotero-view-item-sidenav"></div></div>';
+      doc.body.appendChild(root);
+      return {
+        tabID,
+        loaded: true,
+        root,
+        getElement(id: string) {
+          if (tabID === "b") throw new Error("view unavailable");
+          return root.querySelector("." + id);
+        },
+      };
+    });
+    win.ZoteroPane = { libraryViews: views, libraryView: views[0] };
+    win.Zotero_Tabs = {
+      selectedIsLibrary: true,
+      selectedID: "a",
+      windowID: "window-1",
+    };
+    const register = Zotero.Notifier.registerObserver;
+    const unregister = Zotero.Notifier.unregisterObserver;
+    let notify: _ZoteroTypes.Notifier.Notify | undefined;
+    Zotero.Notifier.registerObserver = (ref, types, id, priority) => {
+      if (!types?.includes("tab")) return register(ref, types, id, priority);
+      notify = ref.notify;
+      return "library-tabs";
+    };
+    Zotero.Notifier.unregisterObserver = (token) => {
+      if (token === "library-tabs") notify = undefined;
+      else unregister(token);
+    };
+    try {
+      await hooks.onMainWindowLoad(win);
+      await hooks.onLibraryViewLoad(win, views[2]);
+      for (const view of [views[0], views[2]]) {
+        assert.lengthOf(
+          view.root.querySelectorAll(".zs-workspace-toolbar-button"),
+          1,
+        );
+        assert.lengthOf(
+          view.root.querySelectorAll(".zs-assistant-sidebar-button"),
+          1,
+          view.tabID,
+        );
+      }
+      assert.isTrue(
+        listRuntimeLogs().some(
+          (entry) =>
+            entry.stage === "library_view_mount_failed" &&
+            entry.details?.tabId === "b",
+        ),
+      );
+      assert.isTrue(
+        await openAssistantWorkspaceSidebar({ window: win, tab: "acp-skills" }),
+      );
+      const shell = views[0].root.querySelector("[data-zs-assistant-shell]");
+      assert.exists(shell);
+      win.ZoteroPane.libraryView = views[2];
+      win.Zotero_Tabs.selectedID = "c";
+      assert.isFunction(notify);
+      await notify!("select", "tab", ["c"], { c: { windowID: "window-2" } });
+      assert.isTrue(views[0].root.contains(shell));
+      await notify!("select", "tab", ["c"], { c: { windowID: "window-1" } });
+      assert.isTrue(views[2].root.contains(shell));
+      assert.isFalse(
+        views[2].getElement("zotero-item-pane").hasAttribute("collapsed"),
+      );
+      assert.isFalse(
+        views[0].getElement("zotero-item-pane-content").hasAttribute("hidden"),
+      );
+      assert.isTrue(
+        await toggleAssistantWorkspaceSidebar({
+          window: win,
+          target: "reader",
+        }),
+      );
+      assert.isTrue(doc.getElementById("zotero-context-pane").contains(shell));
+      assert.isTrue(await toggleAssistantWorkspaceSidebar({ window: win }));
+      hooks.onLibraryViewUnload(win, views[0]);
+      assert.isTrue(views[2].root.contains(shell));
+      assert.isNull(
+        views[0].root.querySelector(".zs-assistant-sidebar-button"),
+      );
+      assert.exists(
+        views[2].root.querySelector(".zs-assistant-sidebar-button"),
+      );
+    } finally {
+      await hooks.onMainWindowUnload(win);
+      Zotero.Notifier.registerObserver = register;
+      Zotero.Notifier.unregisterObserver = unregister;
+      dom.window.close();
+    }
+    assert.isUndefined(notify);
   });
 
   it("retries menu initialization when item menu appears late", async function () {

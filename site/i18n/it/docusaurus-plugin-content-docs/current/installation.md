@@ -6,6 +6,8 @@
 - **Piattaforma**: Windows 10+, macOS 12+, Linux (x86_64 / x86 / ARM64 / ARM)
 
 > **Informazioni sulle versioni di Zotero**: questo plugin supporta Zotero 7, 9 e 10. Su Windows e Linux vengono testate le versioni rappresentative 7.0.32, 9.0.6 e 10.0.1. Per Zotero 10 su macOS, l'evidenza attuale è uno smoke test formale dell'XPI non bloccante; non implica la copertura di tutte le precedenti versioni di manutenzione.
+>
+> Il manifest di sviluppo ammette Zotero 11. La verifica su 11.0.1 è ancora in sospeso. Il plugin pubblicato e i flussi ufficiali richiedono ancora Zotero 10 o precedente.
 
 ## Installazione del Plugin
 

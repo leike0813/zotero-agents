@@ -2,6 +2,10 @@
 
 This document is the human-facing SSOT for how Zotero host capabilities are exposed inside Zotero Agents. It defines the relationship between native Zotero APIs, the canonical broker, workflow projection, Host Bridge, MCP, and private native mutation primitives.
 
+## Library views in Zotero 11
+
+Selection reads capture the invoking window and its selected library view before waiting for the host. A closed view fails the read. Paging still verifies the selection basis. Navigation uses the target window’s active library tab, including its last active library when a reader is selected. It rechecks the window and view across asynchronous tree operations. A missing or replaced view returns `unavailable` without opening another tab or using a different window. Legacy hosts use their single library tab.
+
 ## Core Model
 
 The stable layering is:

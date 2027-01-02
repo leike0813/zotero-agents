@@ -1,3 +1,9 @@
+import {
+  libraryElement,
+  libraryPane,
+  selectedTabIsLibrary,
+  type LibraryView,
+} from "../../../utils/runtimeCompatibility";
 import { config } from "../../../../package.json";
 import { subscribeAcpModelFavorites } from "../../acp/acpModelFavorites";
 import { workflowSubmissionQueue } from "../../../jobQueue/workflowSubmissionQueue";
@@ -179,6 +185,8 @@ type AssistantWorkspaceLogTab = AssistantWorkspaceTab | "shell";
 type SidebarButtonElement = XULElement | Element;
 
 type MountedSidebarDock = {
+  view?: LibraryView;
+  removeListener?: () => void;
   button: SidebarButtonElement | null;
   container: XULElement | null;
 };
@@ -197,9 +205,12 @@ export type AssistantWorkspaceHostRuntime = {
   activeTab: AssistantWorkspaceTab;
   skillRunnerAttachedFrameWindow?: Window | null;
   library: MountedSidebarDock;
+  docks: Map<LibraryView | undefined, MountedSidebarDock>;
+  activation: number;
   reader: MountedSidebarDock;
   shell: AssistantWorkspaceShell;
   removeMessageListener?: () => void;
+  removeTabObserver?: () => void;
   removeAcpChatPanelSubscription?: () => void;
   removeReplySubmissionSubscription?: () => void;
   removeAcpSkillRunSubscription?: () => void;
@@ -467,18 +478,13 @@ function resolvePreferredTarget(
   win: _ZoteroTypes.MainWindow,
 ): AcpSidebarTarget {
   const tabs = (win as any).Zotero_Tabs;
-  const selectedIndex = Number(tabs?.selectedIndex || 0);
-  return selectedIndex > 0 ||
-    String(tabs?.selectedType || "").trim() === "reader"
-    ? "reader"
-    : "library";
+  return selectedTabIsLibrary(tabs) ? "library" : "reader";
 }
 
 function selectedTabUsesPluginOnlyContextPane(win: _ZoteroTypes.MainWindow) {
   const tabs = (win as any).Zotero_Tabs;
-  const selectedIndex = Number(tabs?.selectedIndex || 0);
   const selectedType = String(tabs?.selectedType || "").trim();
-  return selectedIndex > 0 && selectedType !== "reader";
+  return !selectedTabIsLibrary(tabs) && selectedType !== "reader";
 }
 
 function waitForTimeout(delayMs: number) {
@@ -502,11 +508,13 @@ async function waitForShellFrameWindow(
   return null;
 }
 
-function getLibraryRoots(win: _ZoteroTypes.MainWindow) {
-  const itemPane = win.document.getElementById("zotero-item-pane");
-  const defaultDeck = itemPane?.querySelector("#zotero-item-pane-content");
+function getLibraryRoots(win: _ZoteroTypes.MainWindow, view?: LibraryView) {
+  const itemPane = libraryElement(win, view, "zotero-item-pane");
+  const defaultDeck = itemPane?.querySelector(
+    ".zotero-item-pane-content, [id='zotero-item-pane-content']",
+  );
   const sidenav = itemPane?.querySelector(
-    "#zotero-view-item-sidenav",
+    ".zotero-view-item-sidenav, [id='zotero-view-item-sidenav']",
   ) as XULElement | null;
   return { itemPane, defaultDeck, sidenav };
 }
@@ -520,15 +528,18 @@ function getReaderRoots(win: _ZoteroTypes.MainWindow) {
   return { contextPane, contextInner, sidenav };
 }
 
-function ensureLibraryPaneExpanded(win: _ZoteroTypes.MainWindow) {
-  const itemPane = win.document.getElementById("zotero-item-pane");
-  const splitter = win.document.getElementById("zotero-items-splitter");
+function ensureLibraryPaneExpanded(
+  win: _ZoteroTypes.MainWindow,
+  view?: LibraryView,
+) {
+  const itemPane = libraryElement(win, view, "zotero-item-pane");
+  const splitter = libraryElement(win, view, "zotero-items-splitter");
   if (!itemPane || !splitter) {
     return false;
   }
-  if (itemPane.getAttribute("collapsed") === "true") {
+  if (itemPane.hasAttribute("collapsed")) {
     splitter.setAttribute("state", "open");
-    itemPane.setAttribute("collapsed", "false");
+    itemPane.removeAttribute("collapsed");
   }
   return true;
 }
@@ -685,7 +696,7 @@ function deactivateTarget(
   host: AssistantWorkspaceHostRuntime,
   target: AcpSidebarTarget,
 ) {
-  const libraryRoots = getLibraryRoots(host.win);
+  const libraryRoots = getLibraryRoots(host.win, host.library.view);
   const readerRoots = getReaderRoots(host.win);
   if (target === "library") {
     setSidebarContainerVisible(host.library.container, false);
@@ -1559,9 +1570,7 @@ async function dockAssistantWorkspaceShell(
     );
     return false;
   }
-  if (frame.parentNode !== dock.container) {
-    dock.container.appendChild(frame);
-  }
+  if (frame.parentNode !== dock.container) moveShell(frame, dock.container);
   const frameWindow = await waitForShellFrameWindow(host);
   if (!frameWindow) {
     logAssistantWorkspaceDebug(
@@ -1608,16 +1617,79 @@ function commitAssistantWorkspaceTarget(
   );
 }
 
-function mountLibraryPane(host: AssistantWorkspaceHostRuntime) {
-  const roots = getLibraryRoots(host.win);
-  if (!roots.itemPane || !roots.sidenav || host.library.container) {
+function moveShell(frame: Element, container: Element) {
+  if (frame.isConnected && container.isConnected && "moveBefore" in container) {
+    (
+      container as Element & {
+        moveBefore(node: Node, before: Node | null): void;
+      }
+    ).moveBefore(frame, null);
+  } else {
+    container.appendChild(frame);
+  }
+}
+
+function syncAssistantLibraryView(win: _ZoteroTypes.MainWindow) {
+  const host = hosts.get(win);
+  const view = libraryPane(win)?.libraryView;
+  if (!host || !view?.loaded || !selectedTabIsLibrary((win as any).Zotero_Tabs))
+    return;
+  const dock = host.docks.get(view);
+  if (!dock || host.library === dock) return;
+  const old = host.library;
+  host.library = dock;
+  host.activation++;
+  if (host.activeTarget !== "library" || !host.shell.frame || !dock.container)
+    return;
+  getLibraryRoots(win, old.view).defaultDeck?.removeAttribute("hidden");
+  setSidebarContainerVisible(old.container, false);
+  setButtonSelected(old.button, false);
+  setDockActive(old, "library", false);
+  ensureLibraryPaneExpanded(win, view);
+  getLibraryRoots(win, view).defaultDeck?.setAttribute("hidden", "true");
+  setSidebarContainerVisible(dock.container, true);
+  setButtonSelected(dock.button, true);
+  setDockActive(dock, "library", true);
+  moveShell(host.shell.frame, dock.container);
+}
+
+export function removeAssistantLibraryView(
+  win: _ZoteroTypes.MainWindow,
+  view?: LibraryView,
+) {
+  const host = hosts.get(win);
+  const dock = host?.docks.get(view);
+  if (!host || !dock) return;
+  if (host.library === dock) {
+    host.activation++;
+    deactivateTarget(host, "library");
+    host.library = { button: null, container: null };
+  }
+  const frame = host.shell.frame;
+  if (frame && frame.parentNode === dock.container && host.reader.container) {
+    moveShell(frame, host.reader.container);
+  }
+  dock.removeListener?.();
+  dock.button?.remove();
+  dock.container?.remove();
+  host.docks.delete(view);
+}
+
+export function mountAssistantLibraryView(
+  win: _ZoteroTypes.MainWindow,
+  view?: LibraryView,
+) {
+  const host = hosts.get(win);
+  if (!host || host.docks.has(view)) return;
+  const roots = getLibraryRoots(win, view);
+  if (!roots.itemPane || !roots.sidenav) {
     return;
   }
   const doc = host.win.document;
   const button = buildSidebarButton(
     doc,
     host.win,
-    `${config.addonRef}-library-assistant-workspace-mode`,
+    `${config.addonRef}-library-assistant-workspace-mode${view ? "-" + view.tabID : ""}`,
     localize("task-dashboard-sidebar-assistant", "Assistant"),
   );
   button.addEventListener("command", () => {
@@ -1629,22 +1701,27 @@ function mountLibraryPane(host: AssistantWorkspaceHostRuntime) {
   applySidebarPaneContainerStyles(container);
   setDockActive({ button, container }, "library", false);
   roots.itemPane.insertBefore(container, roots.sidenav);
-  roots.sidenav.addEventListener(
-    "click",
-    (event: Event) => {
-      const target = event.target as Element | null;
-      if (!target) return;
-      if (target === button || target.closest(`#${button.id}`)) {
-        return;
-      }
-      if (host.activeTarget === "library") deactivateTarget(host, "library");
-    },
-    true,
-  );
-  host.library = {
+  const onClick = (event: Event) => {
+    const target = event.target as Element | null;
+    if (!target) return;
+    if (target === button || button.contains(target)) {
+      return;
+    }
+    if (host.library.button === button && host.activeTarget === "library")
+      deactivateTarget(host, "library");
+  };
+  roots.sidenav.addEventListener("click", onClick, true);
+  const dock = {
     button,
     container,
+    removeListener: () =>
+      roots.sidenav?.removeEventListener("click", onClick, true),
+    view,
   };
+  host.docks.set(view, dock);
+  if (!view) host.library = dock;
+  else syncAssistantLibraryView(win);
+  updateAssistantAttentionIndicator(host);
 }
 
 function mountReaderPane(host: AssistantWorkspaceHostRuntime) {
@@ -1673,22 +1750,22 @@ function mountReaderPane(host: AssistantWorkspaceHostRuntime) {
   applySidebarPaneContainerStyles(container);
   setDockActive({ button, container }, "reader", false);
   roots.contextInner.parentElement?.insertBefore(container, roots.contextInner);
-  roots.sidenav.addEventListener(
-    "click",
-    (event: Event) => {
-      const target = event.target as Element | null;
-      if (!target) return;
-      if (target === button || target.closest(`#${button.id}`)) {
-        return;
-      }
-      if (host.activeTarget === "reader") deactivateTarget(host, "reader");
-    },
-    true,
-  );
-  host.reader = {
+  const onClick = (event: Event) => {
+    const target = event.target as Element | null;
+    if (!target) return;
+    if (target === button || button.contains(target)) {
+      return;
+    }
+    if (host.activeTarget === "reader") deactivateTarget(host, "reader");
+  };
+  roots.sidenav.addEventListener("click", onClick, true);
+  const dock = {
     button,
     container,
+    removeListener: () =>
+      roots.sidenav?.removeEventListener("click", onClick, true),
   };
+  host.reader = dock;
 }
 
 async function activateTarget(
@@ -1701,7 +1778,17 @@ async function activateTarget(
     "Assistant Workspace target activation started.",
     { target },
   );
-  const libraryRoots = getLibraryRoots(host.win);
+  if (target === "library") {
+    const pane = libraryPane(host.win);
+    if (pane && "libraryView" in pane) {
+      const dock = pane.libraryView?.loaded && host.docks.get(pane.libraryView);
+      if (!dock) return false;
+      syncAssistantLibraryView(host.win);
+      if (host.library !== dock) return false;
+    }
+  }
+  const activation = ++host.activation;
+  const libraryRoots = getLibraryRoots(host.win, host.library.view);
   const readerRoots = getReaderRoots(host.win);
   installMessageBridge(host);
   if (
@@ -1713,7 +1800,7 @@ async function activateTarget(
     detachSkillRunnerFromShell(host, "target-switch-away");
   }
   if (target === "library") {
-    if (!ensureLibraryPaneExpanded(host.win)) {
+    if (!ensureLibraryPaneExpanded(host.win, host.library.view)) {
       logAssistantWorkspaceDebug(
         host,
         "activate-target-drop-library-pane",
@@ -1730,6 +1817,7 @@ async function activateTarget(
     setSidebarContainerVisible(host.library.container, true);
     setButtonSelected(host.library.button, true);
     const docked = await dockAssistantWorkspaceShell(host, "library");
+    if (activation !== host.activation) return false;
     if (!docked) {
       appendRuntimeLog({
         level: "warn",
@@ -1756,6 +1844,7 @@ async function activateTarget(
     if (host.activeTab === "acp-chat") {
       await preloadAcpChatBackendsForWorkspaceInit(host, "library");
     }
+    if (activation !== host.activation) return false;
     commitAssistantWorkspaceTarget(host, "library");
     return true;
   }
@@ -1773,6 +1862,7 @@ async function activateTarget(
   setSidebarContainerVisible(host.reader.container, true);
   setButtonSelected(host.reader.button, true);
   const docked = await dockAssistantWorkspaceShell(host, "reader");
+  if (activation !== host.activation) return false;
   if (!docked) {
     appendRuntimeLog({
       level: "warn",
@@ -1798,6 +1888,7 @@ async function activateTarget(
   if (host.activeTab === "acp-chat") {
     await preloadAcpChatBackendsForWorkspaceInit(host, "reader");
   }
+  if (activation !== host.activation) return false;
   commitAssistantWorkspaceTarget(host, "reader");
   return true;
 }
@@ -1827,6 +1918,8 @@ export function installAssistantWorkspaceSidebarShell(
     shellHandshakeAttempt: 0,
     skillRunnerRefreshGeneration: 0,
     library: { button: null, container: null },
+    docks: new Map(),
+    activation: 0,
     reader: { button: null, container: null },
     shell: {
       frame: null,
@@ -2089,7 +2182,6 @@ export function installAssistantWorkspaceSidebarShell(
         );
       });
   }
-  mountLibraryPane(host);
   mountReaderPane(host);
   host.removeAcpChatPanelSubscription = subscribeAcpChatWorkspaceChanges(
     (change) => {
@@ -2296,6 +2388,28 @@ export function installAssistantWorkspaceSidebarShell(
     });
   updateAssistantAttentionIndicator(host);
   hosts.set(win, host);
+  if (libraryPane(win)?.libraryViews) {
+    const tabs = (win as any).Zotero_Tabs;
+    const token = Zotero.Notifier.registerObserver(
+      {
+        notify(event, _type, ids, data) {
+          if (event !== "select" || !tabs?.windowID) return;
+          const id = String(ids[0]);
+          if (
+            id === tabs.selectedID &&
+            data?.[id]?.windowID === tabs.windowID
+          ) {
+            syncAssistantLibraryView(win);
+          }
+        },
+      },
+      ["tab"],
+      config.addonID,
+    );
+    host.removeTabObserver = () => Zotero.Notifier.unregisterObserver(token);
+  } else {
+    mountAssistantLibraryView(win);
+  }
   return host;
 }
 
@@ -2305,6 +2419,7 @@ export function removeAssistantWorkspaceSidebarShell(
   const typedWin = win as _ZoteroTypes.MainWindow;
   const host = hosts.get(typedWin);
   if (!host) return;
+  host.removeTabObserver?.();
   host.removeMessageListener?.();
   host.removeAcpChatPanelSubscription?.();
   host.removeReplySubmissionSubscription?.();
@@ -2332,8 +2447,10 @@ export function removeAssistantWorkspaceSidebarShell(
   }
   clearShellBridge(host.shell);
   host.shell.frame?.remove();
-  host.library.button?.remove();
-  host.library.container?.remove();
+  host.activation++;
+  for (const view of host.docks.keys())
+    removeAssistantLibraryView(typedWin, view);
+  host.reader.removeListener?.();
   host.reader.button?.remove();
   host.reader.container?.remove();
   hosts.delete(typedWin);
@@ -2468,17 +2585,14 @@ export async function toggleAssistantWorkspaceSidebar(args?: {
         return true;
       }
     }
-    if (args?.target && host.activeTarget !== args.target) {
-      await activateTarget(host, args.target);
-      return true;
-    }
+    const target = args?.target ?? resolvePreferredTarget(win);
+    if (host.activeTarget !== target) return activateTarget(host, target);
     closeActiveSidebarHost(host);
     return false;
   }
-  await openAssistantWorkspaceSidebar({
+  return openAssistantWorkspaceSidebar({
     window: win,
     tab: args?.tab,
     target: args?.target,
   });
-  return true;
 }

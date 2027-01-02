@@ -94,6 +94,8 @@ Quattro sottosistemi alimentano il plugin:
 - **Analisi PDF con MinerU (facoltativa)**: un token API [MinerU](https://mineru.net) (oppure un endpoint HTTP compatibile self-hosted)
 
 > **Supporto delle versioni di Zotero:** il manifest di produzione è indirizzato a Zotero dalla 7 alla 10. I gate automatici su host reale verificano release rappresentative bloccate — **7.0.32**, **9.0.6** e **10.0.1** — su Windows x64 e Linux x64. Su macOS Intel e Apple Silicon vengono eseguiti smoke test con XPI formale su Zotero 10 come evidenza non bloccante. I gate sulle versioni rappresentative verificano esattamente quelle build, non ogni patch release storica.
+>
+> Il manifest di sviluppo ammette Zotero 11. La verifica su 11.0.1 è ancora in sospeso. Il plugin pubblicato e i flussi ufficiali richiedono ancora Zotero 10 o precedente.
 
 ### Tipi di backend
 

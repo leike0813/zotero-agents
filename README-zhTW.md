@@ -94,6 +94,8 @@ Zotero Agents 把 AI Agent 直接帶進 Zotero，讓整個文獻庫成為端到�
 - **MinerU PDF 解析（選用）**：[MinerU](https://mineru.net) API Token（或相容的自架 HTTP 端點）
 
 > **Zotero 版本支援：** 正式 manifest 涵蓋 Zotero 7 至 10。自動化實機門檻在 Windows x64 與 Linux x64 上驗證固定的代表版本——**7.0.32**、**9.0.6** 與 **10.0.1**。macOS Intel 與 Apple Silicon 以正式 XPI 的 Zotero 10 smoke 檢查作為非阻斷證據。代表版本門檻驗證的是這些確切建置，而非每一個歷史修補版本。
+>
+> 開發版清單已允許 Zotero 11，尚待 11.0.1 實機驗證。已發布的外掛與官方工作流程仍需 Zotero 10 或更早版本。
 
 ### 後端類型
 

@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { selectedTabIsLibrary } from "../../src/utils/runtimeCompatibility";
 import {
   getProjectRoot,
   joinPath,
@@ -11,6 +12,27 @@ async function readProjectFile(relativePath: string) {
 }
 
 describe("skillrunner sidebar host runtime", function () {
+  it("uses library identity even when tabs are reordered or unloaded", function () {
+    assert.isTrue(
+      selectedTabIsLibrary({
+        selectedIsLibrary: true,
+        selectedIndex: 2,
+        selectedType: "library-unloaded",
+      }),
+    );
+    assert.isFalse(
+      selectedTabIsLibrary({
+        selectedIsLibrary: false,
+        selectedIndex: 0,
+        selectedType: "reader",
+      }),
+    );
+    assert.isFalse(
+      selectedTabIsLibrary({ selectedIndex: 1, selectedType: "reader" }),
+    );
+    assert.isTrue(selectedTabIsLibrary({ selectedIndex: 0 }));
+  });
+
   it("uses the unified Assistant workspace as the only active sidebar browser host", async function () {
     const ts = await readProjectFile(
       "src/modules/assistant/workspace/assistantWorkspaceSidebar.ts",

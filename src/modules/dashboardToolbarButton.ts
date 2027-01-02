@@ -1,3 +1,8 @@
+import {
+  libraryElement,
+  libraryPane,
+  type LibraryView,
+} from "../utils/runtimeCompatibility";
 import { config } from "../../package.json";
 import { getStringOrFallback } from "../utils/locale";
 import { rebuildWorkflowActionPopup } from "./workflow/ui/workflowMenu";
@@ -20,7 +25,8 @@ const SKILLRUNNER_ATTENTION_ICON_URI = `chrome://${config.addonRef}/content/icon
 
 const localize = getStringOrFallback;
 
-function resolveToolbarHost(win: _ZoteroTypes.MainWindow) {
+function resolveToolbarHost(win: _ZoteroTypes.MainWindow, view?: LibraryView) {
+  if (view) return view.getElement("zotero-items-toolbar");
   const doc = win.document;
   return (
     doc.getElementById("zotero-items-toolbar") ||
@@ -74,7 +80,10 @@ function resolveNextSiblingInHost(host: Element, reference: Element) {
   return null;
 }
 
-function resolveInsertAnchor(host: Element, doc: Document) {
+function resolveInsertAnchor(
+  host: Element,
+  doc: ReturnType<typeof toolbarScope>,
+) {
   const directAnchorIds = [
     "zotero-tb-search",
     "zotero-tb-search-spinner",
@@ -105,7 +114,10 @@ function resolveInsertAnchor(host: Element, doc: Document) {
   return null;
 }
 
-function resolveInsertAfterSearchAnchor(host: Element, doc: Document) {
+function resolveInsertAfterSearchAnchor(
+  host: Element,
+  doc: ReturnType<typeof toolbarScope>,
+) {
   const searchAnchor = resolveInsertAnchor(host, doc);
   if (!searchAnchor) {
     return null;
@@ -185,9 +197,10 @@ function removeLegacySkillRunnerAttentionButton(doc: Document) {
 function ensureExecuteWorkflowToolbarButton(
   win: _ZoteroTypes.MainWindow,
   host: Element,
+  scope: ReturnType<typeof toolbarScope>,
 ) {
   const doc = win.document;
-  const existing = doc.getElementById(EXECUTE_WORKFLOW_BUTTON_ID);
+  const existing = doc.getElementById(scope.id(EXECUTE_WORKFLOW_BUTTON_ID));
   if (existing) {
     return;
   }
@@ -197,7 +210,7 @@ function ensureExecuteWorkflowToolbarButton(
     "task-dashboard-toolbar-execute-workflow",
     "Execute Workflow",
   );
-  button.id = EXECUTE_WORKFLOW_BUTTON_ID;
+  button.id = scope.id(EXECUTE_WORKFLOW_BUTTON_ID);
   button.setAttribute("class", "zotero-tb-button");
   button.setAttribute("tooltiptext", tooltip);
   button.setAttribute("aria-label", tooltip);
@@ -210,7 +223,7 @@ function ensureExecuteWorkflowToolbarButton(
   );
 
   const popup = doc.createXULElement("menupopup") as XULElement;
-  popup.id = EXECUTE_WORKFLOW_POPUP_ID;
+  popup.id = scope.id(EXECUTE_WORKFLOW_POPUP_ID);
   popup.addEventListener("popupshowing", (event: Event) => {
     if (event.target !== popup) {
       return;
@@ -225,7 +238,7 @@ function ensureExecuteWorkflowToolbarButton(
 
   const noteAnchor = resolveDirectChildForHost(
     host,
-    doc.getElementById(NOTE_ADD_BUTTON_ID),
+    scope.getElementById(NOTE_ADD_BUTTON_ID),
   );
   if (noteAnchor) {
     const nextSibling = resolveNextSiblingInHost(host, noteAnchor);
@@ -235,7 +248,7 @@ function ensureExecuteWorkflowToolbarButton(
       nextSibling,
     );
   } else {
-    const fallbackAnchor = resolveInsertAnchor(host, doc);
+    const fallbackAnchor = resolveInsertAnchor(host, scope);
     insertWithAnchor(
       host,
       button as Element & { style?: CSSStyleDeclaration },
@@ -256,9 +269,10 @@ function ensureExecuteWorkflowToolbarButton(
 function ensureDashboardOnlyToolbarButton(
   win: _ZoteroTypes.MainWindow,
   host: Element,
+  scope: ReturnType<typeof toolbarScope>,
 ) {
   const doc = win.document;
-  const existing = doc.getElementById(DASHBOARD_BUTTON_ID);
+  const existing = doc.getElementById(scope.id(DASHBOARD_BUTTON_ID));
   if (existing) {
     return;
   }
@@ -268,7 +282,7 @@ function ensureDashboardOnlyToolbarButton(
     "task-dashboard-toolbar-open",
     "Open Zotero Agents Workspace",
   );
-  button.id = DASHBOARD_BUTTON_ID;
+  button.id = scope.id(DASHBOARD_BUTTON_ID);
   button.setAttribute("class", "zotero-tb-button zs-workspace-toolbar-button");
   button.setAttribute("tooltiptext", tooltip);
   button.setAttribute("aria-label", tooltip);
@@ -287,7 +301,7 @@ function ensureDashboardOnlyToolbarButton(
   button.addEventListener("command", () => {
     void addon.hooks.onPrefsEvent("openDashboard", { window: win });
   });
-  const anchor = resolveInsertAnchor(host, doc);
+  const anchor = resolveInsertAnchor(host, scope);
   insertWithAnchor(
     host,
     button as Element & { style?: CSSStyleDeclaration },
@@ -306,9 +320,10 @@ function ensureDashboardOnlyToolbarButton(
 function ensureSkillRunnerToolbarButton(
   win: _ZoteroTypes.MainWindow,
   host: Element,
+  scope: ReturnType<typeof toolbarScope>,
 ) {
   const doc = win.document;
-  const existing = doc.getElementById(SKILLRUNNER_BUTTON_ID);
+  const existing = doc.getElementById(scope.id(SKILLRUNNER_BUTTON_ID));
   if (existing) {
     installWorkspaceToolbarTaskPopover({
       window: win,
@@ -322,7 +337,7 @@ function ensureSkillRunnerToolbarButton(
     "task-dashboard-toolbar-open-skillrunner",
     "Open/Close Assistant Sidebar",
   );
-  button.id = SKILLRUNNER_BUTTON_ID;
+  button.id = scope.id(SKILLRUNNER_BUTTON_ID);
   button.setAttribute(
     "class",
     "zotero-tb-button zs-skillrunner-toolbar-button",
@@ -346,7 +361,7 @@ function ensureSkillRunnerToolbarButton(
   button.addEventListener("command", () => {
     void addon.hooks.onPrefsEvent("toggleAssistantSidebar", { window: win });
   });
-  const anchor = resolveInsertAfterSearchAnchor(host, doc);
+  const anchor = resolveInsertAfterSearchAnchor(host, scope);
   insertWithAnchor(
     host,
     button as Element & { style?: CSSStyleDeclaration },
@@ -366,6 +381,16 @@ function ensureSkillRunnerToolbarButton(
   });
 }
 
+function toolbarScope(
+  win: Window | _ZoteroTypes.MainWindow,
+  view?: LibraryView,
+) {
+  return {
+    id: (base: string) => (view ? base + "-" + view.tabID : base),
+    getElementById: (id: string) => libraryElement(win, view, id),
+  };
+}
+
 export function updateAssistantToolbarAttention(
   win: Window | _ZoteroTypes.MainWindow,
   waitingCount: number,
@@ -374,10 +399,15 @@ export function updateAssistantToolbarAttention(
   if (!doc) {
     return;
   }
-  const button = doc.getElementById(SKILLRUNNER_BUTTON_ID);
-  if (!button) {
-    return;
+  for (const view of libraryPane(win)?.libraryViews ?? [undefined]) {
+    const button = doc.getElementById(
+      toolbarScope(win, view).id(SKILLRUNNER_BUTTON_ID),
+    );
+    if (button) setToolbarAttention(button, waitingCount);
   }
+}
+
+function setToolbarAttention(button: Element, waitingCount: number) {
   const count = Math.max(0, Math.floor(Number(waitingCount) || 0));
   const hasAttention = count > 0;
   button.setAttribute("data-attention", hasAttention ? "true" : "false");
@@ -392,32 +422,43 @@ export function updateAssistantToolbarAttention(
   );
 }
 
-export function ensureDashboardToolbarButton(win: _ZoteroTypes.MainWindow) {
-  const host = resolveToolbarHost(win);
+export function ensureDashboardToolbarButton(
+  win: _ZoteroTypes.MainWindow,
+  view?: LibraryView,
+) {
+  const scope = toolbarScope(win, view);
+  const host = resolveToolbarHost(win, view);
   if (!host) {
     return;
   }
   removeLegacySkillRunnerAttentionButton(win.document);
-  ensureExecuteWorkflowToolbarButton(win, host);
-  ensureDashboardOnlyToolbarButton(win, host);
-  ensureSkillRunnerToolbarButton(win, host);
+  ensureExecuteWorkflowToolbarButton(win, host, scope);
+  ensureDashboardOnlyToolbarButton(win, host, scope);
+  ensureSkillRunnerToolbarButton(win, host, scope);
 }
 
 export function removeDashboardToolbarButton(
   win: Window | _ZoteroTypes.MainWindow,
+  view?: LibraryView,
 ) {
+  const views = !view && libraryPane(win)?.libraryViews;
+  if (views) {
+    for (const current of views) removeDashboardToolbarButton(win, current);
+    return;
+  }
+  const scope = toolbarScope(win, view);
   const doc = (win as _ZoteroTypes.MainWindow)?.document;
   if (!doc) {
     return;
   }
-  const execute = doc.getElementById(EXECUTE_WORKFLOW_BUTTON_ID);
+  const execute = doc.getElementById(scope.id(EXECUTE_WORKFLOW_BUTTON_ID));
   execute?.remove();
-  const skillRunner = doc.getElementById(SKILLRUNNER_BUTTON_ID);
+  const skillRunner = doc.getElementById(scope.id(SKILLRUNNER_BUTTON_ID));
   if (skillRunner) {
     uninstallWorkspaceToolbarTaskPopover({ anchor: skillRunner });
   }
   skillRunner?.remove();
   removeLegacySkillRunnerAttentionButton(doc);
-  const existing = doc.getElementById(DASHBOARD_BUTTON_ID);
+  const existing = doc.getElementById(scope.id(DASHBOARD_BUTTON_ID));
   existing?.remove();
 }

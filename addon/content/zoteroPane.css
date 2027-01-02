@@ -118,9 +118,11 @@
   filter: saturate(1.2);
 }
 
-#zotero-view-item-sidenav .zs-assistant-sidebar-button,
+:is(#zotero-view-item-sidenav, .zotero-view-item-sidenav)
+  .zs-assistant-sidebar-button,
 #zotero-context-pane-sidenav .zs-assistant-sidebar-button,
-#zotero-view-item-sidenav .zs-skillrunner-sidebar-button,
+:is(#zotero-view-item-sidenav, .zotero-view-item-sidenav)
+  .zs-skillrunner-sidebar-button,
 #zotero-context-pane-sidenav .zs-skillrunner-sidebar-button {
   width: 28px !important;
   height: 28px !important;
@@ -129,9 +131,13 @@
   padding: 4px !important;
 }
 
-#zotero-view-item-sidenav .zs-assistant-sidebar-button > .toolbarbutton-icon,
+:is(#zotero-view-item-sidenav, .zotero-view-item-sidenav)
+  .zs-assistant-sidebar-button
+  > .toolbarbutton-icon,
 #zotero-context-pane-sidenav .zs-assistant-sidebar-button > .toolbarbutton-icon,
-#zotero-view-item-sidenav .zs-skillrunner-sidebar-button > .toolbarbutton-icon,
+:is(#zotero-view-item-sidenav, .zotero-view-item-sidenav)
+  .zs-skillrunner-sidebar-button
+  > .toolbarbutton-icon,
 #zotero-context-pane-sidenav
   .zs-skillrunner-sidebar-button
   > .toolbarbutton-icon {

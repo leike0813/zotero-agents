@@ -6,6 +6,8 @@
 - **Plataforma**: Windows 10+, macOS 12+, Linux (x86_64 / x86 / ARM64 / ARM)
 
 > **Sobre las versiones de Zotero**: Este complemento es compatible con Zotero 7, 9 y 10. En Windows y Linux se prueban las versiones representativas 7.0.32, 9.0.6 y 10.0.1. Para Zotero 10 en macOS, la evidencia actual es una prueba de humo formal del XPI no bloqueante; no implica cobertura de todas las versiones de parche anteriores.
+>
+> El manifiesto de desarrollo admite Zotero 11. Falta validar la versión 11.0.1. El complemento publicado y los flujos oficiales aún requieren Zotero 10 o anterior.
 
 ## Instalación del complemento
 

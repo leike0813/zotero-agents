@@ -1549,6 +1549,29 @@ describe("System E2E Phase 2 ACP and SkillRunner", function () {
               target: "library",
             }),
           );
+          const win = Zotero.getMainWindow() as any;
+          const tabs = win.Zotero_Tabs;
+          if (tabs.addLibraryTab) {
+            const first = win.ZoteroPane.libraryView;
+            const shell = first.querySelector('[data-zs-assistant-shell="true"]');
+            assert.exists(shell);
+            const doc = shell.contentDocument;
+            const id = tabs.addLibraryTab({ select: true });
+            try {
+              for (let i = 0; i < 100 && !win.ZoteroPane.getLibraryView(id)?.contains(shell); i++) {
+                await new Promise(resolve => setTimeout(resolve, 100));
+              }
+              const second = win.ZoteroPane.getLibraryView(id);
+              assert.isTrue(second.contains(shell));
+              assert.strictEqual(shell.contentDocument, doc);
+              assert.lengthOf(second.querySelectorAll(".zs-workspace-toolbar-button"), 1);
+              tabs.select(first.tabID);
+              assert.isTrue(first.contains(shell));
+            } finally {
+              tabs.select(first.tabID);
+              tabs.close(id);
+            }
+          }
           let selectedInChrome = false;
           for (let attempt = 0; attempt < 100; attempt += 1) {
             const shell = (

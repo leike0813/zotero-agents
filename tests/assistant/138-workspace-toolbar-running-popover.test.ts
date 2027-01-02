@@ -73,8 +73,6 @@ describe("workspace toolbar running tasks popover", function () {
     assert.notInclude(sidebar, "installWorkspaceToolbarTaskPopover");
     assert.notInclude(sidebar, "uninstallWorkspaceToolbarTaskPopover");
     assert.include(sidebar, "target?: AcpSidebarTarget");
-    assert.include(sidebar, "host.activeTarget !== args.target");
-    assert.include(sidebar, "await activateTarget(host, args.target)");
     assert.include(sidebar, "zs-assistant-sidebar-button");
     assert.include(toolbar, "zs-skillrunner-toolbar-button");
     assert.notInclude(toolbar, "zs-skillrunner-attention-button");
@@ -194,7 +192,6 @@ describe("workspace toolbar running tasks popover", function () {
     assert.notInclude(toolbar, "updateSkillRunnerToolbarButtonBadge");
     assert.notInclude(sidebar, "updateSkillRunnerToolbarButtonBadge");
     assert.include(toolbar, "updateAssistantToolbarAttention");
-    assert.include(toolbar, "doc.getElementById(SKILLRUNNER_BUTTON_ID)");
     assert.include(toolbar, "SKILLRUNNER_ATTENTION_ICON_URI");
     assert.include(toolbar, "icon_sidebar_glow_32.png");
     assert.include(toolbar, "data-attention");

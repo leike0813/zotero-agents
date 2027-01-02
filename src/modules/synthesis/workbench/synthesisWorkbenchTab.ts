@@ -6537,6 +6537,10 @@ function cleanupSynthesisRuntime(runtime: SynthesisWorkbenchRuntime) {
   synthesisWorkbenchRuntimes.delete(runtime);
 }
 
+export function releaseSynthesisWindow(win: Window) {
+  if (synthesisWorkbenchTab?.window === win) cleanupSynthesisWorkbenchTab();
+}
+
 function cleanupSynthesisWorkbenchTab() {
   if (synthesisWorkbenchTab) {
     cleanupSynthesisRuntime(synthesisWorkbenchTab);
@@ -6710,7 +6714,9 @@ export async function openSynthesisWorkbenchTab(
     snapshotInput?: SynthesisUiSnapshotInput;
   } = {},
 ) {
-  const hostWindow = resolveWorkflowHostWindow(args.window);
+  if (synthesisWorkbenchTab?.window.closed) cleanupSynthesisWorkbenchTab();
+  const hostWindow =
+    synthesisWorkbenchTab?.window || resolveWorkflowHostWindow(args.window);
   const tabs = resolveZoteroTabs(hostWindow);
   if (!hostWindow || !tabs?.add || !tabs.select) {
     throw new Error(
@@ -6722,6 +6728,7 @@ export async function openSynthesisWorkbenchTab(
     select: NonNullable<ZoteroTabs["select"]>;
   };
   if (synthesisWorkbenchTab) {
+    if (args.window && args.window !== hostWindow) hostWindow.focus();
     Zotero_Tabs.select(SYNTHESIS_WORKBENCH_TAB_ID);
     return;
   }
@@ -6736,7 +6743,9 @@ export async function openSynthesisWorkbenchTab(
       iconURI: SYNTHESIS_WORKBENCH_TAB_ICON_URI,
     },
     select: true,
-    onClose: cleanupSynthesisWorkbenchTab,
+    onClose: () => {
+      if (synthesisWorkbenchTab === runtime) cleanupSynthesisWorkbenchTab();
+    },
   });
   const container = result?.container;
   if (!container) {

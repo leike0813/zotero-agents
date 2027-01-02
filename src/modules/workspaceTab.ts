@@ -776,6 +776,10 @@ async function handleAction(
   }
 }
 
+export function releaseWorkspaceWindow(win: Window) {
+  if (workspaceTab?.window === win) cleanupWorkspaceTab();
+}
+
 function cleanupWorkspaceTab() {
   if (workspaceTab) {
     stopWorkspaceHandshake(workspaceTab);
@@ -834,7 +838,8 @@ export async function openZoteroSkillsWorkspaceTab(
     initialDashboardBackendSubview?: "runs" | "management";
   } = {},
 ) {
-  const hostWindow = resolveHostWindow(args.window);
+  if (workspaceTab?.window.closed) cleanupWorkspaceTab();
+  const hostWindow = workspaceTab?.window || resolveHostWindow(args.window);
   const tabs = resolveZoteroTabs(hostWindow);
   if (!hostWindow || !tabs?.add || !tabs.select) {
     throw new Error(
@@ -865,16 +870,20 @@ export async function openZoteroSkillsWorkspaceTab(
           backendSubview: args.initialDashboardBackendSubview,
         }
       : undefined;
-  if (workspaceTab) {
-    workspaceTab.selectedView = args.initialView || workspaceTab.selectedView;
+  const existing = workspaceTab;
+  if (existing) {
+    if (args.window && args.window !== hostWindow) hostWindow.focus();
+    existing.selectedView = args.initialView || existing.selectedView;
     if (dashboardSelection) {
-      workspaceTab.pendingDashboardSelection = dashboardSelection;
+      existing.pendingDashboardSelection = dashboardSelection;
     }
     Zotero_Tabs.select(WORKSPACE_TAB_ID);
-    postSnapshot(workspaceTab, "workspace:snapshot");
-    await syncWorkspaceTabSelectionState(workspaceTab, reopenAssistantSidebar);
-    await mountDashboardRuntimeIfReady(workspaceTab);
-    await mountSynthesisRuntimeIfReady(workspaceTab);
+    postSnapshot(existing, "workspace:snapshot");
+    await syncWorkspaceTabSelectionState(existing, reopenAssistantSidebar);
+    if (workspaceTab !== existing) return;
+    await mountDashboardRuntimeIfReady(existing);
+    if (workspaceTab !== existing) return;
+    await mountSynthesisRuntimeIfReady(existing);
     return;
   }
   const result = Zotero_Tabs.add({
@@ -890,7 +899,9 @@ export async function openZoteroSkillsWorkspaceTab(
       iconURI: WORKSPACE_TAB_ICON_URI,
     },
     select: true,
-    onClose: cleanupWorkspaceTab,
+    onClose: () => {
+      if (workspaceTab === runtime) cleanupWorkspaceTab();
+    },
     onSelect: () => {
       if (!workspaceTab) {
         return;

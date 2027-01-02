@@ -114,6 +114,14 @@ async function onMainWindowLoad({ window }, reason) {
   await Zotero.__addonInstance__?.hooks.onMainWindowLoad(window);
 }
 
+async function onLibraryViewLoad({ window, libraryView }) {
+  await Zotero.__addonInstance__?.hooks.onLibraryViewLoad(window, libraryView);
+}
+
+function onLibraryViewUnload({ window, libraryView }) {
+  Zotero.__addonInstance__?.hooks.onLibraryViewUnload(window, libraryView);
+}
+
 async function onMainWindowUnload({ window }, reason) {
   await Zotero.__addonInstance__?.hooks.onMainWindowUnload(window);
 }

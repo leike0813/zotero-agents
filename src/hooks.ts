@@ -6,7 +6,6 @@ import {
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { getPref, setPref } from "./utils/prefs";
 import { isSystemE2ETestRun } from "./modules/systemE2ETestRun";
-import { createZToolkit } from "./utils/ztoolkit";
 import { registerSelectionSampleMenu } from "./modules/workflow/ui/selectionSample";
 import { registerAcpBackendRefreshCacheDiagnosticMenu } from "./modules/acp/diagnostics/acpBackendRefreshCacheDiagnostic";
 import {
@@ -41,10 +40,14 @@ import {
 import { openBackendManagerDialog } from "./modules/workflow/settings/backendManager";
 import { openTaskDashboard } from "./modules/dashboardHost";
 import {
+  releaseSynthesisWindow,
   notifySynthesisWorkbenchLibraryItemsChanged,
   prewarmSynthesisWorkbenchSurfaces,
 } from "./modules/synthesis/workbench/synthesisWorkbenchTab";
-import { openZoteroSkillsWorkspaceTab } from "./modules/workspaceTab";
+import {
+  openZoteroSkillsWorkspaceTab,
+  releaseWorkspaceWindow,
+} from "./modules/workspaceTab";
 import { openHelpCenterTab } from "./modules/helpCenterTab";
 import {
   LITERATURE_ARTIFACT_MIGRATION_DEFINITION_VERSION,
@@ -126,6 +129,8 @@ import {
 import {
   closeAssistantWorkspaceSidebar,
   installAssistantWorkspaceSidebarShell,
+  mountAssistantLibraryView,
+  removeAssistantLibraryView,
   isAssistantWorkspaceSidebarOpen,
   openAssistantWorkspaceSidebar,
   removeAssistantWorkspaceSidebarShell,
@@ -175,7 +180,11 @@ import {
   type HostBridgeCliInstallPromptState,
 } from "./modules/hostBridge/cli/hostBridgeCliInstallPrompt";
 import { writeHostBridgeWellKnownProfile } from "./modules/hostBridge/cli/hostBridgeProfileStore";
-import { delay } from "./utils/runtimeCompatibility";
+import {
+  delay,
+  libraryPane,
+  type LibraryView,
+} from "./utils/runtimeCompatibility";
 import {
   getDefaultSynthesisClient,
   invalidateDefaultSynthesisClient,
@@ -850,6 +859,8 @@ function unregisterToolkitSafely() {
   getRuntimeToolkit()?.unregisterAll?.();
 }
 
+let registryScan: Promise<unknown> | undefined;
+
 export async function ensureWorkflowRegistryAndMenu(
   win: _ZoteroTypes.MainWindow,
   options?: {
@@ -861,7 +872,10 @@ export async function ensureWorkflowRegistryAndMenu(
     !addon.data.workflow?.workflowsDir ||
     !addon.data.workflow?.loaded?.workflows?.length
   ) {
-    await rescanWorkflowRegistry();
+    registryScan ??= rescanWorkflowRegistry().finally(() => {
+      registryScan = undefined;
+    });
+    await registryScan;
   }
 
   const retryIntervalMs = Math.max(
@@ -874,6 +888,7 @@ export async function ensureWorkflowRegistryAndMenu(
   );
   const menuId = `${addon.data.config.addonRef}-workflows-menu`;
   for (let attempt = 0; attempt < maxMenuRetryAttempts; attempt++) {
+    if (win.closed) return;
     ensureWorkflowMenuForWindow(win);
     if (win.document.getElementById(menuId)) {
       return;
@@ -1342,10 +1357,62 @@ export async function initializeSynthesisBuiltinTagsOnStartup(
   }
 }
 
-async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
-  // Create ztoolkit for every window
-  addon.data.ztoolkit = createZToolkit();
+const windowSetup = new WeakMap<Window, Promise<void>>();
+let debugMenusRegistered = false;
 
+function onMainWindowLoad(win: _ZoteroTypes.MainWindow) {
+  const existing = windowSetup.get(win);
+  if (existing) return existing;
+  const setup = Promise.resolve()
+    .then(() => setupMainWindow(win))
+    .catch((error) => {
+      windowSetup.delete(win);
+      throw error;
+    });
+  windowSetup.set(win, setup);
+  return setup;
+}
+
+function mountLibraryView(win: _ZoteroTypes.MainWindow, view: LibraryView) {
+  if (!view.loaded || win.closed || !windowSetup.has(win)) return;
+  try {
+    ensureDashboardToolbarButton(win, view);
+    mountAssistantLibraryView(win, view);
+  } catch (error) {
+    appendRuntimeLog({
+      level: "warn",
+      scope: "system",
+      component: "plugin-lifecycle",
+      operation: "mount-library-view",
+      phase: "error",
+      stage: "library_view_mount_failed",
+      message: "Library view setup failed",
+      error,
+      details: { tabId: view.tabID, recovery: "retry-on-load" },
+    });
+  }
+}
+
+async function onLibraryViewLoad(
+  win: _ZoteroTypes.MainWindow,
+  view: LibraryView,
+) {
+  const setup = windowSetup.get(win);
+  if (!setup) return;
+  await setup;
+  if (
+    windowSetup.get(win) === setup &&
+    libraryPane(win)?.libraryViews?.includes(view)
+  )
+    mountLibraryView(win, view);
+}
+
+function onLibraryViewUnload(win: _ZoteroTypes.MainWindow, view: LibraryView) {
+  removeAssistantLibraryView(win, view);
+  removeDashboardToolbarButton(win, view);
+}
+
+async function setupMainWindow(win: _ZoteroTypes.MainWindow) {
   const progressToast = createStartupProgressToast();
   const startupSteps: Array<{
     label: string;
@@ -1370,14 +1437,20 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
         "startup-stage-toolbar",
         "Installing toolbar actions",
       ),
-      run: () => ensureDashboardToolbarButton(win),
+      run: () => {
+        if (!libraryPane(win)?.libraryViews) ensureDashboardToolbarButton(win);
+      },
     },
     {
       label: localizedMessage(
         "startup-stage-assistant-sidebar",
         "Installing assistant sidebar",
       ),
-      run: () => installAssistantWorkspaceSidebarShell(win),
+      run: () => {
+        installAssistantWorkspaceSidebarShell(win);
+        for (const view of libraryPane(win)?.libraryViews || [])
+          mountLibraryView(win, view);
+      },
     },
   ];
 
@@ -1388,6 +1461,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
         "Registering debug menu actions",
       ),
       run: () => {
+        if (debugMenusRegistered) return;
         registerSelectionSampleMenu();
         registerAcpBackendRefreshCacheDiagnosticMenu();
         addon.data.ztoolkit.Menu.register("menuTools", {
@@ -1399,6 +1473,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
           ),
           commandListener: previewAnnouncements,
         });
+        debugMenusRegistered = true;
       },
     });
   }
@@ -1410,6 +1485,10 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
         progress: index * progressUnit,
         text: step.label,
       });
+      if (win.closed || !windowSetup.has(win)) {
+        progressToast?.close();
+        return;
+      }
       await step.run();
       progressToast?.update({
         progress: (index + 1) * progressUnit,
@@ -1433,11 +1512,14 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
-  closeVisibleWorkflowToasts();
+  windowSetup.delete(win);
+  releaseWorkspaceWindow(win);
+  releaseSynthesisWindow(win);
   removeDashboardToolbarButton(win);
-  removeAssistantWorkspaceSidebarShell(win as _ZoteroTypes.MainWindow);
-  unregisterToolkitSafely();
-  addon.data.dialog?.window?.close();
+  removeAssistantWorkspaceSidebarShell(win);
+  win.document
+    .getElementById(`${addon.data.config.addonRef}-workflows-menu`)
+    ?.remove();
 }
 
 function registerLibraryArtifactsNotifierObserver() {
@@ -1749,8 +1831,7 @@ async function onShutdown(): Promise<void> {
     shutdownRuntimeFileRangeReader();
   });
   for (const win of Zotero.getMainWindows?.() || []) {
-    removeDashboardToolbarButton(win);
-    removeAssistantWorkspaceSidebarShell(win);
+    await onMainWindowUnload(win);
   }
   closeVisibleWorkflowToasts();
   unregisterToolkitSafely();
@@ -2530,6 +2611,8 @@ export default {
   onShutdown,
   onMainWindowLoad,
   onMainWindowUnload,
+  onLibraryViewLoad,
+  onLibraryViewUnload,
   onNotify,
   onPrefsEvent,
   onShortcuts,

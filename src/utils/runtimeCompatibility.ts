@@ -1,3 +1,39 @@
+export function selectedTabIsLibrary(tabs?: {
+  selectedIsLibrary?: boolean;
+  selectedType?: string;
+  selectedIndex?: number;
+}) {
+  return (
+    tabs?.selectedIsLibrary ??
+    (tabs?.selectedType !== "reader" && !tabs?.selectedIndex)
+  );
+}
+
+export type LibraryView = {
+  loaded: boolean;
+  tabID: string;
+  getElement(id: string): Element | null;
+};
+
+export function libraryPane(win: Window | _ZoteroTypes.MainWindow) {
+  return (
+    win as Window & {
+      ZoteroPane?: {
+        libraryViews?: LibraryView[];
+        libraryView?: LibraryView | null;
+      };
+    }
+  ).ZoteroPane;
+}
+
+export function libraryElement(
+  win: Window | _ZoteroTypes.MainWindow,
+  view: LibraryView | undefined,
+  id: string,
+) {
+  return view ? view.getElement(id) : win.document.getElementById(id);
+}
+
 export type MozillaRuntimeModuleProbeResult = {
   specifier: string;
   imported?: unknown;

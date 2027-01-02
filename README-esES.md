@@ -94,6 +94,8 @@ Cuatro subsistemas impulsan el complemento:
 - **Análisis de PDF con MinerU (opcional)**: un token de API de [MinerU](https://mineru.net) (o un endpoint HTTP compatible autoalojado)
 
 > **Compatibilidad de versiones de Zotero:** el manifiesto de producción está dirigido a Zotero 7 a 10. Las puertas automatizadas con hosts reales verifican versiones representativas fijadas — **7.0.32**, **9.0.6** y **10.0.1** — en Windows x64 y Linux x64. macOS Intel y Apple Silicon ejecutan pruebas de humo de Zotero 10 con XPI formal como evidencia no bloqueante. Las puertas de versiones representativas verifican esas compilaciones exactas y no todas las versiones de parche históricas.
+>
+> El manifiesto de desarrollo admite Zotero 11. Falta validar la versión 11.0.1. El complemento publicado y los flujos oficiales aún requieren Zotero 10 o anterior.
 
 ### Tipos de backend
 

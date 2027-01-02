@@ -6,6 +6,8 @@
 - **Plateforme** : Windows 10+, macOS 12+, Linux (x86_64 / x86 / ARM64 / ARM)
 
 > **À propos des versions de Zotero** : ce plugin prend en charge Zotero 7, 9 et 10. Sous Windows et Linux, les versions représentatives 7.0.32, 9.0.6 et 10.0.1 sont testées. Pour Zotero 10 sous macOS, les preuves actuelles se limitent à un test smoke formel non bloquant du XPI ; cela ne couvre pas toutes les anciennes versions correctives.
+>
+> Le manifeste de développement accepte Zotero 11. Les essais sur 11.0.1 restent à faire. L’extension publiée et les workflows officiels nécessitent encore Zotero 10 ou une version antérieure.
 
 ## Installation du plugin
 

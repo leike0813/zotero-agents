@@ -127,6 +127,39 @@ class FakeDocument {
 }
 
 describe("dashboard toolbar button", function () {
+  it("isolates toolbar actions and attention across live library views", function () {
+    const document = new FakeDocument();
+    const views = ["a", "b"].map((tabID) => {
+      const toolbar = document.createXULElement("hbox");
+      return {
+        tabID,
+        toolbar,
+        loaded: true,
+        getElement: (id: string) =>
+          id === "zotero-items-toolbar" ? toolbar : null,
+      };
+    });
+    const win = { document, ZoteroPane: { libraryViews: views } } as any;
+    for (const view of views) {
+      ensureDashboardToolbarButton(win, view as any);
+      ensureDashboardToolbarButton(win, view as any);
+      assert.lengthOf(view.toolbar.children, 3);
+    }
+    updateAssistantToolbarAttention(win, 2);
+    for (const view of views) {
+      assert.isTrue(
+        view.toolbar.children.some(
+          (el) => el.getAttribute("data-attention-count") === "2",
+        ),
+      );
+    }
+    removeDashboardToolbarButton(win, views[0] as any);
+    assert.lengthOf(views[0].toolbar.children, 0);
+    assert.lengthOf(views[1].toolbar.children, 3);
+    removeDashboardToolbarButton(win);
+    assert.lengthOf(views[1].toolbar.children, 0);
+  });
+
   async function flushTasks() {
     await Promise.resolve();
     await Promise.resolve();

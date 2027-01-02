@@ -17356,7 +17356,11 @@ async function getSelectedItems(
     : null;
   const win =
     (globalThis as any).Zotero?.getMainWindow?.() || (globalThis as any).window;
-  const pane = (selectionWindow || win)?.ZoteroPane;
+  const source = selectionWindow || win;
+  const pane = source?.ZoteroPane;
+  const tabs = source?.Zotero_Tabs;
+  const tabID = tabs?.selectedID;
+  const view = tabs?.selectedIsLibrary ? pane?.libraryView : undefined;
   if (!pane || typeof pane.getSelectedItems !== "function") {
     throw capabilityError("unavailable", "Zotero selection is unavailable", {
       reason: "navigation",
@@ -17364,8 +17368,16 @@ async function getSelectedItems(
     });
   }
   const raw = await withZoteroHostSlice(control, () => {
+    if (
+      source.closed ||
+      (view
+        ? !view.loaded || !view.itemsView
+        : tabs?.selectedID !== tabID || tabs?.selectedIsLibrary)
+    ) {
+      throw navigationUnavailableError("Selection source is unavailable");
+    }
     try {
-      return pane.getSelectedItems();
+      return view ? view.itemsView.getSelectedItems() : pane.getSelectedItems();
     } catch {
       throw canonicalReadFailure("item");
     }
@@ -17642,11 +17654,46 @@ async function runNavigationAdapter<T>(operation: () => T | Promise<T>) {
   }
 }
 
-async function activateNavigationLibraryPane(win: any) {
-  if (typeof win?.Zotero_Tabs?.select !== "function") {
+function libraryNavigation(control: ZoteroNavigationCallControl) {
+  const { win, pane } = navigationWindow(control);
+  const view = (pane as any).libraryView;
+  const tabID = "libraryView" in pane ? view?.tabID : "zotero-pane";
+  if (
+    !tabID ||
+    (view && !view.loaded) ||
+    typeof win.Zotero_Tabs?.select !== "function"
+  ) {
     throw navigationUnavailableError("Zotero Library tab is unavailable");
   }
-  await win.Zotero_Tabs.select("zotero-pane", false);
+  function check() {
+    const current = navigationWindow(control);
+    if (
+      current.win !== win ||
+      current.pane !== pane ||
+      (view &&
+        ((pane as any).libraryView !== view ||
+          !view.loaded ||
+          view.tabID !== tabID))
+    ) {
+      throw navigationUnavailableError("Zotero library view changed");
+    }
+  }
+  async function activate() {
+    check();
+    notifyNavigationEffectStarted(control, win);
+    if (win.Zotero_Tabs.selectedID !== tabID)
+      await win.Zotero_Tabs.select(tabID, false);
+    check();
+  }
+  return {
+    win,
+    pane,
+    tree: view
+      ? view.collectionsView
+      : pane.collectionsView || pane.collectionsTree,
+    activate,
+    check,
+  };
 }
 
 async function restoreAndFocusNavigationWindow(win: any) {
@@ -17658,18 +17705,23 @@ async function selectNavigationTreeRow(
   tree: any,
   rowId: string,
   allowFilterClear: boolean,
+  check: () => void,
 ) {
+  check();
   if (typeof tree?.selectByID !== "function") {
     throw navigationUnavailableError("Zotero collection tree is unavailable");
   }
   let selected = await tree.selectByID(rowId);
+  check();
   if (
     selected === false &&
     allowFilterClear &&
     typeof tree.setFilter === "function"
   ) {
     await tree.setFilter("");
+    check();
     selected = await tree.selectByID(rowId);
+    check();
   }
   if (selected === false) {
     throw navigationUnavailableError(
@@ -17727,8 +17779,7 @@ async function selectLibraryView(
 ): Promise<NavigationResult> {
   assertLibraryViewRef(view);
   throwIfWorkflowCallCanceled(control);
-  const { win, pane } = navigationWindow(control);
-  const tree = pane.collectionsView || pane.collectionsTree;
+  const { win, tree, activate, check } = libraryNavigation(control);
   const idPrefix: Record<string, string> = {
     library: "L",
     trash: "T",
@@ -17744,15 +17795,14 @@ async function selectLibraryView(
   ) {
     throw viewUnsupportedError();
   }
-  notifyNavigationEffectStarted(control, win);
-  await activateNavigationLibraryPane(win);
+  await activate();
   if (
     ["retracted", "publications"].includes(view.view) &&
     typeof tree.expandLibrary === "function"
   ) {
     await tree.expandLibrary(view.libraryId);
   }
-  await selectNavigationTreeRow(tree, id, false);
+  await selectNavigationTreeRow(tree, id, false, check);
   assertNavigationTreeSelection(win, (row) => matchesLibraryViewRow(row, view));
   await restoreAndFocusNavigationWindow(win);
   return { outcome: "selected", target: view };
@@ -17768,16 +17818,14 @@ async function selectSavedSearch(
   const search =
     zotero.Searches?.getByLibraryAndKey?.(ref.libraryId, ref.key) || null;
   if (!search) throw notFoundError("saved-search", ref);
-  const { win, pane } = navigationWindow(control);
-  const tree = pane.collectionsView || pane.collectionsTree;
+  const { win, tree, activate, check } = libraryNavigation(control);
   const id = (search as any).id || (search as any).searchID;
   if (!id || typeof tree?.selectByID !== "function")
     throw navigationUnavailableError(
       "Zotero pane cannot select saved searches",
     );
-  notifyNavigationEffectStarted(control, win);
-  await activateNavigationLibraryPane(win);
-  await selectNavigationTreeRow(tree, `S${id}`, true);
+  await activate();
+  await selectNavigationTreeRow(tree, `S${id}`, true, check);
   assertNavigationTreeSelection(win, (row) => {
     if (!selectedRowFlag(row, "isSearch")) return false;
     const selected = row?.ref;
@@ -17798,14 +17846,12 @@ async function selectCollectionCanonical(
   throwIfWorkflowCallCanceled(control);
   const collection = resolveCollection(ref);
   if (!collection) throw notFoundError("collection", ref);
-  const { win, pane } = navigationWindow(control);
-  const tree = pane.collectionsView || pane.collectionsTree;
+  const { win, tree, activate, check } = libraryNavigation(control);
   const collectionId = parsePositiveInteger((collection as any).id);
   if (!collectionId || typeof tree?.selectByID !== "function")
     throw navigationUnavailableError("Zotero collection has no native id");
-  notifyNavigationEffectStarted(control, win);
-  await activateNavigationLibraryPane(win);
-  await selectNavigationTreeRow(tree, `C${collectionId}`, true);
+  await activate();
+  await selectNavigationTreeRow(tree, `C${collectionId}`, true, check);
   const target = canonicalCollectionRef(collection);
   assertNavigationTreeSelection(win, (row) => {
     if (!selectedRowFlag(row, "isCollection")) return false;
@@ -17882,8 +17928,7 @@ async function revealItems(
     }
     items.push(item);
   }
-  const { win, pane } = navigationWindow(control);
-  const tree = pane.collectionsView || pane.collectionsTree;
+  const { win, pane, tree, activate, check } = libraryNavigation(control);
   if (
     typeof tree?.selectByID !== "function" ||
     typeof (pane.itemsView || tree.itemTreeView)?.selectItems !== "function"
@@ -17894,16 +17939,20 @@ async function revealItems(
   if (itemIds.some((id) => !id)) {
     throw navigationUnavailableError("Zotero item has no native id");
   }
-  notifyNavigationEffectStarted(control, win);
-  await activateNavigationLibraryPane(win);
+  await activate();
   let itemTree: any = pane.itemsView || tree.itemTreeView;
   await itemTree.waitForLoad?.();
+  check();
   let selected = await itemTree.selectItems(itemIds);
+  check();
   if (selected !== itemIds.length) {
     if (typeof itemTree?.setFilter === "function") {
       await itemTree.setFilter("search", "");
+      check();
       await itemTree.setFilter("tags", []);
+      check();
       selected = await itemTree.selectItems(itemIds);
+      check();
     }
   }
   if (selected !== itemIds.length) {
@@ -17914,13 +17963,16 @@ async function revealItems(
       tree,
       `${deleted ? "T" : "L"}${libraryId}`,
       false,
+      check,
     );
     itemTree = pane.itemsView || tree.itemTreeView;
     if (typeof itemTree?.selectItems !== "function") {
       throw navigationUnavailableError("Zotero pane cannot select items");
     }
     await itemTree.waitForLoad?.();
+    check();
     selected = await itemTree.selectItems(itemIds);
+    check();
   }
   if (selected !== itemIds.length) {
     throw navigationUnavailableError("Zotero items are not jointly visible");
@@ -17949,11 +18001,10 @@ async function openCanonicalItem(
 ): Promise<NavigationResult> {
   throwIfWorkflowCallCanceled(control);
   const item = requireItem(ref);
-  const { win, pane } = navigationWindow(control);
+  const { win, pane, activate } = libraryNavigation(control);
   if (typeof pane.viewItems !== "function")
     throw navigationUnavailableError("Zotero pane cannot open items");
-  notifyNavigationEffectStarted(control, win);
-  await activateNavigationLibraryPane(win);
+  await activate();
   await pane.viewItems([item]);
   await restoreAndFocusNavigationWindow(win);
   return { outcome: "dispatched", target: canonicalItemRef(item) };

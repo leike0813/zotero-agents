@@ -2,6 +2,10 @@
 
 C20 的验收依据是 [#26](https://github.com/leike0813/zotero-agents/issues/26#issuecomment-5551922404)，完整升级候选按 [#58](https://github.com/leike0813/zotero-agents/issues/58) 和 [#68 交接决议](https://github.com/leike0813/zotero-agents/issues/68#issuecomment-5967268824) 收集。矩阵目标只读取 `tests/zotero/compatibility-matrix.json`。当前工作树中的开发运行可定位问题；正式证据必须绑定 clean commit、正式 XPI SHA-256、宿主和测试配置。
 
+## Zotero 11 验收
+
+在 Linux 和 Windows 的 11.0.1 上分别收集当前候选的安装、重开、Conversation、Skill Run、失败提示与写回证据。打开两个库标签，在流式回复中切换并关闭一个标签，确认草稿、已提交回声、阅读位置和审批仍归原会话。使用 `zotero-11-linux-x64` 或 `zotero-11-windows-x64` 选择 acceptance 目标。旧版实机记录不能替代这些检查。
+
 ## Pi SDK 升级阶段
 
 `upgrade-builtin-pi-runtime` 的历史基线固定 core/ai 为 1.0.0。当前开发候选把 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 精确升级到 1.11.0；候选身份以根 `package.json` 和 lockfile 为准，且仍须完成下述 clean XPI 验收。模型目录 seed 独立于 SDK 版本管理，升级不得隐式重建 seed、清除用户目录缓存或改变浏览器运行边界。Runtime 的每次 `prepareRequest` 返回完整归一化消息与执行工具，`finishTurn` 按项目等待、未知效果和取消状态结束循环；估算器使用 Pi AI 的完整指令、工具声明与消息。历史冻结选择不改写。模型目录独立更新由 `decouple-builtin-pi-model-catalog` 实现；`replace-builtin-pi-codex-auth-with-chatgpt` 实现 ChatGPT 注册、官方 Responses 与共享原生搜索接入，其真实账号证据必须按下文单独验收。

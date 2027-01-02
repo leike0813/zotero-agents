@@ -94,6 +94,8 @@ Quatro subsistemas movem o plugin:
 - **Análise de PDF com MinerU (opcional)**: um token de API do [MinerU](https://mineru.net) (ou endpoint HTTP compatível auto-hospedado)
 
 > **Suporte a versões do Zotero:** o manifesto de produção cobre do Zotero 7 ao 10. Gates automatizados em hosts reais verificam versões representativas fixadas — **7.0.32**, **9.0.6** e **10.0.1** — em Windows x64 e Linux x64. macOS Intel e Apple Silicon executam smoke checks do XPI formal do Zotero 10 como evidência não bloqueante. Os gates de versões representativas verificam exatamente essas builds, e não todas as versões de correção históricas.
+>
+> O manifesto de desenvolvimento aceita o Zotero 11. A validação na versão 11.0.1 está pendente. O plugin publicado e os fluxos oficiais ainda exigem Zotero 10 ou anterior.
 
 ### Tipos de backend
 

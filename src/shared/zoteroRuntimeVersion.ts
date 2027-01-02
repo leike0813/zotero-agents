@@ -1,6 +1,7 @@
-export type SupportedZoteroMajor = 7 | 9 | 10 | "unknown";
-
-const SUPPORTED_ZOTERO_MAJORS = new Set<number>([7, 9, 10]);
+const SUPPORTED_ZOTERO_MAJORS = [7, 9, 10, 11] as const;
+export type SupportedZoteroMajor =
+  | (typeof SUPPORTED_ZOTERO_MAJORS)[number]
+  | "unknown";
 
 export function parseSupportedZoteroMajor(
   version: unknown,
@@ -10,7 +11,5 @@ export function parseSupportedZoteroMajor(
     return "unknown";
   }
   const major = Number(match[1]);
-  return SUPPORTED_ZOTERO_MAJORS.has(major)
-    ? (major as Exclude<SupportedZoteroMajor, "unknown">)
-    : "unknown";
+  return SUPPORTED_ZOTERO_MAJORS.find((value) => value === major) ?? "unknown";
 }

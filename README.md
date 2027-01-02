@@ -94,6 +94,8 @@ Four subsystems power the plugin:
 - **MinerU PDF parsing (optional)**: A [MinerU](https://mineru.net) API token (or self-hosted compatible HTTP endpoint)
 
 > **Zotero version support:** The production manifest targets Zotero 7 through 10. Automated real-host gates verify pinned representative releases — **7.0.32**, **9.0.6**, and **10.0.1** — on Windows x64 and Linux x64. macOS Intel and Apple Silicon run formal-XPI Zotero 10 smoke checks as non-blocking evidence. Representative-version gates verify those exact builds rather than every historical patch release.
+>
+> The development manifest also allows Zotero 11. Testing on 11.0.1 is pending. The published plugin and official workflows still require Zotero 10 or earlier.
 
 ### Backend Types
 

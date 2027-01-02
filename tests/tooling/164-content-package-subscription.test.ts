@@ -1,3 +1,4 @@
+import contentVersion from "../../content-package.version.json";
 import { assert } from "chai";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -897,29 +898,36 @@ describe("content package subscription", function () {
     }
   });
 
-  it("installs a Zotero 10-compatible package through the public feed API", async function () {
-    const previousVersion = Zotero.version;
-    const requires = { plugin: ">=0.5.0", zotero: ">=7 <11" };
-    const zip = makePackageZip({ requires });
-    const feed = makeFeed({ zip, requires });
-    try {
-      (Zotero as unknown as { version: string }).version = "10.0.1";
-      globalThis.fetch = (async (url: RequestInfo | URL) => {
-        const href = String(url);
-        if (href.endsWith("/stable/feed.json")) {
-          return jsonResponse(feed);
-        }
-        return bytesResponse(zip);
-      }) as typeof fetch;
+  for (const version of ["10.0.1", "11.0.1", "12.0.0"]) {
+    it(`checks official content compatibility for Zotero ${version}`, async function () {
+      const previousVersion = Zotero.version;
+      const requires = {
+        plugin: ">=0.5.0",
+        zotero: contentVersion.requires.zotero,
+      };
+      const zip = makePackageZip({ requires });
+      const feed = makeFeed({ zip, requires });
+      try {
+        (Zotero as unknown as { version: string }).version = version;
+        globalThis.fetch = (async (url: RequestInfo | URL) => {
+          const href = String(url);
+          if (href.endsWith("/stable/feed.json")) {
+            return jsonResponse(feed);
+          }
+          return bytesResponse(zip);
+        }) as typeof fetch;
 
-      const install = await installContentPackageFromFeed({
-        channel: "stable",
-      });
-      assert.isTrue(install.ok);
-    } finally {
-      (Zotero as unknown as { version: string }).version = previousVersion;
-    }
-  });
+        const install = await installContentPackageFromFeed({
+          channel: "stable",
+        });
+        assert.equal(install.ok, version !== "12.0.0");
+        if (!install.ok)
+          assert.equal(install.code, "zotero_version_unsupported");
+      } finally {
+        (Zotero as unknown as { version: string }).version = previousVersion;
+      }
+    });
+  }
 
   it("allows feed-directed replacement with a lower package version", async function () {
     const zip2 = makePackageZip({ version: "2.0.0" });

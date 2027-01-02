@@ -48,7 +48,7 @@ export type CompatibilityTargetPolicy = {
 
 export type CompatibilityTarget = {
   id: string;
-  family: "zotero-7" | "zotero-9" | "zotero-10";
+  family: "zotero-7" | "zotero-9" | "zotero-10" | "zotero-11";
   version: string;
   channel: "release";
   platform: CompatibilityPlatformId;
@@ -56,7 +56,7 @@ export type CompatibilityTarget = {
   sha256: string;
   archiveFormat: "tar.bz2" | "tar.xz" | "zip" | "dmg";
   expectedBinary: string;
-  mozillaBaseline: "firefox115" | "firefox140";
+  mozillaBaseline: "firefox115" | "firefox140" | "firefox153";
   policy: CompatibilityTargetPolicy;
 };
 
@@ -581,9 +581,11 @@ export function buildCompatibilityPlan(
     "zotero-7-linux-x64",
     "zotero-9-linux-x64",
     "zotero-10-linux-x64",
+    "zotero-11-linux-x64",
     "zotero-7-windows-x64",
     "zotero-9-windows-x64",
     "zotero-10-windows-x64",
+    "zotero-11-windows-x64",
   ];
   if (gate === "weekly") {
     for (const targetId of releaseE2ETargets) {
@@ -618,6 +620,7 @@ export function buildCompatibilityPlan(
       "zotero-7-windows-x64",
       "zotero-9-windows-x64",
       "zotero-10-windows-x64",
+      "zotero-11-windows-x64",
     ]) {
       addE2ECell("cg-02-windows", targetId, [], "stress");
     }
@@ -661,11 +664,13 @@ export function buildCompatibilityPlan(
   }
   if (gate === "pull-request") {
     addE2ECell("pull-request", "zotero-10-linux-x64", ["SL", "PM"]);
+    addE2ECell("pull-request", "zotero-11-linux-x64", ["SL", "PM"]);
   } else if (gate === "main") {
     for (const targetId of [
       "zotero-7-linux-x64",
       "zotero-9-linux-x64",
       "zotero-10-linux-x64",
+      "zotero-11-linux-x64",
     ]) {
       addE2ECell("main", targetId, ["SL", "RH", "PA", "PM", "CG", "HB"]);
     }

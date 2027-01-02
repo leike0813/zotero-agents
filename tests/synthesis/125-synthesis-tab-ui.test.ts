@@ -1,3 +1,7 @@
+import {
+  openZoteroSkillsWorkspaceTab,
+  resetZoteroSkillsWorkspaceTabRuntimeForTests,
+} from "../../src/modules/workspaceTab";
 import { assert } from "chai";
 import { runInNewContext } from "node:vm";
 import {
@@ -908,6 +912,53 @@ describe("Synthesis tab UI model", function () {
         }
       } finally {
         await workbench.cleanup();
+      }
+    });
+  }
+
+  for (const [name, open, reset] of [
+    [
+      "Workspace",
+      openZoteroSkillsWorkspaceTab,
+      resetZoteroSkillsWorkspaceTabRuntimeForTests,
+    ],
+    [
+      "Synthesis",
+      openSynthesisWorkbenchTab,
+      resetSynthesisWorkbenchTabRuntimeForTests,
+    ],
+  ] as const) {
+    it(`activates the existing ${name} owner across windows and ignores stale close events`, async function () {
+      const selected: number[] = [];
+      const closed: Array<() => void> = [];
+      const windows = [0, 1].map((index) => {
+        const win = new JSDOM("<body></body>").window;
+        return Object.assign(win, {
+          focus() {},
+          Zotero_Tabs: {
+            add({ onClose }: { onClose: () => void }) {
+              closed.push(onClose);
+              return { container: win.document.body };
+            },
+            select() {
+              selected.push(index);
+            },
+          },
+        });
+      });
+      try {
+        await open({ window: windows[0] as any });
+        await open({ window: windows[1] as any });
+        assert.equal(selected.at(-1), 0);
+        closed[0]();
+        await open({ window: windows[1] as any });
+        closed[0]();
+        await open({ window: windows[0] as any });
+        assert.equal(selected.at(-1), 1);
+        assert.lengthOf(closed, 2);
+      } finally {
+        await reset();
+        windows.forEach((win) => win.close());
       }
     });
   }

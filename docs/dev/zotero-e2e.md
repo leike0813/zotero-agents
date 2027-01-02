@@ -1,5 +1,14 @@
 # Zotero E2E 测试
 
+## Zotero 11 窗口验收
+
+在隔离 profile 使用 11.0.1 正式版安装候选 XPI 和配套内容包，重启后核对菜单与首个库标签。运行现有 ACP interleave 场景检查第二库标签的工具栏及侧栏文档身份。另在实机固定 Reader 到首位，切换两个库标签，卸载并恢复后台标签，然后打开第二个主窗口。依次检查以下行为。
+
+- 从第二窗口打开已存在的 Workspace、Synthesis，焦点应回到所属窗口。关闭调用窗口后原实例仍可使用。
+- 在工作流准备期间切换库标签，结果只可来自原选择。关闭导航目标或所有库标签后，库导航应安全失败，Reader 仍可用。
+- 保持一个后台任务运行，关闭其来源窗口，再重开库视图。检查任务持续运行，工具栏和侧栏各出现一次。禁用再启用插件后重复检查。
+- Windows 按本文的真实鼠标关闭和延迟观察流程验收。记录实际宿主版本、候选摘要及每项结果。
+
 运行 `ZOTERO_TEST_GREP='System E2E runner foundation|retrieval-semantic-search-01' npm run test:zotero:e2e` 可验证工作台语义搜索。用例在隔离库中创建三篇含 Markdown 全文的中文论文、一份受管分析笔记和一个主题，通过工作台发布四类来源，重开页面后检索并打开论文和主题。回环嵌入服务为同义问句延迟 11.5 秒，另以 HTTP 401 验证错误码能传到页面。ACP Chat 使用现有受控 ACP fixture 和真实 Chat prompt；fixture 从 ACP Chat 注入的 Host Bridge profile/token 对本机 MCP `/mcp` 执行真实 `tools/call`，并按 1/3/6 并发，ACP transcript 必须显示完成的 tool call。用例以当前 ACP Chat 注入诊断、Skill ownership manifest 和 Skill 副本 SHA-256 核对 `zotero-bridge-cli` 当前副本。首次 ACP burst 是索引发布后的冷搜索，后续 ACP burst 与真实 Bridge CLI、MCP HTTP、Workbench 生产 client 的 burst 是热搜索；全部路由检查签名 evidence ref、完成状态和 sidecar 健康，耗时写入 `retrieval-search-bursts.json`。ACP fixture 只把合成条目 query/ref 发往本机 Bridge；不会读取或远发真实文库内容。
 
 默认使用本地回环 mock，不访问外部 embedding 服务。显式 opt-in 的 Ollama 校准只能使用 runner 的 `foundation-v1` Committed Seed 和本用例生成的合成条目；禁止 gold 或外部数据目录。该模式会把合成条目的文本发送到 `192.168.13.111:11434` 的 `qwen3-embedding:4b`：
@@ -575,10 +584,13 @@ WER 实机验收失败时，可使用微软便携 ProcDump 对真实桌面主进
 | main            | `main-zotero-{7,9,10}-linux-x64-e2e-sl-rh-pa-pm-cg-hb`      | 全部六组                               | blocking（已晋级） |
 | release Linux   | `release-zotero-{7,9,10}-linux-x64-e2e-sl-rh-pa-pm-cg-hb`   | 全部六组                               | blocking（已晋级） |
 | release Windows | `release-zotero-{7,9,10}-windows-x64-e2e-sl-rh-pa-pm-cg-hb` | 全部六组                               | blocking（已晋级） |
-| weekly          | 与 release 相同的六个目标，前缀为 `weekly-`                 | 全部六组                               | non-gating         |
+| PR              | `pull-request-zotero-11-linux-x64-e2e-sl-pm` | `SL/PM` | 待校准，非阻塞 |
+| main / release  | `{main,release}-zotero-11-linux-x64-e2e-sl-rh-pa-pm-cg-hb` | 全部六组 | 待校准，非阻塞 |
+| release Windows | `release-zotero-11-windows-x64-e2e-sl-rh-pa-pm-cg-hb` | 全部六组 | 待校准，非阻塞 |
+| weekly          | 与 release 相同的八个目标，前缀为 `weekly-`                 | 全部六组                               | non-gating         |
 | stress          | `stress-zotero-10-linux-x64-e2e`                            | 既有 close-stress 场景                 | non-gating         |
 | manual gold     | `manual-gold-zotero-10-linux-x64-e2e-rh-pa-pm-cg`           | `RH/PA/PM/CG`                          | non-gating         |
-| CG-02 Windows   | `cg-02-windows-zotero-{7,9,10}-windows-x64-e2e`             | close 生命周期（`CG-02` catalog 形态） | non-gating         |
+| CG-02 Windows   | `cg-02-windows-zotero-{7,9,10,11}-windows-x64-e2e`             | close 生命周期（`CG-02` catalog 形态） | non-gating         |
 
 `CG-02` Windows cell 与 stress cell 跑同一个 close 测试，区别只在形态：catalog 形态带 `CG-02` case identity、30 轮，并把 `ZOTERO_E2E_TRIGGER_LANE` 标为 `cg-02-windows`；stress 形态是 100 轮、无 case identity。两种形态的 env 都由 `scripts/run-zotero-e2e-stress.ts` 的 `buildSynthesisCloseTestEnvironment` 生成，compat cell 直接复用它，本机命令是 `npm run test:zotero:e2e:cg-02`（catalog）与 `npm run test:zotero:e2e:stress`。
 

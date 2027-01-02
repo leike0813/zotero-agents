@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { contentAssetUrl } from "../../src/shared/contentPackageSources";
 
+import contentVersion from "../../content-package.version.json" with { type: "json" };
 import pkg from "../../package.json" with { type: "json" };
 import { createZipFromNamedFiles } from "../../src/providers/skillrunner/zipTransport";
 import { CONTENT_API_VERSION } from "../../src/modules/workflow/catalog/contentPackageSubscription";
@@ -209,7 +210,7 @@ async function readContentVersionDescriptor() {
     requires: {
       plugin: `>=${pkg.version}`,
       content_api: `^${CONTENT_API_VERSION}`,
-      zotero: ">=7 <11",
+      zotero: contentVersion.requires.zotero,
     },
   };
   if (!(await pathExists(CONTENT_VERSION_FILE))) {

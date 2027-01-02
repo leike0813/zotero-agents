@@ -4,7 +4,7 @@
 
 # 项目特点及目标
 
-1. 插件目标版本为 Zotero 7、Zotero 9 和 Zotero 10。
+1. 插件目标版本为 Zotero 7、9、10 和 11。
 2. 插件以 zotero-plugin-template 项目为模板开发。
 3. 插件采用模块化、工作流可插拔的设计理念。插件本体提供通用的 UI 界面及菜单。内部通过统一的工作流协议，由各组件分别按流程执行任务。插件本身不包含任何具体的业务逻辑。业务逻辑由用户通过“可插拔”的工作流文件或工作流包来声明和定义。
 4. 插件主要以通过ACP协议调用Agent工具为目标开发，兼容旧的Skill-Runner后端服务，但也应设计为兼容其他通用的REST API后端。
@@ -61,7 +61,7 @@
 │   ├── components/           # 各组件设计文档（52 篇）
 │   ├── dev/                  # 开发与运维文档（Zotero E2E、实机测试二进制）
 │   └── synthesis-layer/      # Synthesis 层设计文档
-├── references/               # 固定版本的外部参考资料与源码基线（Zotero-7/9/10 与 Skill-Runner 为 submodule）
+├── references/               # 固定版本的外部参考资料与源码基线（Zotero-7/9/10/11 与 Skill-Runner 为 submodule）
 ├── src/                      # TypeScript 源码
 │   ├── index.ts              # 插件入口
 │   ├── addon.ts              # 插件基类
@@ -198,13 +198,14 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - `references/Zotero-7` 固定到 tag `7.0.32`（commit `188c54c186fbbaa6889145986d43ba64160a44fa`）。
 - `references/Zotero-9` 固定到 tag `9.0.6`（commit `7132587c2d6d56725debe64908733a8140bc6be3`）。
 - `references/Zotero-10` 固定到 tag `10.0.1`（commit `36749bd0bd4fdac9ee46c16f7aa7bed094a0851f`）。
-- 三个目录是 shallow submodule，只初始化 Zotero 主仓；嵌套 submodule 仅在明确需要审计对应源码时按路径初始化。
-- 三个目录在 `.gitignore` 中精确排除，默认 `rg`、CodeGraph、Prettier、ESLint 和 TypeScript 检查不得扫描这些参考源码；有意调查时使用 `git -C references/Zotero-10 …`、`rg --no-ignore …` 等显式命令。
+- `references/Zotero-11` 固定到 tag `11.0.1`（commit `68178eda54e771020b3159bd52a1cb27620ef285`）。
+- 四个目录是 shallow submodule，只初始化 Zotero 主仓；嵌套 submodule 仅在明确需要审计对应源码时按路径初始化。
+- 四个目录在 `.gitignore` 中精确排除，默认 `rg`、CodeGraph、Prettier、ESLint 和 TypeScript 检查不得扫描这些参考源码；有意调查时使用 `git -C references/Zotero-10 …`、`rg --no-ignore …` 等显式命令。
 - 更新基线时，先选择稳定 tag 并核对 tag 指向的 commit，再更新 gitlink；同时审阅 `tests/zotero/compatibility-matrix.json`、兼容性文档与公开支持声明。不得跟踪维护分支头。
 
 # Submodule 基线策略
 
-- 全部 submodule（`references/Zotero-7|9|10`、`references/Skill-Runner`、`skills_builtin/literature-analysis|explainer|translator`）都是固定版本 gitlink 基线，`.gitmodules` 以 `update = none` 声明：git 不自动移动它们，`git submodule update --remote` 是空操作。
+- 全部 submodule（`references/Zotero-7|9|10|11`、`references/Skill-Runner`、`skills_builtin/literature-analysis|explainer|translator`）都是固定版本 gitlink 基线，`.gitmodules` 以 `update = none` 声明：git 不自动移动它们，`git submodule update --remote` 是空操作。
 - 初始化或重置基线用 `git submodule update --init --checkout -- <path>`；`--checkout` 不可省，`update = none` 会跳过默认 checkout。
 - 升级基线走显式流程：获取上游发布引用并核对完整 commit SHA，再用 `git checkout --detach <SHA>` 固定工作树，父仓库记录 gitlink。按 tag 发布的上游须核对 tag 与 commit；无 tag 的技能聚合仓须核对已发布包分支的内容及完整 SHA。Zotero 参考基线仍使用稳定 tag；不使用 `--remote` 自动追踪，也不以浮动分支引用代替固定 commit。暂存和提交遵循当前任务的 Git 授权。
 - `skills_builtin/*` 的内容经 `git ls-files --recurse-submodules` 进入 content package，读的是子模块工作树：checkout 偏离 gitlink 会把未固定内容打进产物，因此工作树必须与 gitlink 一致。
@@ -213,7 +214,7 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 # 本机实机测试二进制
 
 - Linux x86_64 与 Windows x86_64 的 Zotero 正式版安装树存放在仓库外 `zotero-hosts/`：`archives/` 保留官方归档字节，`linux-x86_64/<version>/Zotero_linux-x86_64/` 与 `windows-x64/<version>/Zotero_win-x64/zotero.exe` 是可直接启动的安装树。Linux 侧根在 `~/Workspace/Artifact/Zotero-Skills/`，Windows 侧根在 `D:\Workspace\Artifact\Zotero-Skills\`。属于本机测试数据，不进入仓库，也不参与构建或发布。
-- 当前为 7.0.32、9.0.6、10.0.2，两个平台都是这三个版本。7.0.32 与 9.0.6 的摘要与 `tests/zotero/compatibility-matrix.json` 一致；10.0.2 是 Zotero 10 线路的稳定版（官方已推进到 10.0.3），而矩阵的 `zotero-10-*` 目标仍固定 10.0.1，两者的补丁版本差异是有意保留的，不得据此改矩阵。
+- 实机基线包含 7.0.32、9.0.6、10.0.2、11.0.1。11.0.1 的 Windows 归档在 Linux 侧验证，Windows 实机启动证据单独取得。7.0.32 与 9.0.6 的摘要与 `tests/zotero/compatibility-matrix.json` 一致；10.0.2 是 Zotero 10 线路的稳定版（官方已推进到 10.0.3），而矩阵的 `zotero-10-*` 目标仍固定 10.0.1，两者的补丁版本差异是有意保留的，不得据此改矩阵。
 - 平台记录分文件：Linux 侧是 `manifest.json`，Windows 侧是 `manifest.windows-x64.json`，后者额外记录归档条目与安装树的逐条比对结果和启动验证方法。
 - 手工启动会在安装树里写入自动更新残留（`active-update.xml`、`updates/`），可能让安装树静默偏离目录名标注的版本；实机验证优先走 `npm run start:direct`，它经 `patchPrefsJs` 关闭自动更新。Windows 的 `zotero.exe` 是启动器桩，转交请求后立即退出，判断 Zotero 是否在运行要按安装树路径查进程。
 - 来源、摘要、启动、污染恢复与刷新流程见 `docs/dev/zotero-host-binaries.md`。
@@ -228,6 +229,8 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - 只允许删除已批准清单中的语义单元；本次外置队列迁移仅允许删除 Hermes 自有 workflow plan/plan-entry/reservation/batching/replay 队列指令，不得影响通知、watched runs、attention、catalog/index、maintenance、receipt、cron read-only 或 Generic Input Planning v2 指令。
 
 # Assistant Workspace UI硬约束
+
+- Zotero 11 的库视图与窗口分别管理。按视图挂载工具栏和侧栏停靠点，窗口内复用 Assistant Shell。按实际标签身份选择库视图，异步操作不得换到其他来源。关闭视图或窗口不得注销其他窗口和插件级服务。Workspace 与 Synthesis 单例由实际所属窗口激活和释放。
 
 - Pi Conversation 与 Skill Run 的快照和增量共用 `piWorkspaceTranscript.ts`。显示模式过滤先于可见计数，按原始字节预算确定相邻页，重新读取不能覆盖更新的事件。同一文档同一 owner 切回时刷新内容并保留阅读位置，切换 owner 或文档仍先发 loading。
 
@@ -507,7 +510,7 @@ This is a single-context repository using a root `CONTEXT.md` and root `docs/adr
 - Conversation、Skill Run、transcript 终态、Dashboard Built-in Agent 行/详情/时间线及诊断复制必须共用同一解释契约，普通模式直接呈现本地化原因与建议，不得各自维护码表或注入原始 provider 文案。历史记录缺少证据或 `failureId` 时走兼容呈现，不迁移、不补造身份；未知 code 显示无法识别并建议查看详情，旧 `httpFailure` 仅可恢复有界 `HTTP 4xx/5xx` 前缀。
 - Provider 失败、工具失败和 Workflow 写回回执是独立事实与展示轴。工具失败经后续成功恢复时保留历史观察但不否定成功结果；写回失败只更新写回状态与本地化解释，不得改写 provider 终态或 `failureId`；provider 失败不得显示为写回失败或完成。
 - 故障和重试更新只更新所属 owner 状态、transcript 行、详情区域或 Dashboard 受影响行；不得进入无关 chrome/region 的 signature，不得清空或重建 transcript 窗口、抽屉、Dashboard 筛选、分页、滚动和其他 surface。技术详情只在既有详情或诊断入口展开。
-- 该能力必须在普通模式且不依赖 Diagnostic Mode 的前提下通过 Zotero 7、9、10 验收，覆盖安全证据、历史兼容、工具恢复、写回独立和 DOM identity；未实际运行的宿主或检查必须保留为未完成，不得用 Node-only 或单宿主结果替代。
+- 该能力必须在普通模式且不依赖 Diagnostic Mode 的前提下通过 Zotero 7、9、10、11 验收，覆盖安全证据、历史兼容、工具恢复、写回独立和 DOM identity；未实际运行的宿主或检查必须保留为未完成，不得用 Node-only 或单宿主结果替代。
 
 # Workflow Host Runtime Adaptation硬约束
 

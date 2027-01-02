@@ -125,7 +125,7 @@ describe("Zotero compatibility fixture contracts", function () {
         new Map(),
       );
       assert.strictEqual(result.status, "pending");
-      assert.lengthOf(result.cells, 6);
+      assert.lengthOf(result.cells, 8);
       assert.isTrue(result.cells.every((cell) => cell.status === "pending"));
       assert.isTrue(result.cells.some((cell) => cell.id.includes("zotero-10")));
     });
@@ -631,7 +631,9 @@ describe("Zotero compatibility fixture contracts", function () {
       ["9.0.6", 9],
       ["10.0.1", 10],
       ["10.0.1-beta.1", 10],
-      ["11.0", "unknown"],
+      ["11.0.1", 11],
+      ["11.0.1-beta.1", 11],
+      ["12.0", "unknown"],
       ["", "unknown"],
       [undefined, "unknown"],
     ];
@@ -736,9 +738,9 @@ describe("Zotero compatibility fixture contracts", function () {
       );
       assert.deepEqual(
         [...new Set(manifest.targets.map((target) => target.version))].sort(),
-        ["10.0.1", "7.0.32", "9.0.6"],
+        ["10.0.1", "11.0.1", "7.0.32", "9.0.6"],
       );
-      assert.lengthOf(manifest.targets, 8);
+      assert.lengthOf(manifest.targets, 12);
       assert.isTrue(
         manifest.targets.every((target) =>
           /^[a-f0-9]{64}$/.test(target.sha256),
@@ -755,11 +757,11 @@ describe("Zotero compatibility fixture contracts", function () {
       );
     });
 
-    it("plans six blocking lite cells plus independent Phase 1 and WF E2E cells for pull requests", async function () {
+    it("plans eight blocking lite cells plus independent Phase 1 and WF E2E cells for pull requests", async function () {
       const manifest = await loadCompatibilityManifest(MATRIX_PATH);
       const plan = buildCompatibilityPlan(manifest, "pull-request");
       const lite = plan.filter((cell) => cell.domain === "all");
-      assert.lengthOf(lite, 6);
+      assert.lengthOf(lite, 8);
       assert.isTrue(
         lite.every(
           (cell) =>
@@ -774,6 +776,10 @@ describe("Zotero compatibility fixture contracts", function () {
         "windows-x64",
       ]);
       const e2e = plan.filter((cell) => cell.domain === "e2e");
+      assert.deepInclude(
+        e2e.find((cell) => cell.targetId === "zotero-11-linux-x64"),
+        { families: ["SL", "PM"], blocking: false },
+      );
       const familiesOf = (cell: { families?: string[] }) =>
         JSON.stringify(cell.families);
       assert.deepInclude(
@@ -817,23 +823,23 @@ describe("Zotero compatibility fixture contracts", function () {
         const manifest = await loadCompatibilityManifest(MATRIX_PATH);
         const plan = buildCompatibilityPlan(manifest, gate);
         const existing = plan.filter((cell) => cell.domain !== "e2e");
-        assert.lengthOf(existing, 14);
+        assert.lengthOf(existing, 20);
         assert.lengthOf(
           existing.filter(
             (cell) => cell.mode === "behavior" && cell.suite === "full",
           ),
-          6,
+          8,
         );
         assert.lengthOf(
           existing.filter((cell) => cell.mode === "xpi-smoke" && cell.blocking),
-          6,
+          8,
         );
         assert.deepEqual(
           existing
             .filter((cell) => !cell.blocking)
             .map((cell) => cell.platform)
             .sort(),
-          ["macos-arm64", "macos-x64"],
+          ["macos-arm64", "macos-arm64", "macos-x64", "macos-x64"],
         );
         assert.isTrue(
           existing
@@ -863,13 +869,14 @@ describe("Zotero compatibility fixture contracts", function () {
           "main-zotero-7-linux-x64-e2e-sl-rh-pa-pm-cg-hb",
           "main-zotero-9-linux-x64-e2e-sl-rh-pa-pm-cg-hb",
           "main-zotero-10-linux-x64-e2e-sl-rh-pa-pm-cg-hb",
+          "main-zotero-11-linux-x64-e2e-sl-rh-pa-pm-cg-hb",
         ],
       );
       assert.isTrue(
         cells.every(
           (cell) =>
             cell.lane === "main" &&
-            cell.blocking === true &&
+            cell.blocking === !cell.targetId.startsWith("zotero-11-") &&
             cell.fixtureScale === "committed-seed" &&
             cell.invocationProfileModel ===
               "one-fresh-copied-profile-per-invocation" &&
@@ -915,9 +922,11 @@ describe("Zotero compatibility fixture contracts", function () {
           "zotero-7-linux-x64",
           "zotero-9-linux-x64",
           "zotero-10-linux-x64",
+          "zotero-11-linux-x64",
           "zotero-7-windows-x64",
           "zotero-9-windows-x64",
           "zotero-10-windows-x64",
+          "zotero-11-windows-x64",
         ],
       );
       assert.isTrue(
@@ -927,7 +936,11 @@ describe("Zotero compatibility fixture contracts", function () {
             JSON.stringify(cell.families) === JSON.stringify(phase1Families),
         ),
       );
-      assert.isTrue(cells.every((cell) => cell.blocking));
+      assert.isTrue(
+        cells.every(
+          (cell) => cell.blocking === !cell.targetId.startsWith("zotero-11-"),
+        ),
+      );
       assert.deepEqual(
         workflow.map((cell) => cell.id),
         [
@@ -952,7 +965,7 @@ describe("Zotero compatibility fixture contracts", function () {
           )
           .map((cell) => cell.platform)
           .sort(),
-        ["macos-arm64", "macos-x64"],
+        ["macos-arm64", "macos-arm64", "macos-x64", "macos-x64"],
       );
     });
 
@@ -965,9 +978,11 @@ describe("Zotero compatibility fixture contracts", function () {
           "zotero-7-linux-x64",
           "zotero-9-linux-x64",
           "zotero-10-linux-x64",
+          "zotero-11-linux-x64",
           "zotero-7-windows-x64",
           "zotero-9-windows-x64",
           "zotero-10-windows-x64",
+          "zotero-11-windows-x64",
         ],
       );
       assert.isTrue(
@@ -1006,6 +1021,7 @@ describe("Zotero compatibility fixture contracts", function () {
           "zotero-7-windows-x64",
           "zotero-9-windows-x64",
           "zotero-10-windows-x64",
+          "zotero-11-windows-x64",
         ],
       );
       assert.isTrue(
@@ -1063,7 +1079,7 @@ describe("Zotero compatibility fixture contracts", function () {
     it("rejects a target not declared by the manifest", async function () {
       const manifest = await loadCompatibilityManifest(MATRIX_PATH);
       assert.throws(
-        () => resolveCompatibilityTarget(manifest, "zotero-11-linux-x64"),
+        () => resolveCompatibilityTarget(manifest, "zotero-12-linux-x64"),
         /target/i,
       );
     });

@@ -338,6 +338,7 @@ jobs:
           key: zotero-host-${{ matrix.platform }}-${{ matrix.version }}-${{ hashFiles('tests/zotero/compatibility-matrix.json') }}
       - name: Run release compatibility evidence cell
         env:
+          ZOTERO_WORKFLOW_E2E_MODE: offline
           ZOTERO_COMPAT_FAMILIES: ${{ join(matrix.families, ',') }}
           ZOTERO_COMPAT_LANE: release
           ZOTERO_COMPAT_FIXTURE_SCALE: ${{ matrix.fixtureScale || 'committed-seed' }}
@@ -357,7 +358,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-compatibility-${{ matrix.id }}
-          path: ${{ runner.temp }}/zotero-compat-runs
+          path: |
+            ${{ runner.temp }}/zotero-compat-runs
+            artifacts/test-diagnostics/system-e2e
           if-no-files-found: warn
           retention-days: 90
 

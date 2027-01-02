@@ -25,6 +25,11 @@
 	url = https://github.com/zotero/zotero.git
 	shallow = true
 	update = none
+[submodule "references/Zotero-11"]
+	path = references/Zotero-11
+	url = https://github.com/zotero/zotero.git
+	shallow = true
+	update = none
 [submodule "references/Zotero-9"]
 	path = references/Zotero-9
 	url = https://github.com/zotero/zotero.git

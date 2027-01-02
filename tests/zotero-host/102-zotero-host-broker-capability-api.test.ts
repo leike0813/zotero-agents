@@ -8302,6 +8302,51 @@ describe("zotero host broker capability api", function () {
       );
       assert.strictEqual(collectionResult.outcome, "selected");
 
+      const pane = navigationWin.ZoteroPane;
+      const view = {
+        tabID: "library-B",
+        loaded: true,
+        collectionsView: pane.collectionsView,
+      };
+      const target = { libraryId: collection.libraryID, key: collection.key };
+      const modernPane = Object.assign(pane, {
+        libraryView: view as typeof view | null,
+      });
+      const legacySelect = navigationWin.Zotero_Tabs.select;
+      let selectedTab = "";
+      navigationWin.Zotero_Tabs.select = (id) => {
+        selectedTab = id;
+      };
+      await broker.navigation.selectCollection(target, control);
+      assert.equal(selectedTab, view.tabID);
+      Object.assign(navigationWin.Zotero_Tabs, { selectedIsLibrary: true });
+      Object.assign(view, { itemsView: { getSelectedItems: () => [note] } });
+      const selection = broker.context.getSelectedItems();
+      modernPane.libraryView = null;
+      const captured = await selection;
+      assert.deepEqual(
+        captured.items.map((item) => item.ref),
+        [noteRef],
+      );
+      selectedTab = "";
+      await expectBrokerError(
+        broker.navigation.selectCollection(target, control),
+        "unavailable",
+      );
+      assert.equal(selectedTab, "");
+      modernPane.libraryView = view;
+      const previousRow = row;
+      navigationWin.Zotero_Tabs.select = () => {
+        modernPane.libraryView = { ...view, tabID: "other" };
+      };
+      await expectBrokerError(
+        broker.navigation.selectCollection(target, control),
+        "unavailable",
+      );
+      assert.strictEqual(row, previousRow);
+      Reflect.deleteProperty(pane, "libraryView");
+      navigationWin.Zotero_Tabs.select = legacySelect;
+
       for (const startOperation of [
         () =>
           broker.navigation.revealItems(

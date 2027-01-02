@@ -12,17 +12,21 @@
 │   ├── Zotero-7.0.32_linux-x86_64.tar.bz2
 │   ├── Zotero-9.0.6_linux-x86_64.tar.xz
 │   ├── Zotero-10.0.2_linux-x86_64.tar.xz
+│   ├── Zotero-11.0.1_linux-x86_64.tar.xz
 │   ├── Zotero-7.0.32_win-x64.zip
 │   ├── Zotero-9.0.6_win-x64.zip
-│   └── Zotero-10.0.2_win-x64.zip
+│   ├── Zotero-10.0.2_win-x64.zip
+│   └── Zotero-11.0.1_win-x64.zip
 ├── linux-x86_64/
 │   ├── 7.0.32/Zotero_linux-x86_64/zotero
 │   ├── 9.0.6/Zotero_linux-x86_64/zotero
-│   └── 10.0.2/Zotero_linux-x86_64/zotero
+│   ├── 10.0.2/Zotero_linux-x86_64/zotero
+│   └── 11.0.1/Zotero_linux-x86_64/zotero
 └── windows-x64/
     ├── 7.0.32/Zotero_win-x64/zotero.exe
     ├── 9.0.6/Zotero_win-x64/zotero.exe
-    └── 10.0.2/Zotero_win-x64/zotero.exe
+    ├── 10.0.2/Zotero_win-x64/zotero.exe
+    └── 11.0.1/Zotero_win-x64/zotero.exe
 ```
 
 Linux 侧根目录是 `~/Workspace/Artifact/Zotero-Skills/zotero-hosts/`，Windows 侧是 `D:\Workspace\Artifact\Zotero-Skills\zotero-hosts\`，下面用 `<artifact-root>` 泛指各自的根。平台固定为 Linux x86_64 与 Windows x86_64：Linux 取官方 `linux-x86_64` 构建，归档内 `zotero-bin` 是可执行的 x86-64 ELF；Windows 取官方 `win-x64` 构建，归档内 `zotero.exe` 是 PE 启动器。通道固定为 `release`，即正式版。这批二进制属于本机测试数据，不进入仓库，也不参与构建或发布。
@@ -34,9 +38,13 @@ Linux 侧根目录是 `~/Workspace/Artifact/Zotero-Skills/zotero-hosts/`，Windo
 | Linux | 7.0.32 | `Zotero-7.0.32_linux-x86_64.tar.bz2` | `8ddd78ffcdb2fee4f4e4b40b4e9444fb356bed01ca37a5565835f9b6f32db1ee` | `20260114201030` |
 | Linux | 9.0.6 | `Zotero-9.0.6_linux-x86_64.tar.xz` | `0db6e8f94bd0d84e862e6ef5c3e217030e173c0cd3c6dfbc836252c650fea3dd` | `20260707150941` |
 | Linux | 10.0.2 | `Zotero-10.0.2_linux-x86_64.tar.xz` | `5f7ed486bf2daac703b905500dd8236b5b6982f7759f0699610ac926764b2a90` | `20260909184950` |
+| Linux | 11.0.1 | `Zotero-11.0.1_linux-x86_64.tar.xz` | `97afeecde99d333ead5ba62d2b6b6fe9cf691e2434ac936eb66ca134e8e7d4b7` | `20261230181048` |
 | Windows | 7.0.32 | `Zotero-7.0.32_win-x64.zip` | `2ab5b1825600223655efec694e7ec0a406886f42c8cbad4138c00470c550e190` | `20260114201345` |
 | Windows | 9.0.6 | `Zotero-9.0.6_win-x64.zip` | `5101200aa900558d61abd6d0b4d504c8fb5b0e9edc9ee40f6d77bc21ec2eac9e` | `20260707151128` |
 | Windows | 10.0.2 | `Zotero-10.0.2_win-x64.zip` | `b1238ef3fe736f5e46a32f2fbb65ed97bf29cbbb2750cb2047e2220441055999` | `20260909185038` |
+| Windows | 11.0.1 | `Zotero-11.0.1_win-x64.zip` | `ef7195ad2503715447a8cc5514c4c4d710b5fb9d2b1b02d490ffcb82b964734a` | `20261230184442` |
+
+11.0.1 两份归档均在 Linux 上解压核验。Windows 启动器仍需在 Windows 上实测。以下三版本的启动与校验记录只涵盖 7、9、10。
 
 下载地址是官方带精确版本号的路径，例如 `https://download.zotero.org/client/release/10.0.2/Zotero-10.0.2_win-x64.zip`，不经过 `channel=release` 重定向，因此不会随上游发布而漂移。归档扩展名不随大版本统一：Linux 的 7.0.x 是 `.tar.bz2`，9.0.x 与 10.0.x 是 `.tar.xz`。平台段与条目根目录也按平台固定：Linux 是 `linux-x86_64` 与 `Zotero_linux-x86_64/`，Windows 是 `win-x64` 与 `Zotero_win-x64/`。实测三个 Windows 归档都只含 `Zotero_win-x64/` 一个条目根，没有 x86 变体。
 
@@ -44,7 +52,7 @@ Linux 侧根目录是 `~/Workspace/Artifact/Zotero-Skills/zotero-hosts/`，Windo
 
 ## 与兼容性矩阵的关系
 
-矩阵是本仓库 Zotero 版本口径的唯一事实源，当前固定 7.0.32、9.0.6、10.0.1。<artifact-root> 里 Zotero 10 两个平台的安装树取的都是该线路的 10.0.2，与矩阵差一个补丁版本，这是有意保留的：矩阵服务于 CI 门禁的可复现性，<artifact-root> 服务于贴近用户真实环境的实机验证。选定 10.0.2 还有一个当期理由：官方当前稳定版已经推进到 10.0.3，若跟随官方最新版，两个平台的树都会继续漂移，跨平台对比会被补丁版本差异干扰。
+矩阵是本仓库 Zotero 版本口径的唯一事实源，当前固定 7.0.32、9.0.6、10.0.1、11.0.1。<artifact-root> 里 Zotero 10 两个平台的安装树取的都是该线路的 10.0.2，与矩阵差一个补丁版本，这是有意保留的：矩阵服务于 CI 门禁的可复现性，<artifact-root> 服务于贴近用户真实环境的实机验证。选定 10.0.2 还有一个当期理由：官方当前稳定版已经推进到 10.0.3，若跟随官方最新版，两个平台的树都会继续漂移，跨平台对比会被补丁版本差异干扰。
 
 这不是把矩阵升到 10.0.2 的授权。矩阵改版仍需按 `artifacts/zotero_7_9_10_compatibility_test_framework_design_guide.md` 的要求作为显式变更进入 PR，更新版本与摘要后跑完整矩阵；反过来，<artifact-root> 也不必跟随矩阵的每次改动。
 
