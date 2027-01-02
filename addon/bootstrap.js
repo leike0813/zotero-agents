@@ -89,7 +89,11 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
   ctx.AbortSignal = new web.AbortController().signal.constructor;
   ctx.fetch = web.fetch;
   // Pi times response streams and tool calls even before a window exists.
-  ctx.performance = { now: () => Components.utils.now() };
+  ctx.performance = {
+    now: ChromeUtils.now
+      ? () => ChromeUtils.now()
+      : () => Components.utils.now(),
+  };
   // Native clones belong to the Web API sandbox; tools consume plugin objects.
   ctx.structuredClone = (value, options) =>
     Components.utils.cloneInto(web.structuredClone(value, options), ctx);

@@ -215,7 +215,6 @@ function resolveDialogPageUrl() {
 
 function createDialogFrame(doc: Document, pageUrl: string) {
   const frame = doc.createElement("iframe");
-  frame.setAttribute("type", "content");
   frame.setAttribute("data-zs-role", "workflow-settings-dialog-frame");
   frame.src = pageUrl;
   frame.style.width = "100%";

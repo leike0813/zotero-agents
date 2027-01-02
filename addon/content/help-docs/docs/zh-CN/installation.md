@@ -6,6 +6,8 @@
 - **平台**：Windows 10+、macOS 12+、Linux（x86_64 / x86 / ARM64 / ARM）
 
 > **关于 Zotero 版本**：本插件支持 Zotero 7、9 和 10。Windows 与 Linux 固定验证代表版本 7.0.32、9.0.6 和 10.0.1。macOS 上的 Zotero 10 当前只有非阻塞的正式 XPI smoke 证据，不代表覆盖所有历史 patch 版本。
+>
+> 开发版清单已允许 Zotero 11，11.0.1 实机验收尚未完成。已发布的插件和官方工作流仍要求 Zotero 10 或更早版本。
 
 ## 安装插件
 

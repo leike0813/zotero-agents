@@ -1781,7 +1781,10 @@ async function activateTarget(
   if (target === "library") {
     const pane = libraryPane(host.win);
     if (pane && "libraryView" in pane) {
-      const dock = pane.libraryView?.loaded && host.docks.get(pane.libraryView);
+      const view = pane.libraryView;
+      if (!view?.loaded) return false;
+      mountAssistantLibraryView(host.win, view);
+      const dock = host.docks.get(view);
       if (!dock) return false;
       syncAssistantLibraryView(host.win);
       if (host.library !== dock) return false;

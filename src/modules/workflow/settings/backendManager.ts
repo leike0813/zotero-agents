@@ -2206,7 +2206,6 @@ function resolveBackendManagerPageUrl() {
 
 function createBackendManagerFrame(doc: Document) {
   const frame = doc.createElement("iframe");
-  frame.setAttribute("type", "content");
   frame.setAttribute("data-zs-role", "backend-manager-dialog-frame");
   frame.style.width = "100%";
   frame.style.height = "100%";

@@ -962,6 +962,37 @@ export async function runInstalledPiChains(options?: {
 
   const firstUi = await openInstalledPiUi();
   firstUi.close();
+  // Only the installed plugin receives Zotero's library-view lifecycle hooks.
+  const win = Zotero.getMainWindow() as any;
+  const tabs = win.Zotero_Tabs;
+  if (tabs.addLibraryTab) {
+    const first = win.ZoteroPane.libraryView;
+    const frame = first.querySelector('[data-zs-assistant-shell="true"]');
+    assert.exists(frame);
+    const doc = frame.contentDocument;
+    assert.exists(doc);
+    const id = tabs.addLibraryTab({ select: true });
+    try {
+      const second = await until(() => {
+        const view = win.ZoteroPane.getLibraryView(id);
+        return view?.contains(frame) ? view : undefined;
+      }, "library_shell_move_timeout");
+      assert.strictEqual(frame.contentDocument, doc);
+      assert.lengthOf(
+        second.querySelectorAll(".zs-workspace-toolbar-button"),
+        1,
+      );
+      tabs.select(first.tabID);
+      await until(
+        () => first.contains(frame) || undefined,
+        "library_shell_return_timeout",
+      );
+      assert.strictEqual(frame.contentDocument, doc);
+    } finally {
+      tabs.select(first.tabID);
+      tabs.close(id);
+    }
+  }
   const ui = await openInstalledPiUi();
   const shell = ui.shellWindow();
   const approval = approvePiFixtureEndpoint(endpoint);

@@ -6,6 +6,8 @@
 - **Platform**: Windows 10+, macOS 12+, Linux (x86_64 / x86 / ARM64 / ARM)
 
 > **About Zotero Versions**: Automated real-host gates pin Zotero 7.0.32, 9.0.6, and 10.0.1 on Windows x64 and Linux x64. Zotero 10 formal-XPI smoke also runs on macOS Intel and Apple Silicon as non-blocking evidence. Other patch releases remain inside the declared 7–10 range but are not individually represented in the matrix.
+>
+> The development manifest also allows Zotero 11. Testing on 11.0.1 is pending. The published plugin and official workflows still require Zotero 10 or earlier.
 
 ## Installing the Plugin
 

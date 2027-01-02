@@ -471,6 +471,15 @@ export async function startMockSkillRunnerServer(args: {
         // tool-call alike) for a fixed interval after the headers and before
         // the first chunk, so a foreground/common prompt can be paced.
         const capacityDelay = joined.includes("[system-e2e:capacity]");
+        const workflowSubmit = "workflow_execution_submit_result";
+        const workflowAcquire = "workflow_execution_acquire";
+        const submission = Array.isArray(payload.tools)
+          ? payload.tools.find(
+              (tool) => tool?.function?.name === workflowSubmit,
+            )
+          : undefined;
+        const executionRef =
+          submission?.function.parameters?.properties?.executionRef?.const;
         const model = String(payload.model || "system-e2e-local");
         res.statusCode = 200;
         res.setHeader("content-type", "text/event-stream");
@@ -751,6 +760,30 @@ export async function startMockSkillRunnerServer(args: {
             );
           }
           emit({}, "stop");
+        } else if (
+          capacityDelay &&
+          sealsAfterTool &&
+          typeof executionRef === "string" &&
+          (!hasToolResult ||
+            (piValue(workflowAcquire) && !piResult(workflowSubmit)))
+        ) {
+          emit({
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${nextId++}`,
+                type: "function",
+                function: {
+                  name: hasToolResult ? workflowSubmit : workflowAcquire,
+                  arguments: JSON.stringify({
+                    executionRef,
+                    ...(hasToolResult ? { result: { ok: true } } : {}),
+                  }),
+                },
+              },
+            ],
+          });
+          emit({}, "tool_calls");
         } else if (toolMarker && !hasToolResult) {
           // Auto Skill Run seals through the production `submit_skill_result`
           // tool, so the deterministic model returns a protocol-valid payload
