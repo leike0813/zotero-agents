@@ -159,7 +159,6 @@ describe("Pi owner recovery inventory and hold-safe cleanup", function () {
         policy: {
           contextWindow: 32000,
           maxTokens: 1000,
-          supportsTools: true,
           input: ["text"],
         },
       },

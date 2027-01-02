@@ -873,7 +873,6 @@ zotero-agent-settings-models-custom-id = 模型 ID
 zotero-agent-settings-models-custom-name = 显示名称（可选）
 zotero-agent-settings-models-custom-context = 上下文窗口（tokens）
 zotero-agent-settings-models-custom-max-tokens = 最大输出（tokens）
-zotero-agent-settings-models-custom-tools = 支持工具调用
 zotero-agent-settings-models-custom-image = 支持图像输入
 zotero-agent-settings-models-custom-reasoning = 支持深度思考 / 推理
 zotero-agent-settings-models-custom-reasoning-levels = 支持的推理档位

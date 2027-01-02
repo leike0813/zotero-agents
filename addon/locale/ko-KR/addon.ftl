@@ -871,7 +871,6 @@ zotero-agent-settings-models-custom-id = 모델 ID
 zotero-agent-settings-models-custom-name = 표시 이름(선택 사항)
 zotero-agent-settings-models-custom-context = 컨텍스트 창(토큰)
 zotero-agent-settings-models-custom-max-tokens = 최대 출력 토큰
-zotero-agent-settings-models-custom-tools = 도구 호출 지원
 zotero-agent-settings-models-custom-image = 이미지 입력 지원
 zotero-agent-settings-models-custom-reasoning = 추론 지원
 zotero-agent-settings-models-custom-reasoning-levels = 추론 수준

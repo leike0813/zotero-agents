@@ -38,6 +38,7 @@ import {
 //                                        changedOrigin }
 //   toggle-persist                     { checked }
 //   resize-to-content                  { contentHeight }
+//   open-zotero-agent-settings         {}
 //   refresh-acp-runtime-cache          { executionOptions }
 //   refresh-skillrunner-model-cache    { executionOptions }
 //   confirm                            { executionOptions }
@@ -115,6 +116,7 @@ export type WorkflowSettingsDialogForm = {
   hostOptions: Record<string, unknown>;
   executionUnitPreview: WorkflowSettingsDialogPreview;
   layout: WorkflowSettingsDialogLayout;
+  canOpenZoteroAgentSettings: boolean;
   canRefreshAcpRuntimeCache: boolean;
   canRefreshSkillRunnerModelCache: boolean;
   runtimeCatalogState?: "unknown" | "loading" | "ready" | "error";
@@ -220,6 +222,7 @@ export function projectWorkflowSettingsDialogSelection(
         showHostMaximumConcurrency:
           rawLayout.showHostMaximumConcurrency === true,
       },
+      canOpenZoteroAgentSettings: rawForm.canOpenZoteroAgentSettings === true,
       canRefreshAcpRuntimeCache: rawForm.canRefreshAcpRuntimeCache === true,
       canRefreshSkillRunnerModelCache:
         rawForm.canRefreshSkillRunnerModelCache === true,
@@ -1059,7 +1062,7 @@ export const WorkflowSettingsDialogRegion = memo(
             <span>{toText(labels.persistLabel)}</span>
           </label>
           <div class="settings-actions">
-            {form.piModelUnavailable && (
+            {form.canOpenZoteroAgentSettings === true && (
               <button
                 type="button"
                 class="settings-btn"

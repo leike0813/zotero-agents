@@ -546,7 +546,6 @@ export type CustomModelDraftFields = {
   contextWindow: string;
   maxTokens: string;
   supportsImage: boolean;
-  supportsTools: boolean;
   supportsReasoning: boolean;
   reasoningLevels: PiReasoningLevel[];
 };
@@ -558,7 +557,6 @@ export type CustomModelFormSelection = {
   contextWindow: string;
   maxTokens: string;
   supportsImage: boolean;
-  supportsTools: boolean;
   supportsReasoning: boolean;
   reasoningLevels: readonly PiReasoningLevel[];
   problem: string | null;

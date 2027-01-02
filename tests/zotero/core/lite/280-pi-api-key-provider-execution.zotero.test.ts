@@ -37,7 +37,6 @@ describe("Pi API-key Provider in real Zotero", function () {
           contextWindow: 8192,
           maxTokens: 1024,
           input: ["text"],
-          supportsTools: false,
         },
       };
       let authorization = "";

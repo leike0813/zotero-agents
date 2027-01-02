@@ -122,7 +122,6 @@ export async function prepareWorkflowPiProvider() {
         contextWindow: 1_000_000,
         maxTokens: 128_000,
         input: ["text"],
-        supportsTools: true,
         reasoning: ["low"],
       },
     });

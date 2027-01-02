@@ -191,8 +191,6 @@ export async function freezePiOwnerGateway({
   subagent: options,
   ...input
 }: PiGatewayTurnInput & { subagent: Options }) {
-  if (options.model && !options.model.policy.supportsTools)
-    return freezePiToolGatewayTurn(input);
   const skill = options.skillId ?? "";
   const readOnly = readOnlySkills.has(skill);
   const payloadOnly = skill === "literature-search-ingest";
@@ -593,9 +591,7 @@ async function runChild(
     if (signal.aborted) return { status: "canceled" };
     if (JSON.stringify(plan.paths) !== JSON.stringify(files.paths))
       return { status: "failed", code: "pi_path_invalid" };
-    const definitions = model.policy.supportsTools
-      ? scopedTools(input, task, plan, files.definitions)
-      : [];
+    const definitions = scopedTools(input, task, plan, files.definitions);
     const gateway = await freezePiToolGatewayTurn({
       owner: input.owner,
       turnId: input.turnId,

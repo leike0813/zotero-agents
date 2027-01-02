@@ -33,7 +33,6 @@ const mutationModel: PiModelSelectionSnapshot = {
     contextWindow: 32000,
     maxTokens: 2048,
     input: ["text"],
-    supportsTools: true,
   },
 };
 
@@ -167,7 +166,6 @@ describe("Pi Conversations in real Zotero", function () {
         contextWindow: 32000,
         maxTokens: 2048,
         input: ["text"],
-        supportsTools: true,
       },
     };
     let effects = 0;

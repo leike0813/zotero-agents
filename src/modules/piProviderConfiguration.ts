@@ -150,8 +150,6 @@ function normalizeCustomModelDeclaration(
   const input = [...new Set(raw.input)] as ("text" | "image")[];
   if (!input.includes("text"))
     throw new Error("Pi custom model input must include text");
-  if (typeof raw.supportsTools !== "boolean")
-    throw new Error("Invalid Pi custom model supportsTools");
   if (
     !Array.isArray(raw.reasoning) ||
     !raw.reasoning.length ||
@@ -167,7 +165,6 @@ function normalizeCustomModelDeclaration(
     contextWindow,
     maxTokens,
     input,
-    supportsTools: raw.supportsTools,
     reasoning,
   };
 }
@@ -187,7 +184,6 @@ function customCatalogModelOf(
     contextWindow: custom.contextWindow,
     maxTokens: custom.maxTokens,
     input: [...custom.input],
-    supportsTools: custom.supportsTools,
     reasoning: [...custom.reasoning],
     source: "retained",
     type: "chat",
@@ -197,7 +193,6 @@ function customCatalogModelOf(
       context: "known",
       output: "known",
       input: "known",
-      tools: custom.supportsTools ? "known" : "unsupported",
       reasoning: "known",
     },
   };
@@ -232,7 +227,6 @@ function retainedModel(model: PiCatalogModel): PiCatalogModel {
     contextWindow: Number(model.contextWindow) || 0,
     maxTokens: Number(model.maxTokens) || 0,
     input: Array.isArray(model.input) ? model.input.map(String) : [],
-    supportsTools: model.supportsTools === true,
     reasoning: Array.isArray(model.reasoning)
       ? model.reasoning.map(String)
       : [],
@@ -355,7 +349,6 @@ function descriptionIdentity(model: PiCatalogModel, custom = false): string {
     model.contextWindow,
     model.maxTokens,
     model.input.join(","),
-    model.supportsTools ? "1" : "0",
     model.reasoning.join(","),
   ].join("\n");
 }
@@ -467,7 +460,6 @@ function knowledgeOf(
       context: unknown,
       output: unknown,
       input: unknown,
-      tools: unknown,
       reasoning: unknown,
     };
   return {
@@ -477,7 +469,6 @@ function knowledgeOf(
       model.knowledge?.output ?? (model.maxTokens > 0 ? "known" : unknown),
     input:
       model.knowledge?.input ?? (model.input.length > 0 ? "known" : unknown),
-    tools: model.knowledge?.tools ?? (model.supportsTools ? "known" : unknown),
     reasoning:
       model.knowledge?.reasoning ??
       (model.reasoning.length > 0 ? "known" : unknown),
@@ -965,12 +956,8 @@ function isUnknown(knowledge: PiModelKnowledge | undefined): boolean {
 }
 
 /**
- * A saved verified fact outlives a directory update that is silent about it: a
- * source that cannot state tools, the output ceiling, image input or reasoning
- * has not revoked what an earlier source verified for this same target. Only a
- * positive verified fact is restored — an old "no tools" is not promoted into
- * a claim, and request-shaping declarations are never resurrected from a
- * superseded source.
+ * Retain verified limits, inputs and reasoning when a directory refresh omits
+ * them for the same target. Request options always come from the current source.
  */
 function mergeSavedFacts(
   listed: PiCatalogModel,
@@ -988,10 +975,6 @@ function mergeSavedFacts(
   }
   if (isUnknown(listed.knowledge?.input) && saved.input.length > 0) {
     merged.input = [...saved.input];
-    factBase = saved.provenance;
-  }
-  if (isUnknown(listed.knowledge?.tools) && saved.supportsTools === true) {
-    merged.supportsTools = true;
     factBase = saved.provenance;
   }
   if (
@@ -1593,7 +1576,6 @@ function freezeSelection(
     contextWindow: model.contextWindow,
     maxTokens: model.maxTokens,
     input: Object.freeze([...model.input]),
-    supportsTools: model.supportsTools === true,
   });
   return Object.freeze({
     connectionId: connection.id,

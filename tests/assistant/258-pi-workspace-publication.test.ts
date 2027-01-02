@@ -91,7 +91,6 @@ const MODEL: PiModelSelectionSnapshot = {
     contextWindow: 32000,
     maxTokens: 2048,
     input: ["text"],
-    supportsTools: true,
   },
 };
 
@@ -506,7 +505,6 @@ describe("Pi Conversation workspace publication", function () {
             contextWindow: 32000,
             maxTokens: 2048,
             input: ["text"],
-            supportsTools: true,
             reasoning: ["off", "low", "high"],
             thinkingLevelMap: { low: null },
             source: "bundled" as const,
@@ -2264,7 +2262,6 @@ describe("Pi Skill Run workspace publication", function () {
             contextWindow: 32000,
             maxTokens: 2048,
             input: ["text"],
-            supportsTools: true,
             reasoning: ["off", "low", "high"],
             thinkingLevelMap: { low: null },
             source: "bundled" as const,

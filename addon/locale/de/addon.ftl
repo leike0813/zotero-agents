@@ -871,7 +871,6 @@ zotero-agent-settings-models-custom-id = Modell-ID
 zotero-agent-settings-models-custom-name = Anzeigename (optional)
 zotero-agent-settings-models-custom-context = Kontextfenster (Token)
 zotero-agent-settings-models-custom-max-tokens = Max. Ausgabetoken
-zotero-agent-settings-models-custom-tools = Unterstützt Werkzeugaufrufe
 zotero-agent-settings-models-custom-image = Unterstützt Bildeingabe
 zotero-agent-settings-models-custom-reasoning = Unterstützt Reasoning
 zotero-agent-settings-models-custom-reasoning-levels = Reasoning-Stufen

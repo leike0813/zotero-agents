@@ -81,7 +81,6 @@ function baseSnapshot(): ZoteroAgentSettingsSnapshot {
           contextWindow: 128000,
           maxTokens: 4096,
           input: ["text"],
-          supportsTools: true,
           reasoning: ["low", "medium"],
           source: "bundled",
           configurable: true,
@@ -95,7 +94,6 @@ function baseSnapshot(): ZoteroAgentSettingsSnapshot {
           contextWindow: 0,
           maxTokens: 0,
           input: ["text"],
-          supportsTools: false,
           reasoning: [],
           source: "bundled",
           configurable: false,
@@ -1708,6 +1706,72 @@ describe("zotero agent settings page (src/dashboard)", function () {
       "anthropic",
       "Enter applies the highlighted provider",
     );
+    assert.equal(
+      (save!.payload.connection as Record<string, unknown>).label,
+      "Anthropic service",
+      "a custom connection name is preserved when switching preset providers",
+    );
+  });
+
+  it("syncs default connection name when switching preset providers unless customized", async function () {
+    const snapshot = baseSnapshot();
+    snapshot.catalog.providers[0].parameters = [
+      { id: "region", label: "Region", required: false },
+    ];
+    const page = createPage(snapshot);
+    page.controller.handlers.startAddConnection("api-key");
+    const labelInput = () =>
+      byTestId(page.root, "connection-editor-label") as HTMLInputElement;
+    assert.equal(labelInput().value, "OpenAI");
+
+    // Closing untouched preset form does not trigger the unsaved-changes guard.
+    click(page.root, "connection-editor-cancel");
+    assert.equal(byTestId(page.root, "leave-dialog"), null);
+    assert.equal(byTestId(page.root, "connection-editor"), null);
+
+    // Reopen and switch presets without editing the name: label follows provider.
+    page.controller.handlers.startAddConnection("api-key");
+    assert.equal(labelInput().value, "OpenAI");
+    type(page.root, "connection-editor-param-region", "us-east-1");
+    const pickProvider = async (providerId: string) => {
+      const trigger = byTestId(
+        page.root,
+        "connection-editor-provider",
+      )!.querySelector("button") as HTMLButtonElement;
+      trigger.click();
+      await flush();
+      click(page.root, "connection-editor-provider-option-" + providerId);
+      await flush();
+    };
+    await pickProvider("anthropic");
+    assert.equal(
+      labelInput().value,
+      "Anthropic",
+      "switching away from the initial preset updates the default name",
+    );
+    assert.deepEqual(
+      page.controller.getState().connectionDraft?.fields.parameters,
+      {},
+      "switching presets clears parameters belonging to the previous provider",
+    );
+
+    // Clearing the name and switching again fills the next preset's default name.
+    type(page.root, "connection-editor-label", "   ");
+    await pickProvider("openai");
+    assert.equal(
+      labelInput().value,
+      "OpenAI",
+      "an empty name adopts the newly selected preset name",
+    );
+
+    // Customizing the name protects it from being overwritten on later switches.
+    type(page.root, "connection-editor-label", "Lab Shared Key");
+    await pickProvider("anthropic");
+    assert.equal(
+      labelInput().value,
+      "Lab Shared Key",
+      "a user-edited name is kept when selecting another preset",
+    );
   });
 
   it("offers a model picker for every connection the owner calls ready", function () {
@@ -1975,6 +2039,10 @@ describe("zotero agent settings page (src/dashboard)", function () {
     click(page.root, "add-model-conn-1");
     assert.ok(byTestId(page.root, "model-picker-tab-custom"));
     click(page.root, "model-picker-tab-custom");
+    assert.isNull(
+      byTestId(page.root, "custom-model-tools"),
+      "custom model form does not expose a tool-call toggle",
+    );
     type(page.root, "custom-model-id", "MiniMax-M3.1-Flash");
     type(page.root, "custom-model-name", "MiniMax M3.1 Flash");
     type(page.root, "custom-model-context", "1000000");
@@ -1993,7 +2061,6 @@ describe("zotero agent settings page (src/dashboard)", function () {
       contextWindow: 1_000_000,
       maxTokens: 128_000,
       input: ["text"],
-      supportsTools: true,
       reasoning: ["off", "low", "medium", "high"],
     });
     page.settle(add!, true);
@@ -2017,7 +2084,6 @@ describe("zotero agent settings page (src/dashboard)", function () {
         contextWindow: 1_000_000,
         maxTokens: 128_000,
         input: ["text"],
-        supportsTools: true,
         reasoning: ["off", "low", "medium", "high"],
       },
     });
@@ -2026,6 +2092,10 @@ describe("zotero agent settings page (src/dashboard)", function () {
     });
     click(page.root, "edit-model-card-custom-1");
     assert.ok(byTestId(page.root, "custom-model-editor"));
+    assert.isNull(
+      byTestId(page.root, "custom-model-tools"),
+      "custom model editor does not expose a tool-call toggle",
+    );
     type(page.root, "custom-model-max-tokens", "256000");
     click(page.root, "custom-model-editor-save");
 
@@ -2041,6 +2111,11 @@ describe("zotero agent settings page (src/dashboard)", function () {
     assert.equal(
       (edit!.payload.customModel as { maxTokens: number }).maxTokens,
       256_000,
+    );
+    assert.notProperty(
+      edit!.payload.customModel as Record<string, unknown>,
+      "supportsTools",
+      "custom model edits omit the removed tool-call field",
     );
     page.settle(edit!, true);
     assert.isNull(byTestId(page.root, "custom-model-editor"));

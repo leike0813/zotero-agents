@@ -43,7 +43,6 @@ export const ZOTERO_AGENT_SETTINGS_LABEL_KEYS = [
   "zotero-agent-settings-models-custom-name",
   "zotero-agent-settings-models-custom-context",
   "zotero-agent-settings-models-custom-max-tokens",
-  "zotero-agent-settings-models-custom-tools",
   "zotero-agent-settings-models-custom-image",
   "zotero-agent-settings-models-custom-reasoning",
   "zotero-agent-settings-models-custom-reasoning-levels",
@@ -876,7 +875,6 @@ export const ZOTERO_AGENT_SETTINGS_PAGE_LABEL_ALIASES = {
   customModelName: "zotero-agent-settings-models-custom-name",
   customModelContextWindow: "zotero-agent-settings-models-custom-context",
   customModelMaxTokens: "zotero-agent-settings-models-custom-max-tokens",
-  customModelSupportsTools: "zotero-agent-settings-models-custom-tools",
   customModelSupportsImage: "zotero-agent-settings-models-custom-image",
   customModelSupportsReasoning: "zotero-agent-settings-models-custom-reasoning",
   customModelReasoningLevels:

@@ -35,7 +35,6 @@ describe("Pi configuration in real Zotero", function () {
       contextWindow: 32000,
       maxTokens: 2048,
       input: ["text"],
-      supportsTools: true,
       reasoning: false,
       cost: { input: 2, output: 8, cacheRead: 1, cacheWrite: 4 },
     };

@@ -31,7 +31,6 @@ const MAIN_MODEL: PiModelSelectionSnapshot = {
     contextWindow: 32000,
     maxTokens: 2048,
     input: ["text"],
-    supportsTools: true,
   },
 };
 const AUX_MODEL: PiModelSelectionSnapshot = {

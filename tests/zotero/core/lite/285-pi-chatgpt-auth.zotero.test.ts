@@ -226,7 +226,6 @@ describe("Pi ChatGPT native callback host in real Zotero", function () {
           contextWindow: 8192,
           maxTokens: 0,
           input: ["text"],
-          supportsTools: false,
         },
       };
       const admission: NonNullable<
@@ -313,18 +312,15 @@ describe("Pi ChatGPT native callback host in real Zotero", function () {
         .map((event) => `data: ${JSON.stringify(event)}\n\n`)
         .join("");
       const requests: Record<string, unknown>[] = [];
-      const prepared = createPiProviderSource(
-        { ...selection, policy: { ...selection.policy, supportsTools: true } },
-        {
-          ...admission,
-          fetch: async (input, init) => {
-            requests.push(await new Request(input, init).json());
-            return new Response(requests.length === 1 ? toolFrames : frames, {
-              headers: { "content-type": "text/event-stream" },
-            });
-          },
+      const prepared = createPiProviderSource(selection, {
+        ...admission,
+        fetch: async (input, init) => {
+          requests.push(await new Request(input, init).json());
+          return new Response(requests.length === 1 ? toolFrames : frames, {
+            headers: { "content-type": "text/event-stream" },
+          });
         },
-      );
+      });
       const first = await prepared.source({
         sessionId: "native-tools",
         turnId: "native-tools",

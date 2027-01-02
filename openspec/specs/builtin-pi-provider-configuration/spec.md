@@ -18,6 +18,11 @@ The system SHALL use a pinned official Pi seed and the last compatible public sn
 - **WHEN** a model lacks a necessary capability
 - **THEN** that fact remains unknown and cannot establish execution requiring that capability
 
+#### Scenario: Agent tools come from the Gateway
+- **WHEN** a Conversation, Skill Run or Subagent prepares a turn with authorized tools
+- **THEN** the request includes the frozen Gateway tools regardless of catalog or saved tool flags
+- **AND** provider rejection follows the normal failure path without silently dropping tools
+
 #### Scenario: Overlay declares an Anthropic or Google execution API model
 - **WHEN** a valid `models.yml` overlay declares a model under `anthropic-messages` or `google-generative-ai` (such as under `minimax-cn` or `google`)
 - **THEN** the normalizer adopts the entry with `api-key` authentication and merges it into the effective directory without requiring an OpenAI dialect
@@ -120,7 +125,7 @@ Connection changes SHALL retain model cards and default references while revalid
 
 ### Requirement: Model tests prove only the captured model invocation
 
-Model tests SHALL require an explicit user action against saved complete configuration and disclose possible usage. Each SHALL make one short tool-free inference with no automatic retry, correlate connection/model/request/target/options/authentication identity and accept only actual validated completion. A test SHALL NOT change defaults, automatically enable sources or resume tasks; quota recovery SHALL reuse existing registration admission.
+Model tests SHALL require an explicit user action against saved complete configuration and disclose possible usage. Each SHALL make one short inference without tool execution or automatic retries, correlate connection/model/request/target/options/authentication identity and accept only actual validated completion. A test SHALL NOT change defaults, automatically enable sources or resume tasks; quota recovery SHALL reuse existing registration admission.
 
 #### Scenario: Connection identity changes before test completion
 - **WHEN** a replacement credential or target is saved while an earlier probe is outstanding
@@ -188,7 +193,7 @@ The system SHALL retain versioned validated connection bindings and configured m
 
 ### Requirement: Non-ChatGPT connections support explicit card-level custom models
 
-Built-in API-key and custom endpoint connections SHALL allow adding and editing card-level custom model declarations bound to the connection target without directory presence. Declarations SHALL state explicit positive limits, `text` input, tool support, and reasoning levels. ChatGPT connections SHALL reject custom models. Capability edits SHALL advance binding revision; renames SHALL preserve test evidence.
+Built-in API-key and custom endpoint connections SHALL allow adding and editing card-level custom model declarations bound to the connection target without directory presence. Declarations SHALL state explicit positive limits, `text` input, and reasoning levels. ChatGPT connections SHALL reject custom models. Capability edits SHALL advance binding revision; renames SHALL preserve test evidence.
 
 #### Scenario: Built-in provider uses a model absent from the directory
 - **WHEN** a user adds a custom model card with explicit capabilities under a saved built-in provider connection
@@ -197,7 +202,7 @@ Built-in API-key and custom endpoint connections SHALL allow adding and editing 
 #### Scenario: Custom model capabilities change while display name changes stay non-breaking
 - **WHEN** a user renames a custom model card without altering its declared capabilities
 - **THEN** its binding identity and applicable model test evidence remain valid
-- **WHEN** the user changes `contextWindow`, `maxTokens`, `input`, `supportsTools`, or `reasoning`
+- **WHEN** the user changes `contextWindow`, `maxTokens`, `input`, or `reasoning`
 - **THEN** the card's binding revision advances and prior model test evidence is invalidated
 
 #### Scenario: ChatGPT subscription connection attempts to save a custom model

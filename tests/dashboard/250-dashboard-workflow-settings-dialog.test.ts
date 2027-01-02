@@ -318,8 +318,9 @@ describe("dashboard WorkflowSettingsDialogRegion (src/dashboard)", function () {
     );
   });
 
-  it("keeps a first-use Pi draft while settings are open and allows cancel", async function () {
+  it("keeps a first-use Pi draft while settings are open and keeps settings action when ready", async function () {
     const snapshot = makeSnapshot() as any;
+    snapshot.form.canOpenZoteroAgentSettings = true;
     snapshot.form.piModelUnavailable = true;
     snapshot.labels.configurePi = "Configure";
     const actions: CapturedAction[] = [];
@@ -341,6 +342,27 @@ describe("dashboard WorkflowSettingsDialogRegion (src/dashboard)", function () {
       fieldRow(container, "topic").querySelector<HTMLInputElement>("input")!
         .value,
       "pending topic",
+    );
+    const openSettingsCountBefore = actions.filter(
+      (entry) => entry.action === "open-zotero-agent-settings",
+    ).length;
+    footerButton(container, "Configure").click();
+    assert.equal(
+      actions.filter((entry) => entry.action === "open-zotero-agent-settings")
+        .length,
+      openSettingsCountBefore + 1,
+      "Built-in Agent settings button stays visible and clickable after models are configured",
+    );
+    snapshot.form.canOpenZoteroAgentSettings = false;
+    renderDialog(snapshot, actions, container);
+    await flushPreactUpdates();
+    assert.isUndefined(
+      Array.from(
+        container.querySelectorAll<HTMLButtonElement>(
+          ".settings-footer button",
+        ),
+      ).find((button) => (button.textContent || "").trim() === "Configure"),
+      "Built-in Agent settings button hides when another backend is selected",
     );
     footerButton(container, "Cancel").click();
     assert.equal(actions.at(-1)?.action, "cancel");

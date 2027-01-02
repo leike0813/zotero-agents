@@ -2908,7 +2908,6 @@ describe("workflow settings execution", function () {
                 input: ["text"],
                 contextWindow: 8192,
                 maxTokens: 512,
-                supportsTools: true,
                 reasoning: ["off"],
               },
             ],
@@ -2925,6 +2924,174 @@ describe("workflow settings execution", function () {
         assert.equal(context.requestKind, "skillrunner.sequence.v1");
       } finally {
         setPref("piProviderConfigurationJson", prior);
+      }
+    },
+  );
+
+  itNodeOnly(
+    "keeps Built-in Agent settings action enabled in submit dialog after models are configured",
+    async function () {
+      const priorPiConfig = getPref("piProviderConfigurationJson");
+      const environment = createSidebarDomEnvironment();
+      installSidebarDomGlobals(environment);
+      const runtime = globalThis as any;
+      const previousToolkit = runtime.ztoolkit;
+      const createElement = document.createElement.bind(document);
+      let data: any;
+      let done!: () => void;
+      let closed = false;
+      const unloaded = new Promise<void>((resolve) => {
+        done = resolve;
+      });
+      const snapshots: any[] = [];
+      let openSettingsCalls = 0;
+      const settle = async (condition: () => boolean) => {
+        for (let attempt = 0; attempt < 100 && !condition(); attempt++)
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.isTrue(condition());
+      };
+      const action = (name: string, payload: any) =>
+        window.dispatchEvent(
+          new environment.window.MessageEvent("message", {
+            data: {
+              type: "workflow-settings-dialog:action",
+              action: name,
+              payload,
+            },
+          }),
+        );
+      let pendingResult:
+        | ReturnType<typeof openWorkflowSettingsWebDialog>
+        | undefined;
+      try {
+        const provider = "local-test";
+        const baseUrl = "http://localhost:8000/v1";
+        const api = "openai-completions";
+        savePiModelFixture(
+          {
+            id: "local",
+            label: "Local",
+            provider,
+            api,
+            baseUrl,
+            authVariant: "none",
+            enabled: true,
+            modelId: "test",
+          },
+          {
+            models: [
+              {
+                id: "test",
+                name: "Test",
+                provider,
+                api,
+                baseUrl,
+                source: "overlay",
+                input: ["text"],
+                contextWindow: 8192,
+                maxTokens: 512,
+                reasoning: ["off"],
+              },
+            ],
+          },
+        );
+        const loaded = await loadWorkflowManifests(workflowsPath());
+        const workflow = loaded.workflows.find(
+          (entry) => entry.manifest.id === "literature-analysis",
+        );
+        assert.isOk(workflow);
+        const piBackend = {
+          id: "builtin-pi",
+          displayName: "Built-in Agent",
+          type: "builtin-pi" as const,
+          baseUrl: "local://builtin-pi",
+          enabled: true,
+        };
+        const acpBackend = {
+          id: "acp-other",
+          displayName: "ACP Other",
+          type: "acp" as const,
+          baseUrl: "local://acp-other",
+          command: "npx",
+          enabled: true,
+        };
+        document.body.innerHTML =
+          '<div id="zs-workflow-settings-dialog-root"></div>';
+        document.createElement = ((tag: string) => {
+          const node = createElement(tag);
+          if (tag === "iframe") {
+            Object.defineProperty(node, "contentWindow", {
+              value: {
+                postMessage: (message: any) => {
+                  snapshots.push(message.payload);
+                },
+              },
+            });
+          }
+          return node;
+        }) as typeof document.createElement;
+        class TestDialog {
+          window = environment.window;
+          addCell() {
+            return this;
+          }
+          setDialogData(value: any) {
+            data = value;
+            data.unloadLock = { promise: unloaded };
+            return this;
+          }
+          open() {
+            queueMicrotask(() => data.loadCallback());
+            return this;
+          }
+        }
+        runtime.ztoolkit = { Dialog: TestDialog };
+        environment.window.close = () => {
+          if (closed) return;
+          closed = true;
+          data.unloadCallback();
+          done();
+        };
+        pendingResult = openWorkflowSettingsWebDialog({
+          workflow: workflow!,
+          candidateBackends: [piBackend as any, acpBackend as any],
+          initialDraft: {
+            backendId: piBackend.id,
+            providerOptions: { piConfigurationId: "local" },
+          },
+          openZoteroAgentSettings: async () => {
+            openSettingsCalls += 1;
+          },
+        });
+        await settle(() => snapshots.length >= 1);
+        assert.isFalse(snapshots.at(-1).form.piModelUnavailable);
+        assert.isTrue(snapshots.at(-1).form.canOpenZoteroAgentSettings);
+        action("open-zotero-agent-settings", {});
+        await settle(() => openSettingsCalls === 1);
+        const beforeSwitch = snapshots.length;
+        action("update-draft", {
+          changedSection: "backend",
+          changedKey: "backendId",
+          changedOrigin: "choice",
+          executionOptions: {
+            backendId: acpBackend.id,
+            providerOptions: {},
+          },
+        });
+        await settle(() => snapshots.length > beforeSwitch);
+        assert.isFalse(snapshots.at(-1).form.canOpenZoteroAgentSettings);
+        action("open-zotero-agent-settings", {});
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.equal(openSettingsCalls, 1);
+        action("cancel", {});
+        await pendingResult;
+      } finally {
+        if (!closed && data) environment.window.close();
+        if (pendingResult) await pendingResult;
+        document.createElement = createElement;
+        runtime.ztoolkit = previousToolkit;
+        restoreSidebarDomGlobals();
+        setPref("piProviderConfigurationJson", priorPiConfig);
       }
     },
   );

@@ -1110,20 +1110,6 @@ function CustomModelForm(props: {
       </div>
       <div class="zs-row zs-custom-model-toggles">
         <Switch
-          checked={form.supportsTools}
-          ariaLabel={text(
-            labels,
-            "customModelSupportsTools",
-            "Supports tool calls",
-          )}
-          testId="custom-model-tools"
-          onChange={(checked) =>
-            handlers.patchCustomModelDraft({ supportsTools: checked })
-          }
-        >
-          {text(labels, "customModelSupportsTools", "Supports tool calls")}
-        </Switch>
-        <Switch
           checked={form.supportsImage}
           ariaLabel={text(
             labels,

@@ -33,7 +33,6 @@ export type PiModelMetadata = {
     context: PiModelKnowledge;
     output: PiModelKnowledge;
     input: PiModelKnowledge;
-    tools: PiModelKnowledge;
     reasoning: PiModelKnowledge;
   };
   thinkingLevelMap?: Partial<Record<PiReasoningLevel, string | null>>;
@@ -95,7 +94,6 @@ export type PiCatalogModel = PiModelMetadata & {
   contextWindow: number;
   maxTokens: number;
   input: readonly string[];
-  supportsTools: boolean;
   reasoning: readonly string[];
   source: "bundled" | "official" | "overlay" | "discovered" | "retained";
   credentialRef?: string;
@@ -219,7 +217,6 @@ export type PiCustomModelDeclaration = {
   contextWindow: number;
   maxTokens: number;
   input: readonly ("text" | "image")[];
-  supportsTools: boolean;
   reasoning: readonly PiReasoningLevel[];
 };
 
@@ -315,7 +312,6 @@ export type PiModelSelectionSnapshot = Readonly<{
       contextWindow: number;
       maxTokens: number;
       input: readonly string[];
-      supportsTools: boolean;
     }
   >;
 }>;

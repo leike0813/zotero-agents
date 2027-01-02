@@ -329,7 +329,6 @@ function defaultCustomModelFields(modelId = ""): CustomModelDraftFields {
     contextWindow: "128000",
     maxTokens: "16384",
     supportsImage: false,
-    supportsTools: true,
     supportsReasoning: true,
     reasoningLevels: ["low", "medium", "high"],
   };
@@ -554,6 +553,7 @@ export function createZoteroAgentSettingsController(
     kind: "chatgpt" | "api-key" | "custom",
     existing?: ZoteroAgentSettingsConnection,
   ): ConnectionDraft {
+    const initialProvider = kind === "api-key" ? firstProviderId() : "openai";
     const fields: ConnectionDraftFields = existing
       ? {
           label: existing.label,
@@ -573,8 +573,9 @@ export function createZoteroAgentSettingsController(
           secret: "",
         }
       : {
-          label: "",
-          provider: kind === "api-key" ? firstProviderId() : "openai",
+          label:
+            kind === "api-key" ? providerDefaultLabel(initialProvider) : "",
+          provider: initialProvider,
           registrationId: "",
           registrationLabel: "",
           baseUrl: kind === "custom" ? "http://localhost:8000/v1" : "",
@@ -600,14 +601,15 @@ export function createZoteroAgentSettingsController(
     };
     state.connectionDraft = draft;
     state.dialog = { kind: "connection-editor" };
-    if (kind === "api-key" && !existing) {
-      const provider = catalogProviders().find(
-        (entry) => entry.id === fields.provider,
-      );
-      if (provider) fields.label = provider.label || fields.provider;
-    }
     render();
     return draft;
+  }
+
+  function providerDefaultLabel(providerId: string): string {
+    const provider = catalogProviders().find(
+      (entry) => entry.id === providerId,
+    );
+    return provider ? provider.label || providerId : "";
   }
 
   function firstProviderId(): string {
@@ -3803,7 +3805,6 @@ export function createZoteroAgentSettingsController(
         contextWindow,
         maxTokens,
         input: fields.supportsImage ? ["text", "image"] : ["text"],
-        supportsTools: fields.supportsTools,
         reasoning: fields.supportsReasoning
           ? (["off", ...activeLevels] as PiReasoningLevel[])
           : (["off"] as PiReasoningLevel[]),
@@ -3825,7 +3826,6 @@ export function createZoteroAgentSettingsController(
       contextWindow: fields.contextWindow,
       maxTokens: fields.maxTokens,
       supportsImage: fields.supportsImage,
-      supportsTools: fields.supportsTools,
       supportsReasoning: fields.supportsReasoning,
       reasoningLevels: fields.reasoningLevels,
       problem: parsed.problem,
@@ -4241,8 +4241,33 @@ export function createZoteroAgentSettingsController(
         "keyless" in patch ||
         "localApproved" in patch ||
         "acceptRepair" in patch;
+      const previousProvider = state.connectionDraft?.fields.provider || "";
+      const previousLabel = state.connectionDraft?.fields.label || "";
       if (!patchConnectionDraft(patch)) return;
       const draft = state.connectionDraft;
+      if (
+        draft &&
+        draft.kind === "api-key" &&
+        !draft.existing &&
+        "provider" in patch &&
+        draft.fields.provider !== previousProvider
+      ) {
+        const nextFields: Partial<ConnectionDraftFields> = {};
+        if (!("parameters" in patch)) {
+          nextFields.parameters = {};
+        }
+        if (!("label" in patch)) {
+          const previousDefault = providerDefaultLabel(previousProvider).trim();
+          const currentLabel = previousLabel.trim();
+          if (!currentLabel || currentLabel === previousDefault) {
+            const nextDefault = providerDefaultLabel(draft.fields.provider);
+            if (nextDefault) nextFields.label = nextDefault;
+          }
+        }
+        if (Object.keys(nextFields).length) {
+          draft.fields = { ...draft.fields, ...nextFields };
+        }
+      }
       if (draft && "keyless" in patch && draft.fields.keyless) {
         // Turning the key off leaves the connection without authentication, so
         // the API follows the executor's admission table instead of keeping a
@@ -4419,7 +4444,6 @@ export function createZoteroAgentSettingsController(
           contextWindow: String(custom.contextWindow),
           maxTokens: String(custom.maxTokens),
           supportsImage: custom.input.includes("image"),
-          supportsTools: custom.supportsTools,
           supportsReasoning: levels.length > 0,
           reasoningLevels: levels.length ? levels : ["low", "medium", "high"],
         },

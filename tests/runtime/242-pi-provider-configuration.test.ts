@@ -69,7 +69,6 @@ describe("Pi provider configuration", function () {
     contextWindow: 1000,
     maxTokens: 100,
     input: ["text"],
-    supportsTools: true,
     reasoning: ["off", "low", "high"] as const,
     source: "bundled" as const,
   };
@@ -842,7 +841,6 @@ describe("Pi provider configuration", function () {
       credentials,
     });
     assert.equal(frozen.metadata?.cost?.input, 1);
-    assert.equal(frozen.metadata?.knowledge?.tools, "known");
     assert.equal(
       frozen.runtimeVersion,
       manifest.dependencies["@earendil-works/pi-agent-core"],
@@ -873,7 +871,6 @@ describe("Pi provider configuration", function () {
     });
     assert.equal(custom.baseUrl, "https://gateway.example/v1");
     assert.isUndefined(custom.metadata?.cost);
-    assert.equal(custom.metadata?.knowledge?.tools, "unknown");
   });
 
   it("selects ChatGPT discoveries only for their registration", function () {
@@ -1183,7 +1180,6 @@ describe("Pi provider configuration", function () {
       contextWindow: 1_000_000,
       maxTokens: 512_000,
       input: ["text"] as const,
-      supportsTools: true,
       reasoning: ["off", "low", "high"] as const,
       source: "bundled" as const,
     };
@@ -1206,7 +1202,6 @@ describe("Pi provider configuration", function () {
           contextWindow: 1_000_000,
           maxTokens: 128_000,
           input: ["text"],
-          supportsTools: true,
           reasoning: ["off", "low", "high"],
         },
       }),
@@ -1225,7 +1220,6 @@ describe("Pi provider configuration", function () {
     assert.equal(selected.modelId, "MiniMax-M3.1-Flash");
     assert.equal(selected.policy.contextWindow, 1_000_000);
     assert.equal(selected.policy.maxTokens, 128_000);
-    assert.isTrue(selected.policy.supportsTools);
     assert.equal(selected.reasoning, "low");
 
     const identityBefore = piModelConfigurationBindingIdentity({
@@ -1243,7 +1237,6 @@ describe("Pi provider configuration", function () {
           contextWindow: 1_000_000,
           maxTokens: 128_000,
           input: ["text"],
-          supportsTools: true,
           reasoning: ["off", "low", "high"],
         },
       }),
@@ -1266,7 +1259,6 @@ describe("Pi provider configuration", function () {
           contextWindow: 2_000_000,
           maxTokens: 128_000,
           input: ["text", "image"],
-          supportsTools: true,
           reasoning: ["off", "low", "high"],
         },
       }),
@@ -1299,7 +1291,6 @@ describe("Pi provider configuration", function () {
           contextWindow: 512_000,
           maxTokens: 64_000,
           input: ["text"],
-          supportsTools: true,
           reasoning: ["off"],
         },
       }),
@@ -1337,7 +1328,6 @@ describe("Pi provider configuration", function () {
               contextWindow: 128_000,
               maxTokens: 16_384,
               input: ["text"],
-              supportsTools: true,
               reasoning: ["off"],
             },
           }),

@@ -56,7 +56,6 @@ const ALLOWED_MODEL_KEYS = new Set([
   "maxTokens",
   "input",
   "reasoning",
-  "supportsTools",
   "cost",
   "inputLimits",
   "thinkingLevelMap",
@@ -295,17 +294,10 @@ function currentChatGPTModels(
         )[0];
         result.push({
           ...merged,
-          supportsTools: model.supportsTools && merged.supportsTools,
           reasoning:
             discovered.knowledge?.reasoning === "known"
               ? discovered.reasoning
               : merged.reasoning,
-          knowledge: {
-            ...merged.knowledge!,
-            tools: model.supportsTools
-              ? merged.knowledge!.tools
-              : "unsupported",
-          },
           name: model.name,
           provider: model.provider,
           id: model.id,
@@ -673,7 +665,8 @@ export function normalizePiModelOverlay(
     for (const item of source.models) {
       if (!item || typeof item !== "object" || Array.isArray(item))
         throw new Error("Invalid model");
-      const raw = item as Record<string, unknown>;
+      const raw = { ...(item as Record<string, unknown>) };
+      delete raw.supportsTools; // Accept existing overlays without applying the old flag.
       const bad = Object.keys(raw).find((key) => !ALLOWED_MODEL_KEYS.has(key));
       if (bad) throw new Error("Unsupported models.yml field: " + bad);
       const id = string(raw.id),
@@ -730,11 +723,6 @@ export function normalizePiModelOverlay(
           : {}),
       };
       const metadata = normalizePiModelMetadata(metadataInput);
-      if (
-        raw.supportsTools !== undefined &&
-        typeof raw.supportsTools !== "boolean"
-      )
-        throw new Error("Invalid supportsTools");
       const reasoning = Array.isArray(raw.reasoning)
         ? knownStringArray(raw.reasoning, REASONING, "reasoning")
         : raw.reasoning === undefined || typeof raw.reasoning === "boolean"
@@ -784,7 +772,6 @@ export function normalizePiModelOverlay(
           raw.input === undefined
             ? []
             : knownStringArray(raw.input, new Set(["text", "image"]), "input"),
-        supportsTools: raw.supportsTools === true,
         reasoning,
         source: "overlay",
         declaredFields,
@@ -793,12 +780,6 @@ export function normalizePiModelOverlay(
           context: raw.contextWindow === undefined ? "unknown" : "known",
           output: raw.maxTokens === undefined ? "unknown" : "known",
           input: raw.input === undefined ? "unknown" : "known",
-          tools:
-            raw.supportsTools === undefined
-              ? "unknown"
-              : raw.supportsTools
-                ? "known"
-                : "unsupported",
           reasoning: raw.reasoning === undefined ? "unknown" : "known",
         },
         provenance: {
@@ -1313,7 +1294,6 @@ function accountModel(
   name: string,
   contextWindow: number,
   efforts: unknown,
-  toolsDisabled: boolean,
 ): PiCatalogModel {
   const levels = chatGPTReasoning(efforts);
   return {
@@ -1326,8 +1306,6 @@ function accountModel(
     maxTokens: 0,
     input: ["text"],
     reasoning: levels ?? ["off"],
-    // SIWC supports namespaced functions unless the account explicitly opts out.
-    supportsTools: !toolsDisabled,
     source: "discovered",
     credentialRef,
     authVariants: ["chatgpt"],
@@ -1335,7 +1313,6 @@ function accountModel(
       context: contextWindow ? "known" : "unknown",
       output: "unknown",
       input: "known",
-      tools: toolsDisabled ? "unsupported" : "known",
       reasoning: levels ? "known" : "unknown",
     },
   };
@@ -1369,7 +1346,6 @@ function validateAccountModels(
       name,
       contextWindow,
       model.knowledge?.reasoning === "known" ? model.reasoning : undefined,
-      model.knowledge?.tools === "unsupported",
     );
   });
 }
@@ -1559,7 +1535,6 @@ async function performPiChatGPTModelRefresh(
             ? 0
             : positiveInt(item.context_window, "contextWindow"),
           item.supported_reasoning_levels,
-          item.supports_tools === false,
         ),
       );
     }

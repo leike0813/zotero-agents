@@ -58,7 +58,6 @@ const selection: PiModelSelectionSnapshot = {
     contextWindow: 8192,
     maxTokens: 1024,
     input: ["text"],
-    supportsTools: false,
   },
 };
 const COMPLETIONS_SSE =
@@ -2333,7 +2332,6 @@ describe("Pi API-key Provider execution", function () {
         provider: "minimax-cn",
         modelId: "deepseek-flash",
         api: "anthropic-messages",
-        policy: { ...selection.policy, supportsTools: true },
       },
       {
         onHttpFailure: (detail) => {
@@ -2602,7 +2600,6 @@ describe("Pi API-key Provider execution", function () {
           context: "known" as const,
           output: "known" as const,
           input: "known" as const,
-          tools: "unknown" as const,
           reasoning: "known" as const,
         },
         provenance: {

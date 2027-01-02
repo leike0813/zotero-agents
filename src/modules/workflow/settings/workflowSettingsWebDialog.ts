@@ -169,6 +169,7 @@ type WorkflowSettingsDialogSnapshot = {
     executionUnitPreview: WorkflowExecutionUnitPreviewState;
     layout: WorkflowSettingsDialogLayout;
     hasConfigurableSettings: boolean;
+    canOpenZoteroAgentSettings?: boolean;
     canRefreshAcpRuntimeCache?: boolean;
     canRefreshSkillRunnerModelCache?: boolean;
   };
@@ -357,6 +358,7 @@ function showSkillRunnerModelCacheRefreshToast(args: {
 
 export async function openWorkflowSettingsWebDialog(args: {
   catalogProbe?: typeof probeAcpBackendRuntimeOptions;
+  openZoteroAgentSettings?: (args?: { window?: Window }) => Promise<void>;
   workflow: LoadedWorkflow;
   ownerWindow?: _ZoteroTypes.MainWindow;
   initialDraft?: WorkflowExecutionOptions;
@@ -648,6 +650,8 @@ export async function openWorkflowSettingsWebDialog(args: {
           executionUnitPreview,
         }),
         hasConfigurableSettings: descriptor.hasConfigurableSettings,
+        canOpenZoteroAgentSettings:
+          resolveSelectedBackendForSnapshot()?.type === BUILTIN_PI_BACKEND_TYPE,
         canRefreshAcpRuntimeCache:
           resolveSelectedBackendForSnapshot()?.type === ACP_BACKEND_TYPE,
         canRefreshSkillRunnerModelCache:
@@ -794,7 +798,10 @@ export async function openWorkflowSettingsWebDialog(args: {
   };
 
   const refreshPiSettings = async () => {
-    if (descriptor.providerId !== BUILTIN_PI_BACKEND_TYPE || !frameWindow)
+    if (
+      resolveSelectedBackendForSnapshot()?.type !== BUILTIN_PI_BACKEND_TYPE ||
+      !frameWindow
+    )
       return;
     try {
       if (!(await refreshDescriptor())) return;
@@ -823,12 +830,13 @@ export async function openWorkflowSettingsWebDialog(args: {
       }
       if (
         action === "open-zotero-agent-settings" &&
-        descriptor.piModelUnavailable
+        resolveSelectedBackendForSnapshot()?.type === BUILTIN_PI_BACKEND_TYPE
       ) {
         try {
-          const { openZoteroAgentSettings } =
-            await import("./zoteroAgentSettings");
-          await openZoteroAgentSettings({ window: dialog?.window });
+          const openSettings =
+            args.openZoteroAgentSettings ??
+            (await import("./zoteroAgentSettings")).openZoteroAgentSettings;
+          await openSettings({ window: dialog?.window });
         } catch {
           providerValidationError = localize(
             "task-dashboard-pi-ops-error",

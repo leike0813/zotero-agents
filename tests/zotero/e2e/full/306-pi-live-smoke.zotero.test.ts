@@ -118,7 +118,6 @@ const MINIMAX_CN_OVERLAY_YML = [
   "        contextWindow: 1000000",
   "        maxTokens: 131072",
   "        input: [text]",
-  "        supportsTools: true",
   "",
 ].join("\n");
 
@@ -239,7 +238,6 @@ describe("Pi live ChatGPT smoke", function () {
       credentials: listPiCredentials(),
       explicit: { configurationId: acceptanceCardId },
     });
-    assert.isTrue(saved.policy.supportsTools);
     upsertPiModelConfiguration(
       {
         id: acceptanceCardId,
@@ -259,7 +257,6 @@ describe("Pi live ChatGPT smoke", function () {
     assert.equal(selection.modelId, requestedModel);
     assert.equal(selection.reasoning, reasoning ?? "off");
     assert.isAbove(selection.policy.contextWindow, 0);
-    assert.isTrue(selection.policy.supportsTools);
     setPiProviderDefaults(
       {
         conversation: { configurationId: acceptanceCardId },

@@ -75,7 +75,6 @@ const selection: PiModelSelectionSnapshot = {
     contextWindow: 8192,
     maxTokens: 1024,
     input: ["text"],
-    supportsTools: false,
   },
 };
 

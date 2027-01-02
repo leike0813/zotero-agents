@@ -1060,8 +1060,6 @@ function budget(input: Pick<PiTurnPreparationInput, "frozen">) {
     (!unknownChatGPTOutput && policy.outputReserve > model.policy.maxTokens)
   )
     fail("context_budget_exceeded");
-  if (input.frozen.tools.tools.length && !model.policy.supportsTools)
-    fail("model_capability_incompatible");
   for (const modality of input.frozen.resources.requiredModalities || [])
     if (!model.policy.input.includes(modality))
       fail("model_capability_incompatible");

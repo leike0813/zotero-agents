@@ -144,10 +144,6 @@ export function normalizePiOfficialCatalog(
         !model.input.every((x) => x === "text" || x === "image"))
     )
       throw new Error("Invalid input");
-    const supportsTools =
-      model.supportsTools === undefined
-        ? false
-        : bool(model.supportsTools, "supportsTools");
     const reasoning =
       model.reasoning === undefined
         ? undefined
@@ -178,7 +174,6 @@ export function normalizePiOfficialCatalog(
       contextWindow,
       maxTokens,
       input: [...new Set((model.input || []) as string[])],
-      supportsTools,
       reasoning: availableLevels,
       source: options.source || "official",
       type: "chat",
@@ -192,12 +187,6 @@ export function normalizePiOfficialCatalog(
         context: contextWindow ? "known" : "unknown",
         output: maxTokens ? "known" : "unknown",
         input: model.input === undefined ? "unknown" : "known",
-        tools:
-          model.supportsTools === undefined
-            ? "unknown"
-            : supportsTools
-              ? "known"
-              : "unsupported",
         reasoning: reasoning === undefined ? "unknown" : "known",
       },
       authVariants: ["api-key"],
@@ -328,7 +317,6 @@ export function mergePiModelOverlay(
       ["maxTokens", "output"],
       ["input", "input"],
       ["reasoning", "reasoning"],
-      ["supportsTools", "tools"],
     ] as const)
       if (declared.declaredFields?.includes(field))
         knowledge[fact] = declared.knowledge![fact];

@@ -1958,17 +1958,14 @@ export function createPiConversationCoordinator(options: Options = {}) {
         })),
       );
       const web = await getPiBrokeredWebTools().freezeForTurn(model);
-      current.definitions = model.policy.supportsTools
-        ? await definitions(
-            conversationId,
-            turnId,
-            native,
-            web,
-            current.navigationTarget,
-          )
-        : [];
-      if (model.policy.supportsTools && current.skills)
-        current.definitions.push(current.skills.definition);
+      current.definitions = await definitions(
+        conversationId,
+        turnId,
+        native,
+        web,
+        current.navigationTarget,
+      );
+      if (current.skills) current.definitions.push(current.skills.definition);
       checkPreflight();
       if (
         accepted.some((resource) => resource.kind === "snapshot") &&

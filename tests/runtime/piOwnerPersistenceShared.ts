@@ -240,7 +240,6 @@ export function piOwnerPersistenceSharedTests(getRoot: () => string) {
                 contextWindow: 8192,
                 maxTokens: 1024,
                 input: ["text"],
-                supportsTools: true,
               },
             },
             resources: [{ ref: "1:ABC", kind: "selection" }],

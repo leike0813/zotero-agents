@@ -94,7 +94,6 @@ describe("Deterministic local OpenAI-compatible Pi fixture", function () {
         contextWindow: 8192,
         maxTokens: 512,
         input: ["text"],
-        supportsTools: true,
       },
     };
     return createPiProviderSource(selection, { fetch: globalThis.fetch });

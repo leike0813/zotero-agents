@@ -871,7 +871,6 @@ zotero-agent-settings-models-custom-id = ID модели
 zotero-agent-settings-models-custom-name = Отображаемое имя (необязательно)
 zotero-agent-settings-models-custom-context = Контекстное окно (токены)
 zotero-agent-settings-models-custom-max-tokens = Макс. токенов вывода
-zotero-agent-settings-models-custom-tools = Поддержка инструментов
 zotero-agent-settings-models-custom-image = Поддержка изображений
 zotero-agent-settings-models-custom-reasoning = Поддержка рассуждений
 zotero-agent-settings-models-custom-reasoning-levels = Уровни рассуждений

@@ -940,7 +940,7 @@ export function createPiProviderModelSource(
   return async function* (input) {
     const model = modelOf(selection);
     const context = contextOf(input, model);
-    if (admission.testToolSchema && selection.policy.supportsTools) {
+    if (admission.testToolSchema) {
       context.tools = [
         {
           name: "schema_probe",

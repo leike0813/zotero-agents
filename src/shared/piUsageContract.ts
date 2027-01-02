@@ -278,7 +278,6 @@ export type PiCanonicalSelection = Readonly<{
     contextWindow: number;
     maxTokens: number;
     input: readonly string[];
-    supportsTools: boolean;
   }>;
   metadata?: PiSafeModelMetadata;
 }>;
@@ -505,7 +504,6 @@ export function readPiCanonicalSelection(
       contextWindow,
       maxTokens,
       input: modalities.map((item) => String(item)),
-      supportsTools: (policy as Record<string, unknown>).supportsTools === true,
     },
     ...(metadata ? { metadata } : {}),
   });

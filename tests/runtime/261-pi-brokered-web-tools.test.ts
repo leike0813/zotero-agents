@@ -43,7 +43,6 @@ function chatGPTSelection(
       contextWindow,
       maxTokens: 0,
       input: ["text"],
-      supportsTools: false,
     },
   };
 }

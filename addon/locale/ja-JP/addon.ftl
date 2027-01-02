@@ -871,7 +871,6 @@ zotero-agent-settings-models-custom-id = モデル ID
 zotero-agent-settings-models-custom-name = 表示名（任意）
 zotero-agent-settings-models-custom-context = コンテキストウィンドウ（トークン）
 zotero-agent-settings-models-custom-max-tokens = 最大出力トークン数
-zotero-agent-settings-models-custom-tools = ツール呼び出しに対応
 zotero-agent-settings-models-custom-image = 画像入力に対応
 zotero-agent-settings-models-custom-reasoning = 推論モードに対応
 zotero-agent-settings-models-custom-reasoning-levels = 推論レベル

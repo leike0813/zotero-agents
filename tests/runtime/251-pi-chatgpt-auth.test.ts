@@ -699,7 +699,6 @@ describe("Pi ChatGPT authentication", function () {
               contextWindow: 1000,
               maxTokens: 100,
               input: ["text"],
-              supportsTools: true,
               reasoning: ["off"],
               source: "retained",
             },
@@ -948,7 +947,6 @@ describe("Pi ChatGPT authentication", function () {
         contextWindow: 8192,
         maxTokens: 0,
         input: ["text" as const],
-        supportsTools: false,
       },
     };
     const cases = [

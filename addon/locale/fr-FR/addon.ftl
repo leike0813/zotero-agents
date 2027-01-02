@@ -871,7 +871,6 @@ zotero-agent-settings-models-custom-id = ID du modèle
 zotero-agent-settings-models-custom-name = Nom d’affichage (facultatif)
 zotero-agent-settings-models-custom-context = Fenêtre de contexte (jetons)
 zotero-agent-settings-models-custom-max-tokens = Jetons de sortie max.
-zotero-agent-settings-models-custom-tools = Prend en charge les outils
 zotero-agent-settings-models-custom-image = Prend en charge les images
 zotero-agent-settings-models-custom-reasoning = Prend en charge le raisonnement
 zotero-agent-settings-models-custom-reasoning-levels = Niveaux de raisonnement

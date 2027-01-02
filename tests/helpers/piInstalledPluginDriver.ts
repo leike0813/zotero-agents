@@ -482,7 +482,7 @@ export async function configureInstalledPiBackend(
   const overlayPath = joinNativePath(root, "models.yml");
   await writeRuntimeTextFile(
     overlayPath,
-    `providers:\n  xpi-fixture:\n    api: openai-completions\n    baseUrl: ${endpoint}\n    models:\n      - id: xpi-fixture\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n        supportsTools: true\n`,
+    `providers:\n  xpi-fixture:\n    api: openai-completions\n    baseUrl: ${endpoint}\n    models:\n      - id: xpi-fixture\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n`,
   );
   // Defaults from a previous fixture cannot resolve against this overlay.
   const state = loadPiProviderConfigurationState();
@@ -811,11 +811,11 @@ export async function runInstalledPiChains(options?: {
             overlay(
               model(
                 "xpi-fixture",
-                "        name: Fixture model A\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n        supportsTools: true\n",
+                "        name: Fixture model A\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n",
               ) +
                 model(
                   "snapshot-a-removed",
-                  "        name: Removed in B\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n        supportsTools: true\n",
+                  "        name: Removed in B\n        contextWindow: 32000\n        maxTokens: 2048\n        input: [text]\n",
                 ),
             ),
           );
@@ -861,7 +861,6 @@ export async function runInstalledPiChains(options?: {
           assert.equal(snapshotB.state?.runtimeVersion, PI_RUNTIME_VERSION);
           assert.notEqual(modelA!.name, modelB!.name);
           assert.notEqual(modelA!.contextWindow, modelB!.contextWindow);
-          assert.equal(modelB!.knowledge?.tools, "unknown");
           observed.push("changed-metadata", "unknown-capabilities");
           assert.isTrue(modelsB.some((entry) => entry.id === "snapshot-b-new"));
           observed.push("new-model");

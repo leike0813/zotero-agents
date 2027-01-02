@@ -69,7 +69,6 @@ const SAFE_SELECTION = {
     contextWindow: 128000,
     maxTokens: 16000,
     input: ["text", "image"],
-    supportsTools: true,
   },
 };
 
@@ -1010,7 +1009,6 @@ describe("Pi owner persistence in Node", function () {
               contextWindow: 128000,
               maxTokens: 16000,
               input: ["text", "image"],
-              supportsTools: true,
             },
             metadata: {
               availability: "available",

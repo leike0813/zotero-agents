@@ -33,7 +33,6 @@ const model: PiModelSelectionSnapshot = {
     contextWindow: 8192,
     maxTokens: 1024,
     input: ["text"],
-    supportsTools: true,
   },
 };
 
@@ -654,7 +653,7 @@ describe("Pi Turn Preparation shared behavior", function () {
       assert.equal(incomplete.failure.code, "preparation_waiting");
   });
 
-  it("rejects untrusted controls and unsupported model capabilities", async function () {
+  it("rejects untrusted controls and keeps gateway tools despite legacy model flags", async function () {
     const input = fixture();
     input.frozen.instructions.push({
       source: "external_workspace",
@@ -686,14 +685,15 @@ describe("Pi Turn Preparation shared behavior", function () {
         schema: { type: "object" },
       },
     ];
-    input.frozen.model = {
+    const legacyModel = {
       ...model,
       policy: { ...model.policy, supportsTools: false },
     };
+    input.frozen.model = legacyModel;
     result = await preparePiTurn(input, ports());
-    assert.equal(result.status, "failed");
-    if (result.status === "failed")
-      assert.equal(result.failure.code, "model_capability_incompatible");
+    assert.equal(result.status, "ready");
+    if (result.status === "ready")
+      assert.equal(result.context.tools.tools[0].name, "fixture_read");
   });
 
   it("compacts an over-budget active path and records both Provider invocations", async function () {
@@ -1551,7 +1551,7 @@ describe("Pi turn preparation selection evidence", function () {
     bindingRevision: 4,
     metadata: {
       availability: "available",
-      knowledge: { context: "known", output: "known", tools: "unknown" },
+      knowledge: { context: "known", output: "known" },
       thinkingLevelMap: { high: "high", max: null },
       cost: {
         input: 3,

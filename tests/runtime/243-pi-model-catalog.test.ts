@@ -113,7 +113,6 @@ describe("Pi model catalog", function () {
           maxTokens: 1000,
           input: ["image"],
           reasoning: false,
-          supportsTools: true,
           inputLimits: {
             images: {
               resize: {
@@ -344,8 +343,6 @@ describe("Pi model catalog", function () {
       assert.equal(adopted.models[0].contextWindow, 10000);
       assert.equal(adopted.models[0].cost?.input, 3);
       assert.equal(adopted.models[0].cost?.output, 8);
-      assert.isTrue(adopted.models[0].supportsTools);
-      assert.equal(adopted.models[0].knowledge?.tools, "known");
       await fs.unlink(overlayPath);
       assert.equal(
         (await refreshPiModelCatalog({ root, overlayPath })).models[0].name,
@@ -508,8 +505,6 @@ describe("Pi model catalog", function () {
     assert.notInclude(normalized.models[0].reasoning, "high");
     assert.notInclude(normalized.models[0].reasoning, "xhigh");
     assert.notInclude(normalized.models[0].reasoning, "max");
-    assert.equal(normalized.models[0].knowledge?.tools, "unknown");
-    assert.isFalse(normalized.models[0].supportsTools);
     const sampling = normalizePiOfficialCatalog({
       schemaVersion: 1,
       revision: "sampling",
@@ -586,7 +581,6 @@ describe("Pi model catalog", function () {
           contextWindow: 128000,
           maxTokens: 16000,
           input: ["text"],
-          supportsTools: true,
         },
       ],
     });
@@ -610,7 +604,6 @@ describe("Pi model catalog", function () {
     assert.equal(normalized.models[0].contextWindow, 128000);
     assert.equal(normalized.models[0].maxTokens, 16000);
     assert.deepEqual(normalized.models[0].input, ["text"]);
-    assert.isTrue(normalized.models[0].supportsTools);
   });
 
   it("discovers official ChatGPT models per registration and keeps unknown SIWC facts isolated", async function () {
@@ -709,16 +702,13 @@ describe("Pi model catalog", function () {
       assert.equal(model?.contextWindow, 272000);
       assert.equal(model?.maxTokens, 0);
       assert.deepEqual(model?.authVariants, ["chatgpt"]);
-      assert.isTrue(model?.supportsTools);
       assert.deepEqual(model?.reasoning, ["off", "high"]);
-      assert.isFalse(firstAccountModels[1].supportsTools);
       const luna = firstAccountModels[2];
       assert.includeMembers(
         [...luna.reasoning],
         ["off", "low", "medium", "high"],
       );
       assert.notInclude(luna.reasoning, "minimal");
-      assert.isTrue(luna.supportsTools);
       assert.equal(luna.contextWindow, 272000);
       assert.equal(luna.maxTokens, 0);
       assert.isUndefined(luna.cost);
@@ -770,7 +760,6 @@ describe("Pi model catalog", function () {
         ),
       );
       assert.deepEqual(restricted.reasoning, ["off", "low"]);
-      assert.isFalse(restricted.supportsTools);
       assert.equal(restricted.contextWindow, 0);
       assert.equal(
         both.models.find((entry) => entry.credentialRef === ids[1])?.name,
@@ -879,7 +868,6 @@ describe("Pi model catalog", function () {
                   contextWindow: 128000,
                   maxTokens: 0,
                   input: ["text"],
-                  supportsTools: false,
                   reasoning: ["off"],
                   source: "discovered",
                   credentialRef: "legacy",
@@ -992,7 +980,6 @@ describe("Pi model catalog", function () {
     const unknown = normalizePiModelOverlay(
       "providers:\n  custom:\n    api: openai-completions\n    baseUrl: http://127.0.0.1:1234/v1\n    models: [{id: m}]\n",
     )[0];
-    assert.isFalse(unknown.supportsTools);
     assert.deepEqual(unknown.input, []);
     assert.deepEqual(unknown.reasoning, ["off"]);
   });
@@ -1008,7 +995,6 @@ describe("Pi model catalog", function () {
       maxTokens: 16000,
       input: ["text"],
       reasoning: ["off"],
-      supportsTools: true,
       source: "official" as const,
       cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
     };
@@ -1077,7 +1063,6 @@ describe("Pi model catalog", function () {
           contextWindow: 0,
           maxTokens: 0,
           input: [],
-          supportsTools: false,
           reasoning: ["off"],
           source: "overlay",
         },
@@ -1116,7 +1101,6 @@ describe("Pi model catalog", function () {
         "        contextWindow: 1000000",
         "        maxTokens: 128000",
         "        input: [text]",
-        "        supportsTools: true",
         "        reasoning: [off, low, medium, high]",
         "  google:",
         "    api: google-generative-ai",
@@ -1126,7 +1110,6 @@ describe("Pi model catalog", function () {
         "        contextWindow: 1048576",
         "        maxTokens: 65536",
         "        input: [text, image]",
-        "        supportsTools: true",
       ].join("\n"),
       [],
     );
